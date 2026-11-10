@@ -29,4 +29,4 @@ jobs:
         with:
           args: >
             -Dsonar.organization=Srivera7483
-            -Dsonar.projectKey=Srivera7483_Taller-Integracion-II
+            -Dsonar.projectKey=github-actions-token
