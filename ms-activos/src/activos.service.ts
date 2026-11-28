@@ -1016,6 +1016,7 @@ export class ActivosService {
       throw new ConflictException(`Ya existe un activo registrado con el código QR '${codigoQr}'.`);
     }
 
+    const ahora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santiago' }));
     const nuevoMem: Activo = {
       id: randomUUID(),
       codigoQr,
@@ -1025,7 +1026,7 @@ export class ActivosService {
       numeroSerie: numeroSerie ?? undefined,
       ubicacion,
       estado: estadoRaw as EstadoActivo,
-      fechaRegistro: new Date().toISOString(),
+      fechaRegistro: ahora.toISOString(),
     };
     this.activosEnMemoria.unshift(nuevoMem);
     return nuevoMem;
