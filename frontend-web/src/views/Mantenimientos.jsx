@@ -18,15 +18,18 @@ import SkeletonCard from '../components/SkeletonCard';
 import SkeletonTable from '../components/SkeletonTable';
 import { fetchMantenimientos } from '../services/mantenimientosService';
 import { hasPermission } from '../services/authService';
+import {
+  formatearFechaHoraChile,
+  obtenerRangoDiaChile,
+  parsearFecha,
+} from '../utils/fechaChile';
 
 const calcularVigenciaFecha = (fechaProgramada) => {
   if (!fechaProgramada) return 'programado';
-  const fecha = new Date(fechaProgramada);
-  if (Number.isNaN(fecha.getTime())) return 'programado';
+  const fecha = parsearFecha(fechaProgramada);
+  if (!fecha) return 'programado';
 
-  const ahora = new Date();
-  const inicioHoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 0, 0, 0, 0);
-  const finHoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 23, 59, 59, 999);
+  const { inicio: inicioHoy, fin: finHoy } = obtenerRangoDiaChile();
 
   if (fecha < inicioHoy) return 'vencido';
   if (fecha >= inicioHoy && fecha <= finHoy) return 'hoy';
@@ -106,19 +109,11 @@ const Mantenimientos = () => {
 
   const formatearFecha = (fechaStr) => {
     if (!fechaStr) return 'Fecha no especificada';
-    try {
-      const fecha = new Date(fechaStr);
-      if (Number.isNaN(fecha.getTime())) return fechaStr;
-      return new Intl.DateTimeFormat('es-CL', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }).format(fecha);
-    } catch {
-      return fechaStr;
-    }
+    return formatearFechaHoraChile(
+      fechaStr,
+      { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' },
+      fechaStr,
+    );
   };
 
   const renderBadgeVigencia = (fechaProgramada) => {

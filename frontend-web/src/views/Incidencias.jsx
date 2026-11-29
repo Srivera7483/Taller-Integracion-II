@@ -15,6 +15,7 @@ import {
   construirSugerenciasIncidencias,
   normalizarTextoBusqueda,
 } from '../utils/incidenciasAutocompletado';
+import { formatearFechaChile } from '../utils/fechaChile';
 import {
   FiSearch,
   FiPlus,
@@ -779,7 +780,7 @@ const Incidencias = () => {
                             )}
                           </span>
                           <span className="flex items-center gap-1 text-gray-600 mt-0.5">
-                            <FiClock className="w-3 h-3" aria-hidden="true" /> {inc.fecha_creacion ? new Date(inc.fecha_creacion).toLocaleDateString() : 'Reciente'}
+                            <FiClock className="w-3 h-3" aria-hidden="true" /> {formatearFechaChile(inc.fecha_creacion, {}, 'Reciente')}
                           </span>
                         </div>
                       </td>

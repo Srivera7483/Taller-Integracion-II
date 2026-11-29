@@ -24,15 +24,17 @@ import {
   fetchMantenimientos,
 } from '../services/mantenimientosService';
 import { useDraftState } from '../hooks/useDraftState';
+import {
+  convertirDatetimeLocalChileAIso,
+  esMismoDiaChile,
+  formatearFechaHoraChile,
+  formatearParaDatetimeLocalChile,
+  parsearDatetimeLocalChile,
+} from '../utils/fechaChile';
 
 const calcularFechaMinima = () => {
   const ahora = new Date(Date.now() + 5 * 60 * 1000);
-  const anio = ahora.getFullYear();
-  const mes = String(ahora.getMonth() + 1).padStart(2, '0');
-  const dia = String(ahora.getDate()).padStart(2, '0');
-  const horas = String(ahora.getHours()).padStart(2, '0');
-  const minutos = String(ahora.getMinutes()).padStart(2, '0');
-  return `${anio}-${mes}-${dia}T${horas}:${minutos}`;
+  return formatearParaDatetimeLocalChile(ahora);
 };
 
 const PlanificarMantenimientoForm = ({ onCancel, initialAssetId }) => {
@@ -138,27 +140,31 @@ const PlanificarMantenimientoForm = ({ onCancel, initialAssetId }) => {
     return activos.find((a) => a.id === idActivo) || null;
   }, [activos, idActivo]);
 
-  // Formato legible de fecha para el preview en vivo
+  // Formato legible de fecha para el preview en vivo (siempre en es-CL / America/Santiago)
   const fechaPreview = useMemo(() => {
     if (!fechaProgramada) return null;
-    const d = new Date(fechaProgramada);
-    if (Number.isNaN(d.getTime())) return null;
-    return new Intl.DateTimeFormat('es-CL', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(d);
+    const d = parsearDatetimeLocalChile(fechaProgramada);
+    if (!d) return null;
+    return formatearFechaHoraChile(
+      d,
+      {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      },
+      null,
+    );
   }, [fechaProgramada]);
 
   // Tiempo restante para el badge interactivo
   const tiempoRestanteBadge = useMemo(() => {
     if (!fechaProgramada) return null;
-    const d = new Date(fechaProgramada);
-    if (Number.isNaN(d.getTime())) return null;
-    const baseDate = new Date(fechaMinima);
+    const d = parsearDatetimeLocalChile(fechaProgramada);
+    const baseDate = parsearDatetimeLocalChile(fechaMinima);
+    if (!d || !baseDate) return null;
     const diffMs = d.getTime() - baseDate.getTime();
     if (diffMs < 0) {
       return {
@@ -189,9 +195,9 @@ const PlanificarMantenimientoForm = ({ onCancel, initialAssetId }) => {
         return '';
       case 'fechaProgramada': {
         if (!val) return 'La fecha y hora de intervención son obligatorias.';
-        const fechaIngresada = new Date(val);
+        const fechaIngresada = parsearDatetimeLocalChile(val);
         const ahora = new Date();
-        if (Number.isNaN(fechaIngresada.getTime())) return 'Formato de fecha u hora no válido.';
+        if (!fechaIngresada) return 'Formato de fecha u hora no válido.';
         if (fechaIngresada <= ahora) {
           return 'No se puede agendar un mantenimiento con fecha en el pasado.';
         }
@@ -199,13 +205,7 @@ const PlanificarMantenimientoForm = ({ onCancel, initialAssetId }) => {
           const mismoDiaExistente = mantenimientosExistentes.some((m) => {
             const idActMant = m.id_activo || m.activo?.id;
             if (idActMant !== currentActivoId) return false;
-            const fExistente = new Date(m.fecha_programada);
-            if (Number.isNaN(fExistente.getTime())) return false;
-            return (
-              fExistente.getFullYear() === fechaIngresada.getFullYear() &&
-              fExistente.getMonth() === fechaIngresada.getMonth() &&
-              fExistente.getDate() === fechaIngresada.getDate()
-            );
+            return esMismoDiaChile(m.fecha_programada, fechaIngresada);
           });
           if (mismoDiaExistente) {
             return 'Este equipo ya tiene un mantenimiento preventivo agendado para esa misma fecha.';
@@ -262,7 +262,10 @@ const PlanificarMantenimientoForm = ({ onCancel, initialAssetId }) => {
     setIsSubmitting(true);
 
     try {
-      const fechaIso = new Date(fechaProgramada).toISOString();
+      const fechaIso = convertirDatetimeLocalChileAIso(fechaProgramada);
+      if (!fechaIso) {
+        throw new Error('Formato de fecha u hora no válido.');
+      }
 
       // Payload estrictamente alineado con NuevoMantenimiento (MANTENIMIENTOS_PREVENTIVOS)
       const payload = {

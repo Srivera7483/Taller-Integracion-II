@@ -17,6 +17,7 @@ import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
 import { getUsuarioActual } from '../services/authService';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { formatearNombreEstadoCanonico } from '../utils/realtimeIncidencias';
+import { formatearFechaHoraChile } from '../utils/fechaChile';
 import api from '../services/api';
 
 const esUuid = (valor) =>
@@ -203,7 +204,7 @@ const DetalleOrden = () => {
           <div className="flex flex-col items-start md:items-end gap-1.5">
             <StatusBadge status={orden.estado} />
             <span className="text-xs text-gray-600 flex items-center gap-1 mt-1 font-mono">
-              <FiClock className="w-3.5 h-3.5" aria-hidden="true" /> Emisión: {orden.fecha_emision}
+              <FiClock className="w-3.5 h-3.5" aria-hidden="true" /> Emisión: {formatearFechaHoraChile(orden.fecha_emision, {}, orden.fecha_emision || 'Sin fecha')}
             </span>
           </div>
         </div>
@@ -309,7 +310,7 @@ const DetalleOrden = () => {
 
           {orden.fechaCierre && (
             <div className="text-xs text-gray-600 text-right pt-2 border-t border-gray-100">
-              Cierre formal registrado el: {orden.fechaCierre}
+              Cierre formal registrado el: {formatearFechaHoraChile(orden.fechaCierre, {}, orden.fechaCierre)}
             </div>
           )}
         </div>

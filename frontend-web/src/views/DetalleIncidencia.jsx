@@ -25,6 +25,7 @@ import EvidenciaUploader from '../components/EvidenciaUploader';
 import PanelIncidenciaRechazada from '../components/PanelIncidenciaRechazada';
 import { useToast } from '../context/ToastContext';
 import { getUsuarioActual, hasPermission } from '../services/authService';
+import { formatearFechaHoraChile } from '../utils/fechaChile';
 
 const esUuid = (valor) =>
   typeof valor === 'string' &&
@@ -586,9 +587,9 @@ const DetalleIncidencia = () => {
           }
           fechaRechazo={
             incidencia.fecha_cierre
-              ? new Date(incidencia.fecha_cierre).toLocaleString()
+              ? formatearFechaHoraChile(incidencia.fecha_cierre, {}, null)
               : incidencia.fecha_actualizacion
-                ? new Date(incidencia.fecha_actualizacion).toLocaleString()
+                ? formatearFechaHoraChile(incidencia.fecha_actualizacion, {}, null)
                 : null
           }
           tecnicoNombre={
@@ -612,7 +613,7 @@ const DetalleIncidencia = () => {
           <div className="flex flex-col items-start md:items-end gap-1.5">
             <StatusBadge status={incidencia.estado} />
             <span className="text-xs text-gray-600 flex items-center gap-1 mt-1 font-mono">
-              <FiClock className="w-3.5 h-3.5" aria-hidden="true" /> Creada: {new Date(incidencia.fecha_creacion).toLocaleString()}
+              <FiClock className="w-3.5 h-3.5" aria-hidden="true" /> Creada: {formatearFechaHoraChile(incidencia.fecha_creacion, {}, 'Sin fecha')}
             </span>
           </div>
         </div>
@@ -746,7 +747,7 @@ const DetalleIncidencia = () => {
                     )}
                   </div>
                   <span className="font-mono text-[11px] opacity-80">
-                    {item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString() : ''}
+                    {formatearFechaHoraChile(item.fecha_creacion, {}, '')}
                   </span>
                 </div>
               ))}

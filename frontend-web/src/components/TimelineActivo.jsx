@@ -11,6 +11,7 @@ import {
   FiCpu,
 } from 'react-icons/fi';
 import StatusBadge from './StatusBadge';
+import { formatearFechaHoraChile } from '../utils/fechaChile';
 
 /**
  * Configuración visual por tipo de evento en el ciclo de vida
@@ -87,20 +88,11 @@ function formatearEstadoActivo(estado) {
  * Formatea una fecha ISO a un formato amigable en español
  */
 function formatearFecha(isoString) {
-  try {
-    const fecha = new Date(isoString);
-    if (isNaN(fecha.getTime())) return isoString;
-
-    return new Intl.DateTimeFormat('es-CL', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(fecha);
-  } catch {
-    return isoString;
-  }
+  return formatearFechaHoraChile(
+    isoString,
+    { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' },
+    isoString || '',
+  );
 }
 
 /**
