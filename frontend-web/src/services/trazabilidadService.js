@@ -20,7 +20,11 @@
  *    - id, nombre, apellido, email, role (nombreRol)
  */
 
+import api from './api';
+import { hasPermission } from './authService';
+import { fetchUsuarios } from './usuariosService';
 import { getApiGatewayBaseUrl } from './ordenesService';
+
 
 /**
  * Dataset simulado ajustado 100% a los schemas Prisma y OpenAPI del sistema
@@ -63,7 +67,7 @@ export const MOCK_TRAZABILIDAD_POR_ACTIVO = {
           fecha_asignacion: '2026-09-28T10:30:00.000Z',
           fecha_inicio: '2026-09-28T11:00:00.000Z',
           fecha_termino: '2026-09-28T14:30:00.000Z',
-          url_evidencia: 'https://res.cloudinary.com/infra/image/upload/v1/evidencias/proyector_operativo_4k.jpg',
+          url_evidencia: 'https://cloudinary.com',
         },
       },
       {
@@ -111,7 +115,7 @@ export const MOCK_TRAZABILIDAD_POR_ACTIVO = {
           prioridad: 'Alta',
           estado_incidencia: 'Reportada',
           fecha_creacion: '2026-09-27T18:20:00.000Z',
-          url_evidencia: 'https://res.cloudinary.com/infra/image/upload/v1/evidencias/proyector_panel_led.jpg',
+          url_evidencia: 'https://cloudinary.com',
         },
       },
       {
@@ -444,22 +448,185 @@ export const MOCK_TRAZABILIDAD_POR_ACTIVO = {
   },
 };
 
+function obtenerIniciales(nombre) {
+  return (
+    String(nombre || '')
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0].toUpperCase())
+      .join('') || 'USR'
+  );
+}
+
+/**
+ * Resuelve los nombres reales del Reportante y del Técnico Asignado en los eventos
+ * cuando el endpoint de trazabilidad devuelve nombres genéricos ("Usuario Reportante" / "Técnico Asignado").
+ */
+async function enriquecerResponsablesTrazabilidad(payload) {
+  const eventos = payload?.trazabilidad;
+  if (!Array.isArray(eventos) || eventos.length === 0) return payload;
+
+  const nombresGenericos = new Set(['Usuario Reportante', 'Técnico Asignado', '']);
+  const necesitaEnriquecer = eventos.some(
+    (ev) =>
+      ev?.detalles?.id_incidencia &&
+      nombresGenericos.has(String(ev?.responsable?.nombre || '').trim())
+  );
+  if (!necesitaEnriquecer) return payload;
+
+  try {
+    const idActivoRef = payload?.activo?.id || '';
+    const baseUrl = getApiGatewayBaseUrl().replace(/\/+$/, '');
+    const prefijoV1 = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`;
+    const token = localStorage.getItem('token') || localStorage.getItem('accessToken');
+    const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+
+    const [resInc, resUsr] = await Promise.all([
+      api
+        .get('/incidencias', {
+          params: {
+            ...(idActivoRef ? { id_activo: idActivoRef } : {}),
+            limite: 50,
+          },
+        })
+        .then((r) => r.data)
+        .catch(() => null),
+      fetch(`${prefijoV1}/usuarios?limite=100&limit=100`, { headers: authHeaders })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+
+    const listaInc = resInc?.datos || resInc?.data || (Array.isArray(resInc) ? resInc : []);
+    const listaUsr =
+      resUsr?.datos || resUsr?.usuarios || resUsr?.data || (Array.isArray(resUsr) ? resUsr : []);
+
+    const mapaUsuarios = new Map();
+    if (Array.isArray(listaUsr)) {
+      for (const u of listaUsr) {
+        const idU = String(u?.id_usuario || u?.id || '').trim();
+        if (!idU) continue;
+        const nombreCompleto = `${u?.nombre || ''} ${u?.apellido || ''}`.trim();
+        const etiqueta = nombreCompleto || u?.correo || u?.email || '';
+        if (etiqueta) mapaUsuarios.set(idU, etiqueta);
+      }
+    }
+
+    const mapaPorIncidencia = new Map();
+    if (Array.isArray(listaInc)) {
+      for (const inc of listaInc) {
+        const idInc = String(inc?.id_incidencia || inc?.id || '').trim();
+        if (!idInc) continue;
+
+        const idRep = String(
+          inc?.id_reportante || inc?.reportante?.id_usuario || inc?.reportante?.id || ''
+        ).trim();
+        const nombreRep =
+          inc?.nombre_reportante ||
+          (inc?.reportante
+            ? `${inc.reportante.nombre || ''} ${inc.reportante.apellido || ''}`.trim()
+            : '') ||
+          (idRep ? mapaUsuarios.get(idRep) : '') ||
+          '';
+
+        const orden =
+          inc?.orden_trabajo ||
+          (Array.isArray(inc?.ordenes_trabajo) ? inc.ordenes_trabajo : null);
+        const idTec = String(
+          orden?.id_tecnico ||
+          orden?.tecnico_id ||
+          inc?.id_tecnico ||
+          inc?.id_tecnico_asignado ||
+          ''
+        ).trim();
+        const nombreTec =
+          orden?.nombre_tecnico ||
+          inc?.nombre_tecnico ||
+          (idTec ? mapaUsuarios.get(idTec) : '') ||
+          '';
+
+        mapaPorIncidencia.set(idInc, { nombreRep, nombreTec });
+      }
+    }
+
+    if (mapaPorIncidencia.size === 0) return payload;
+
+    const trazabilidadEnriquecida = eventos.map((ev) => {
+      const idInc = String(ev?.detalles?.id_incidencia || '').trim();
+      const info = idInc ? mapaPorIncidencia.get(idInc) : null;
+      if (!info) return ev;
+
+      const nombreActual = String(ev?.responsable?.nombre || '').trim();
+      if (
+        (ev.tipo === 'fallo' || nombreActual === 'Usuario Reportante') &&
+        info.nombreRep &&
+        nombresGenericos.has(nombreActual)
+      ) {
+        return {
+          ...ev,
+          responsable: {
+            ...(ev.responsable || { rol: 'Reportante' }),
+            nombre: info.nombreRep,
+            avatar: obtenerIniciales(info.nombreRep),
+          },
+        };
+      }
+
+      if (
+        (ev.tipo === 'mantenimiento' ||
+          ev.tipo === 'resolucion' ||
+          nombreActual === 'Técnico Asignado') &&
+        info.nombreTec &&
+        nombresGenericos.has(nombreActual)
+      ) {
+        const descActual = String(ev.descripcion || '');
+        const descActualizada = descActual.includes('Técnico Asignado')
+          ? descActual.replace('Técnico Asignado', info.nombreTec)
+          : descActual;
+        return {
+          ...ev,
+          descripcion: descActualizada,
+          responsable: {
+            ...(ev.responsable || { rol: 'Técnico' }),
+            nombre: info.nombreTec,
+            avatar: obtenerIniciales(info.nombreTec),
+          },
+        };
+      }
+
+      return ev;
+    });
+
+    return { ...payload, trazabilidad: trazabilidadEnriquecida };
+  } catch {
+    return payload;
+  }
+}
+
+
 /**
  * Función que simula o consume el endpoint GET /api/v1/activos/:id/trazabilidad
  */
-export async function obtenerTrazabilidadActivoApi(idActivo, { page = 1, limit = 10, tipoFiltro = 'todos', usarMock = false } = {}) {
+export async function obtenerTrazabilidadActivoApi(
+  idActivo,
+  { page = 1, limit = 10, tipoFiltro = 'todos', usarMock = false } = {}
+) {
   const activoNormalizado = (idActivo || 'UCT-PRJ-01').trim();
 
   // Intento de conexión al API Gateway real
   if (!usarMock) {
     try {
       const baseUrl = getApiGatewayBaseUrl().replace(/\/+$/, '');
-      const prefijoActivos = baseUrl.endsWith('/v1') ? `${baseUrl}/activos` : `${baseUrl}/v1/activos`;
+      const prefijoActivos = baseUrl.endsWith('/v1')
+        ? `${baseUrl}/activos`
+        : `${baseUrl}/v1/activos`;
       const filtroParam =
         tipoFiltro && tipoFiltro !== 'todos'
           ? `&tipoFiltro=${encodeURIComponent(tipoFiltro)}`
           : '';
-      const endpoint = `${prefijoActivos}/${encodeURIComponent(activoNormalizado)}/trazabilidad?page=${page}&limit=${limit}${filtroParam}`;
+      const endpoint = `${prefijoActivos}/${encodeURIComponent(
+        activoNormalizado
+      )}/trazabilidad?page=${page}&limit=${limit}${filtroParam}`;
 
       const token = localStorage.getItem('token') || localStorage.getItem('accessToken');
       const headers = { 'Content-Type': 'application/json' };
@@ -468,7 +635,8 @@ export async function obtenerTrazabilidadActivoApi(idActivo, { page = 1, limit =
       const response = await fetch(endpoint, { method: 'GET', headers });
       if (response.ok) {
         const payload = await response.json();
-        return { ok: true, status: response.status, data: payload, origen: 'api' };
+        const payloadEnriquecido = await enriquecerResponsablesTrazabilidad(payload);
+        return { ok: true, status: response.status, data: payloadEnriquecido, origen: 'api' };
       }
     } catch {
       // Backend / API Gateway fuera de línea; fallback al mock estructurado
@@ -483,7 +651,9 @@ export async function obtenerTrazabilidadActivoApi(idActivo, { page = 1, limit =
     MOCK_TRAZABILIDAD_POR_ACTIVO['ACT-2026-0001'];
 
   // Orden cronológico estricto (más reciente primero)
-  let eventosOrdenados = [...registroMock.eventos].sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+  let eventosOrdenados = [...registroMock.eventos].sort(
+    (a, b) => new Date(b.fecha) - new Date(a.fecha)
+  );
 
   if (tipoFiltro && tipoFiltro !== 'todos') {
     eventosOrdenados = eventosOrdenados.filter((e) => e.tipo === tipoFiltro);
