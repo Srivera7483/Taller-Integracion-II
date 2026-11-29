@@ -14,12 +14,19 @@ import { PermissionsGuard } from './permissions.guard.js';
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: async (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') ?? 'super_secret_key_change_me',
-        signOptions: {
-          expiresIn: (configService.get<string>('JWT_EXPIRATION') ?? '15m') as any,
-        },
-      }),
+      useFactory: async (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET')?.trim();
+        if (configService.get<string>('NODE_ENV') === 'production' && !secret) {
+          throw new Error('JWT_SECRET es obligatorio en producción');
+        }
+
+        return {
+          secret: secret || 'super_secret_key_change_me',
+          signOptions: {
+            expiresIn: (configService.get<string>('JWT_EXPIRATION') ?? '15m') as any,
+          },
+        };
+      },
     }),
   ],
   controllers: [AuthController],

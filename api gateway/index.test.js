@@ -1,7 +1,13 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const test = require('node:test');
-const { buildGateway, DEFAULT_ALLOWED_ORIGINS, getAllowedOrigins } = require('./index');
+const {
+    buildGateway,
+    DEFAULT_ALLOWED_ORIGINS,
+    DEFAULT_PROXY_TIMEOUT_MS,
+    getAllowedOrigins,
+    resolveProxyTimeoutMs,
+} = require('./index');
 const RateLimitStore = require('./rate-limit-store');
 
 const unavailableServices = {
@@ -1758,4 +1764,117 @@ test('TAL-126 (Anti-bypass fuerza bruta): las 4 rutas cruzadas de login y barra 
         /Retry-After/i,
         'CORS debe exponer Retry-After para clientes web cross-origin',
     );
+});
+
+test('Timeout del Gateway: configura 15s por defecto, permite respuestas dentro del límite y devuelve 504 si el upstream excede el timeout', async (t) => {
+    assert.equal(DEFAULT_PROXY_TIMEOUT_MS, 15_000);
+    assert.equal(resolveProxyTimeoutMs(undefined), 15_000);
+    assert.equal(resolveProxyTimeoutMs(''), 15_000);
+    assert.equal(resolveProxyTimeoutMs(-500), 15_000);
+    assert.equal(resolveProxyTimeoutMs('invalido'), 15_000);
+    assert.equal(resolveProxyTimeoutMs('15000'), 15_000);
+    assert.equal(resolveProxyTimeoutMs(2500), 2500);
+
+    const defaultApp = buildGateway(unavailableServices);
+    t.after(() => defaultApp.close());
+    assert.equal(defaultApp.proxyTimeoutMs, 15_000);
+
+    const activeTimers = new Set();
+    const slowUpstream = await new Promise((resolve) => {
+        const server = http.createServer((request, response) => {
+            // undici usa fastTimers con resolución ~500-1000ms: el caso excedido espera 2500ms para probar el corte real.
+            const delayMs = request.url.includes('lento-excedido') ? 2500 : 100;
+            const timer = setTimeout(() => {
+                activeTimers.delete(timer);
+                if (!response.writableEnded) {
+                    response.writeHead(200, { 'content-type': 'application/json' });
+                    response.end(JSON.stringify({ ok: true, path: request.url, delayMs }));
+                }
+            }, delayMs);
+            activeTimers.add(timer);
+            request.on('close', () => {
+                clearTimeout(timer);
+                activeTimers.delete(timer);
+            });
+        });
+        server.listen(0, '127.0.0.1', () => {
+            const { port } = server.address();
+            resolve({ server, url: `http://127.0.0.1:${port}` });
+        });
+    });
+
+    const timedApp = buildGateway({
+        ...unavailableServices,
+        activosUrl: slowUpstream.url,
+        incidenciasUrl: slowUpstream.url,
+        proxyTimeoutMs: 600,
+    });
+
+    t.after(async () => {
+        for (const timer of activeTimers) {
+            clearTimeout(timer);
+        }
+        await timedApp.close();
+        slowUpstream.server.close();
+    });
+
+    assert.equal(timedApp.proxyTimeoutMs, 600);
+
+    // 1. Respuesta lenta pero dentro del timeout configurado -> 200 OK
+    const withinTimeout = await timedApp.inject({
+        method: 'GET',
+        url: '/api/v1/activos/lento-ok',
+    });
+    assert.equal(withinTimeout.statusCode, 200);
+    assert.equal(withinTimeout.json().ok, true);
+
+    // 2. Respuesta que excede el timeout configurado -> 504 Gateway Timeout antes de que responda el upstream (2500ms)
+    const startNs = process.hrtime.bigint();
+    const exceededTimeout = await timedApp.inject({
+        method: 'GET',
+        url: '/api/v1/incidencias/lento-excedido',
+    });
+    const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+
+    assert.equal(exceededTimeout.statusCode, 504);
+    assert.equal(exceededTimeout.json().error, 'Gateway Timeout');
+    assert.match(exceededTimeout.json().message, /600ms/);
+    assert.ok(elapsedMs < 2200, `El Gateway debió abortar antes de 2500ms y tardó ${Math.round(elapsedMs)}ms`);
+
+    // 3. El Gateway sigue disponible y un upstream caído mantiene 502 Bad Gateway
+    const health = await timedApp.inject({ method: 'GET', url: '/health' });
+    assert.equal(health.statusCode, 200);
+
+    const unavailableAuth = await timedApp.inject({ method: 'GET', url: '/api/v1/usuarios' });
+    assert.equal(unavailableAuth.statusCode, 502);
+});
+
+test('Seguridad Producción: KillSwitchManager rechaza clave por defecto admin-killswitch-secret en NODE_ENV=production si ADMIN_API_KEY no está definida', async (t) => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevAdminKey = process.env.ADMIN_API_KEY;
+    process.env.NODE_ENV = 'production';
+    delete process.env.ADMIN_API_KEY;
+
+    const app = buildGateway({
+        ...unavailableServices,
+        jwtSecret: 'prod-secret-verificado-test',
+    });
+
+    t.after(async () => {
+        await app.close();
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+        if (prevAdminKey === undefined) delete process.env.ADMIN_API_KEY;
+        else process.env.ADMIN_API_KEY = prevAdminKey;
+    });
+
+    assert.equal(app.killSwitch.adminApiKey, '');
+
+    const resDefaultKey = await app.inject({
+        method: 'POST',
+        url: '/api/v1/kill-switch',
+        headers: { 'x-admin-key': 'admin-killswitch-secret' },
+        payload: { activo: true },
+    });
+    assert.equal(resDefaultKey.statusCode, 403);
 });

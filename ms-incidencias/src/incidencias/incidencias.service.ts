@@ -49,9 +49,15 @@ type IncidenciaConEstadoActual = Prisma.IncidenciasGetPayload<
 @Injectable()
 export class IncidenciasService {
   private readonly logger = new Logger(IncidenciasService.name);
-  private readonly notificacionesUrl =
-    process.env.MS_NOTIFICACIONES_URL ??
-    'http://ms-notificaciones:3004/notificar';
+  private readonly notificacionesUrl = (() => {
+    const raw = (
+      process.env.MS_NOTIFICACIONES_URL ??
+      'http://ms-notificaciones:3004/notificar'
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    return raw.endsWith('/notificar') ? raw : `${raw}/notificar`;
+  })();
   private readonly activosUrl =
     process.env.MS_ACTIVOS_URL ?? 'http://localhost:3003';
   private readonly authUrl =
@@ -545,9 +551,29 @@ export class IncidenciasService {
       };
     });
 
+    const nuevoEstado =
+      resultado.incidencia.estado?.nombre_estado || 'DESCONOCIDO';
+    const esResolutivo = [
+      'resuelta',
+      'resuelto',
+      'cerrada',
+      'cerrado',
+      'finalizada',
+      'finalizado',
+    ].includes(nuevoEstado.trim().toLowerCase());
+
+    const emailReportante =
+      resultado.notificar || (esResolutivo && this.rabbitmqProducer)
+        ? await this.obtenerEmailReportante(
+            resultado.incidencia.id_reportante,
+            emailUsuario,
+            authHeader,
+          )
+        : undefined;
+
     if (resultado.notificar) {
       await this.notificarIncidencia(
-        emailUsuario,
+        emailReportante ?? emailUsuario,
         `Incidencia Resuelta: ${resultado.incidencia.titulo}`,
         `La incidencia "${resultado.incidencia.titulo}" fue resuelta.`,
       );
@@ -558,11 +584,10 @@ export class IncidenciasService {
       resultado.incidencia.id_activo,
       authHeader,
     );
-    const nuevoEstado =
-      resultado.incidencia.estado?.nombre_estado || 'DESCONOCIDO';
 
     const payloadWs: IncidenciaActualizadaPayload = {
       id_incidencia: incidenciaId,
+      id_reportante: resultado.incidencia.id_reportante,
       titulo: resultado.incidencia.titulo,
       id_activo: resultado.incidencia.id_activo,
       nuevo_estado: nuevoEstado,
@@ -578,29 +603,12 @@ export class IncidenciasService {
     }
 
     if (this.rabbitmqProducer) {
-      const esResolutivo = [
-        'resuelta',
-        'resuelto',
-        'cerrada',
-        'cerrado',
-        'finalizada',
-        'finalizado',
-      ].includes(nuevoEstado.trim().toLowerCase());
-
-      const emailReportante = esResolutivo
-        ? await this.obtenerEmailReportante(
-            resultado.incidencia.id_reportante,
-            emailUsuario,
-            authHeader,
-          )
-        : undefined;
-
       this.rabbitmqProducer
         .emitirIncidenciaActualizada({
           evento: 'INCIDENCIA_ACTUALIZADA',
           ...payloadWs,
           titulo: resultado.incidencia.titulo,
-          ...(emailReportante
+          ...(esResolutivo && emailReportante
             ? { emailReportante, email: emailReportante }
             : {}),
           ...(resultado.incidencia.diagnostico_tecnico
@@ -853,11 +861,18 @@ export class IncidenciasService {
         titulo: incidencia.titulo,
         id_activo: incidencia.id_activo,
         id_reportante: incidencia.id_reportante,
+        prioridad: incidencia.prioridad,
       };
     });
 
-    await this.notificarIncidencia(
+    const emailReportante = await this.obtenerEmailReportante(
+      resultado.id_reportante,
       emailUsuario,
+      authHeader,
+    );
+
+    await this.notificarIncidencia(
+      emailReportante ?? emailUsuario,
       `Incidencia Resuelta: ${resultado.titulo}`,
       `La incidencia "${resultado.titulo}" fue resuelta.`,
     );
@@ -870,8 +885,10 @@ export class IncidenciasService {
 
     const payloadWs: IncidenciaActualizadaPayload = {
       id_incidencia: idIncidencia,
+      id_reportante: resultado.id_reportante,
       titulo: resultado.titulo,
       id_activo: resultado.id_activo,
+      prioridad: resultado.prioridad,
       nuevo_estado: 'RESUELTA',
       usuario_responsable: idTecnico,
       id_edificio: idEdificio,
@@ -884,12 +901,6 @@ export class IncidenciasService {
     }
 
     if (this.rabbitmqProducer) {
-      const emailReportante = await this.obtenerEmailReportante(
-        resultado.id_reportante,
-        emailUsuario,
-        authHeader,
-      );
-
       this.rabbitmqProducer
         .emitirIncidenciaActualizada({
           evento: 'INCIDENCIA_ACTUALIZADA',
@@ -938,6 +949,8 @@ export class IncidenciasService {
       throw new NotFoundException('Incidencia no encontrada');
     }
 
+    const prioridadAnterior = incidencia.prioridad;
+
     const actualizada = await this.prisma.incidencias.update({
       where: { id_incidencia: idIncidencia },
       data: { prioridad: prioridadEnum as any },
@@ -950,20 +963,24 @@ export class IncidenciasService {
         ? await this.obtenerEdificioDeActivo(apiIncidencia.id_activo, authHeader)
         : null;
 
+    const timestampEvento = new Date().toISOString();
+
     if (this.incidenciasGateway) {
       this.incidenciasGateway.emitirIncidenciaActualizada(
         {
           id_incidencia: idIncidencia,
+          id_reportante: apiIncidencia.id_reportante,
           titulo: apiIncidencia.titulo,
           id_activo: apiIncidencia.id_activo,
           nuevo_estado: apiIncidencia.estado?.nombre_estado || 'Reportada',
           prioridad: apiIncidencia.prioridad,
+          prioridad_anterior: prioridadAnterior,
           accion: 'CAMBIO_PRIORIDAD',
           tipo_cambio: 'CAMBIO_PRIORIDAD',
           cambio_prioridad: true,
           usuario_responsable: null,
           id_edificio: idEdificio,
-          timestamp: new Date().toISOString(),
+          timestamp: timestampEvento,
           tipo_evento: 'CAMBIO_ESTADO',
         },
         idEdificio,
@@ -975,16 +992,18 @@ export class IncidenciasService {
         .emitirIncidenciaActualizada({
           evento: 'INCIDENCIA_ACTUALIZADA',
           id_incidencia: idIncidencia,
+          id_reportante: apiIncidencia.id_reportante,
           titulo: apiIncidencia.titulo,
           id_activo: apiIncidencia.id_activo,
           nuevo_estado: apiIncidencia.estado?.nombre_estado || 'Reportada',
           prioridad: apiIncidencia.prioridad,
+          prioridad_anterior: prioridadAnterior,
           accion: 'CAMBIO_PRIORIDAD',
           tipo_cambio: 'CAMBIO_PRIORIDAD',
           cambio_prioridad: true,
           usuario_responsable: null,
           id_edificio: idEdificio,
-          timestamp: new Date().toISOString(),
+          timestamp: timestampEvento,
           tipo_evento: 'CAMBIO_ESTADO',
         })
         .catch((err) => {
@@ -992,6 +1011,31 @@ export class IncidenciasService {
             `[RABBITMQ] Error no controlado al emitir cambio de prioridad: ${err}`,
           );
         });
+
+      // Si se escala manualmente a prioridad crítica (y antes no lo era), despachar también alerta crítica por correo
+      if (
+        prioridadEnum === 'critica' &&
+        String(prioridadAnterior || '').toLowerCase() !== 'critica' &&
+        typeof this.rabbitmqProducer.emitirIncidenciaCritica === 'function'
+      ) {
+        this.rabbitmqProducer
+          .emitirIncidenciaCritica({
+            evento: 'INCIDENCIA_CRITICA_REGISTRADA',
+            id_incidencia: apiIncidencia.id_incidencia,
+            id_activo: apiIncidencia.id_activo,
+            id_reportante: apiIncidencia.id_reportante,
+            titulo: apiIncidencia.titulo,
+            descripcion: apiIncidencia.descripcion,
+            prioridad: PrioridadIncidencia.critica,
+            fecha_creacion: apiIncidencia.fecha_creacion,
+            estado: apiIncidencia.estado?.nombre_estado || 'Reportada',
+          })
+          .catch((err) => {
+            this.logger.error(
+              `[RABBITMQ] Error no controlado al emitir alerta crítica por escalamiento manual: ${err}`,
+            );
+          });
+      }
     }
 
     return apiIncidencia;

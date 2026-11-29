@@ -15,14 +15,17 @@ import { JwtService } from '@nestjs/jwt';
 export interface IncidenciaActualizadaPayload {
   id_incidencia: string;
   id_orden?: string | null;
+  id_reportante?: string | null;
   nuevo_estado: string;
   prioridad?: string | null;
+  prioridad_anterior?: string | null;
   accion?: string;
   tipo_cambio?: string;
   cambio_prioridad?: boolean;
   titulo?: string;
   id_activo?: string;
   id_tecnico?: string | null;
+  email_tecnico?: string | null;
   nombre_tecnico?: string | null;
   es_reasignacion?: boolean;
   tecnico_anterior_id?: string | null;

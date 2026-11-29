@@ -12,13 +12,13 @@ import { PermissionsGuard } from './permissions.guard';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
-        const secret = config.get<string>('JWT_SECRET');
+        const secret = config.get<string>('JWT_SECRET')?.trim();
         if (config.get<string>('NODE_ENV') === 'production' && !secret) {
           throw new Error('JWT_SECRET es obligatorio en producción');
         }
 
         return {
-          secret: secret ?? 'super_secret_key_change_me',
+          secret: secret || 'super_secret_key_change_me',
           // ms-incidencias solo verifica tokens, no los crea. Esto es lo correcto.
           verifyOptions: { algorithms: ['HS256'] },
         };

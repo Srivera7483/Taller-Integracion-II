@@ -971,4 +971,152 @@ const transaction = {
       }
     });
   });
+
+  describe('Validación integral de notificaciones y eventos (incidencias, prioridades y resolución)', () => {
+    it('normaliza MS_NOTIFICACIONES_URL base agregando /notificar al despachar correos HTTP', async () => {
+      const prevUrl = process.env.MS_NOTIFICACIONES_URL;
+      process.env.MS_NOTIFICACIONES_URL = 'http://127.0.0.1:3004/';
+
+      try {
+        const httpPost = jest.fn().mockReturnValue(of({ status: 200 }));
+        const prismaLocal = {
+          $transaction: jest.fn(async (cb: any) =>
+            cb({
+              estadoIncidencia: {
+                findFirst: jest.fn().mockResolvedValue({ id_estado: 1, nombre_estado: 'Reportada' }),
+              },
+              incidencias: {
+                create: jest.fn().mockResolvedValue({ id_incidencia: 'inc-notif-1' }),
+                findUnique: jest.fn().mockResolvedValue({
+                  id_incidencia: 'inc-notif-1',
+                  id_activo: 'act-1',
+                  id_reportante: 'rep-1',
+                  titulo: 'Corte de luz en sala',
+                  descripcion: 'Sin energía',
+                  prioridad: 'alta',
+                  fecha_creacion: new Date(),
+                  historial_estados: [
+                    {
+                      id_historial: 'h-1',
+                      id_estado: 1,
+                      fecha_creacion: new Date(),
+                      estado: { id_estado: 1, nombre_estado: 'Reportada' },
+                    },
+                  ],
+                  evidencias: [],
+                  ordenes_trabajo: [],
+                }),
+              },
+              historialEstados: { create: jest.fn().mockResolvedValue({}) },
+            }),
+          ),
+        } as any;
+
+        const svc = new IncidenciasService(prismaLocal, { post: httpPost } as any);
+        await svc.crear(
+          {
+            id_activo: 'act-1',
+            titulo: 'Corte de luz en sala',
+            descripcion: 'Sin energía',
+            prioridad: 'alta',
+          } as any,
+          'rep-1',
+          'reportante@uct.cl',
+        );
+
+        expect(httpPost).toHaveBeenCalledWith(
+          'http://127.0.0.1:3004/notificar',
+          expect.objectContaining({
+            email: 'reportante@uct.cl',
+          }),
+        );
+      } finally {
+        if (prevUrl !== undefined) process.env.MS_NOTIFICACIONES_URL = prevUrl;
+        else delete process.env.MS_NOTIFICACIONES_URL;
+      }
+    });
+
+    it('clasificarPrioridad a crítica emite incidencia_actualizada (WS/RMQ) con id_reportante y prioridad_anterior + alerta crítica', async () => {
+      const prismaLocal = {
+        incidencias: {
+          findUnique: jest.fn().mockResolvedValue({
+            id_incidencia: 'inc-prio-1',
+            id_activo: 'act-1',
+            id_reportante: 'rep-99',
+            titulo: 'Fuga de agua crítica',
+            descripcion: 'Fuga en tablero',
+            prioridad: 'media',
+          }),
+          update: jest.fn().mockResolvedValue({
+            id_incidencia: 'inc-prio-1',
+            id_activo: 'act-1',
+            id_reportante: 'rep-99',
+            titulo: 'Fuga de agua crítica',
+            descripcion: 'Fuga en tablero',
+            prioridad: 'critica',
+            fecha_creacion: new Date(),
+            historial_estados: [
+              {
+                id_historial: 'h-1',
+                id_estado: 1,
+                fecha_creacion: new Date(),
+                estado: { id_estado: 1, nombre_estado: 'Reportada' },
+              },
+            ],
+            evidencias: [],
+            ordenes_trabajo: [],
+          }),
+        },
+      } as any;
+
+      const mockGateway = {
+        emitirIncidenciaActualizada: jest.fn().mockReturnValue({ tiempoMs: 1 }),
+      } as any;
+      const mockRabbitmq = {
+        emitirIncidenciaActualizada: jest.fn().mockResolvedValue(true),
+        emitirIncidenciaCritica: jest.fn().mockResolvedValue(true),
+      } as any;
+
+      const svc = new IncidenciasService(
+        prismaLocal,
+        { post: jest.fn() } as any,
+        mockRabbitmq,
+        undefined,
+        undefined,
+        undefined,
+        mockGateway,
+      );
+
+      await svc.clasificarPrioridad('inc-prio-1', 'Crítica');
+
+      expect(mockGateway.emitirIncidenciaActualizada).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id_incidencia: 'inc-prio-1',
+          id_reportante: 'rep-99',
+          prioridad: 'critica',
+          prioridad_anterior: 'media',
+          accion: 'CAMBIO_PRIORIDAD',
+          cambio_prioridad: true,
+        }),
+        null,
+      );
+      expect(mockRabbitmq.emitirIncidenciaActualizada).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id_incidencia: 'inc-prio-1',
+          id_reportante: 'rep-99',
+          prioridad: 'critica',
+          prioridad_anterior: 'media',
+          cambio_prioridad: true,
+        }),
+      );
+      expect(mockRabbitmq.emitirIncidenciaCritica).toHaveBeenCalledWith(
+        expect.objectContaining({
+          evento: 'INCIDENCIA_CRITICA_REGISTRADA',
+          id_incidencia: 'inc-prio-1',
+          id_reportante: 'rep-99',
+          prioridad: 'critica',
+        }),
+      );
+    });
+  });
 });

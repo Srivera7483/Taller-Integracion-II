@@ -12,6 +12,40 @@ const { io: createIoClient } = require('socket.io-client');
 const { attachRedisAdapter } = require('./redis-adapter');
 const jwt = require('jsonwebtoken');
 
+const DEFAULT_PROXY_TIMEOUT_MS = 15_000;
+
+const PROXY_TIMEOUT_ERROR_CODES = new Set([
+    'FST_REPLY_FROM_TIMEOUT',
+    'FST_REPLY_FROM_GATEWAY_TIMEOUT',
+    'FST_REPLY_FROM_HTTP_REQUEST_TIMEOUT',
+    'FST_REPLY_FROM_HTTP2_REQUEST_TIMEOUT',
+    'FST_REPLY_FROM_HTTP2_SESSION_TIMEOUT',
+    'UND_ERR_CONNECT_TIMEOUT',
+    'UND_ERR_HEADERS_TIMEOUT',
+    'UND_ERR_BODY_TIMEOUT',
+    'ETIMEDOUT',
+]);
+
+const resolveProxyTimeoutMs = (value) => {
+    if (value === undefined || value === null || value === '') {
+        return DEFAULT_PROXY_TIMEOUT_MS;
+    }
+    const parsed = Number(value);
+    const integerMs = Math.floor(parsed);
+    return Number.isFinite(parsed) && integerMs > 0 ? integerMs : DEFAULT_PROXY_TIMEOUT_MS;
+};
+
+const isProxyTimeoutError = (rawError) => {
+    const err = rawError?.error || rawError;
+    const cause = err?.cause;
+    return Boolean(
+        err?.statusCode === 504 ||
+            cause?.statusCode === 504 ||
+            PROXY_TIMEOUT_ERROR_CODES.has(err?.code) ||
+            PROXY_TIMEOUT_ERROR_CODES.has(cause?.code)
+    );
+};
+
 const DEFAULT_ALLOWED_ORIGINS = [
     'http://localhost:5173',
     'http://localhost:4173',
@@ -444,13 +478,49 @@ const buildGateway = (options = {}) => {
         });
     });
 
+    const proxyTimeoutMs = resolveProxyTimeoutMs(
+        options.proxyTimeoutMs ?? process.env.GATEWAY_PROXY_TIMEOUT_MS
+    );
+    fastify.proxyTimeoutMs = proxyTimeoutMs;
+
+    const formatTimeoutLabel = (ms) => (ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`);
+
     const handleProxyError = (reply, error) => {
+        if (isProxyTimeoutError(error)) {
+            fastify.log.warn(
+                { err: error?.error || error, timeoutMs: proxyTimeoutMs },
+                'Tiempo de espera agotado al esperar respuesta del microservicio de destino'
+            );
+            reply.code(504).send({
+                statusCode: 504,
+                error: 'Gateway Timeout',
+                message: `El microservicio de destino excedió el tiempo máximo de respuesta (${formatTimeoutLabel(proxyTimeoutMs)}).`,
+            });
+            return;
+        }
+
         fastify.log.error(error, 'Fallo al conectar con el microservicio de destino');
         reply.code(502).send({
             error: 'Bad Gateway',
             message: 'El microservicio de destino se encuentra apagado o inaccesible en este momento.',
         });
     };
+
+    const registerServiceProxy = (proxyConfig) =>
+        fastify.register(proxy, {
+            undici: {
+                connectTimeout: proxyTimeoutMs,
+                headersTimeout: proxyTimeoutMs,
+                bodyTimeout: proxyTimeoutMs,
+            },
+            destroyAgent: true,
+            ...proxyConfig,
+            replyOptions: {
+                timeout: proxyTimeoutMs,
+                onError: handleProxyError,
+                ...(proxyConfig.replyOptions || {}),
+            },
+        });
 
     fastify.register(fastifyCors, {
         origin: true,
@@ -466,61 +536,53 @@ const buildGateway = (options = {}) => {
         ],
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.activosUrl || process.env.MS_ACTIVOS_URL || 'http://localhost:3003',
         prefix: '/api/v1/activos',
         rewritePrefix: '/api/v1/activos',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.activosUrl || process.env.MS_ACTIVOS_URL || 'http://localhost:3003',
         prefix: '/api/v1/mantenimientos',
         rewritePrefix: '/api/v1/mantenimientos',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/incidencias',
         rewritePrefix: '/api/v1/incidencias',
-        replyOptions: { onError: handleProxyError }
     });
 
     // TAL-128: Proxy transparente para estadísticas de incidencias (MTTR e indicadores)
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/estadisticas',
         rewritePrefix: '/api/v1/estadisticas',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/ordenes-trabajo',
         rewritePrefix: '/api/v1/ordenes-trabajo',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/estados-incidencia',
         rewritePrefix: '/api/v1/estados-incidencia',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/tipos-evidencia',
         rewritePrefix: '/api/v1/tipos-evidencia',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/sincronizacion',
         rewritePrefix: '/api/v1/sincronizacion',
-        replyOptions: { onError: handleProxyError }
     });
 
     const authUrl = options.authUrl || process.env.MS_AUTH_URL || 'http://localhost:3001';
@@ -533,7 +595,7 @@ const buildGateway = (options = {}) => {
         errorResponseBuilder: buildRateLimitErrorResponse,
     };
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/auth',
         routes: loginRoutes,
@@ -542,17 +604,15 @@ const buildGateway = (options = {}) => {
         config: {
             rateLimit: loginRateLimitConfig,
         },
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/auth',
         rewritePrefix: '/auth',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/autenticacion',
         routes: loginRoutes,
@@ -561,28 +621,24 @@ const buildGateway = (options = {}) => {
         config: {
             rateLimit: loginRateLimitConfig,
         },
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/autenticacion',
         rewritePrefix: '/autenticacion',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/usuarios',
         rewritePrefix: '/auth/usuarios',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.notificacionesUrl || process.env.MS_NOTIFICACIONES_URL || 'http://127.0.0.1:3004',
         prefix: '/api/v1/notificaciones',
         rewritePrefix: '/notificar',
-        replyOptions: { onError: handleProxyError }
     });
 
     // TAL-2: Configuración de Socket.io sobre el servidor HTTP nativo de Fastify
@@ -696,14 +752,27 @@ const buildGateway = (options = {}) => {
         const eventosActualizadasRecientes = new Set();
         const emitirIncidenciaActualizadaBridge = (payload) => {
             const id = payload?.id_incidencia || payload?.id;
-            const subTipo =
-                payload?.accion ||
-                payload?.tipo_cambio ||
-                (payload?.cambio_prioridad ? `prio_${payload?.prioridad}` : null) ||
-                payload?.nuevo_estado ||
-                payload?.estado ||
-                payload?.prioridad ||
-                '';
+            const esCambioPrioridad = Boolean(
+                payload?.cambio_prioridad === true ||
+                    payload?.accion === 'CAMBIO_PRIORIDAD' ||
+                    payload?.tipo_cambio === 'CAMBIO_PRIORIDAD'
+            );
+            const esAsignacionOrden = Boolean(
+                payload?.tipo_evento === 'ASIGNACION_ORDEN' ||
+                    payload?.accion === 'ASIGNACION' ||
+                    payload?.accion === 'REASIGNACION' ||
+                    payload?.id_orden
+            );
+            const subTipo = esCambioPrioridad
+                ? `prio_${String(payload?.prioridad || '').trim().toLowerCase()}`
+                : esAsignacionOrden
+                  ? `orden_${payload?.es_reasignacion || payload?.accion === 'REASIGNACION' ? 'reasig' : 'asig'}_${payload?.id_orden || ''}_${payload?.id_tecnico || payload?.usuario_responsable || ''}`
+                  : payload?.accion ||
+                    payload?.tipo_cambio ||
+                    payload?.nuevo_estado ||
+                    payload?.estado ||
+                    payload?.prioridad ||
+                    '';
             const clave = id ? `act:${id}:${subTipo}` : null;
             if (clave) {
                 if (eventosActualizadasRecientes.has(clave)) {
@@ -1041,4 +1110,11 @@ if (require.main === module) {
     start();
 }
 
-module.exports = { buildGateway, start, getAllowedOrigins, DEFAULT_ALLOWED_ORIGINS };
+module.exports = {
+    buildGateway,
+    start,
+    getAllowedOrigins,
+    DEFAULT_ALLOWED_ORIGINS,
+    DEFAULT_PROXY_TIMEOUT_MS,
+    resolveProxyTimeoutMs,
+};

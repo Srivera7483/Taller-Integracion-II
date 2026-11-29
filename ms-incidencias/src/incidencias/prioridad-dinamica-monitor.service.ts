@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PrioridadDinamicaService } from './prioridad-dinamica.service';
 import { RabbitmqProducerService } from '../rabbitmq/rabbitmq-producer.service';
 import { PrioridadDinamicaEscaladaEvento } from '../rabbitmq/interfaces/incidencia-evento.interface';
+import { IncidenciasGateway } from '../websockets/incidencias.gateway';
 
 export interface ResultadoEvaluacionPrioridades {
   evaluadas: number;
@@ -39,6 +40,8 @@ export class PrioridadDinamicaMonitorService
     private readonly prioridadDinamicaService: PrioridadDinamicaService,
     @Optional()
     private readonly rabbitmqProducer?: RabbitmqProducerService,
+    @Optional()
+    private readonly incidenciasGateway?: IncidenciasGateway,
   ) {}
 
   onModuleInit() {
@@ -202,6 +205,24 @@ export class PrioridadDinamicaMonitorService
         if (publicado) {
           this.ultimaPrioridadNotificada.set(inc.id_incidencia, claveNueva);
           eventosEmitidos.push(evento);
+
+          if (this.incidenciasGateway) {
+            this.incidenciasGateway.emitirIncidenciaActualizada({
+              id_incidencia: inc.id_incidencia,
+              id_reportante: inc.id_reportante ?? null,
+              titulo: inc.titulo,
+              id_activo: inc.id_activo,
+              nuevo_estado: calculo.estado_actual,
+              prioridad: calculo.prioridad_relativa,
+              prioridad_anterior: prioridadAnteriorLabel,
+              accion: 'CAMBIO_PRIORIDAD',
+              tipo_cambio: 'CAMBIO_PRIORIDAD',
+              cambio_prioridad: true,
+              usuario_responsable: null,
+              timestamp: evento.timestamp,
+              tipo_evento: 'CAMBIO_ESTADO',
+            });
+          }
         }
       }
 

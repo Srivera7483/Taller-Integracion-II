@@ -1,5 +1,5 @@
-import api from './api';
-import { getUsuarioActual } from './authService';
+import api from './api.js';
+import { getUsuarioActual } from './authService.js';
 
 const REGEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

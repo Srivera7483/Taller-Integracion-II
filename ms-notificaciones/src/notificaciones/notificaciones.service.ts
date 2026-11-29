@@ -505,6 +505,7 @@ export class NotificacionesService {
 
     switch (tipoEvento.toUpperCase()) {
       case 'INCIDENCIA_CRITICA':
+      case 'INCIDENCIA_CRITICA_REGISTRADA':
         return this.procesarIncidenciaCritica({
           ...dto.metadata,
           asunto: dto.asunto,
@@ -513,6 +514,8 @@ export class NotificacionesService {
         });
 
       case 'ORDEN_ASIGNADA':
+      case 'ORDEN_TRABAJO_ASIGNADA':
+      case 'ORDEN_TRABAJO_REASIGNADA':
         return this.procesarOrdenAsignada({
           ...dto.metadata,
           asunto: dto.asunto,

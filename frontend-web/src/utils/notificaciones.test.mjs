@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  debeRecibirNotificacion,
+  normalizarEventoNotificacion,
+  generarClaveDeduplicacion,
+} from './notificaciones.js';
+
+const supervisor = { id_usuario: 'sup-1', rol: 'SUPERVISOR' };
+const admin = { id_usuario: 'adm-1', rol: 'ADMINISTRADOR' };
+const tecnicoA = { id_usuario: 'tec-a', rol: 'TECNICO' };
+const tecnicoB = { id_usuario: 'tec-b', rol: 'TECNICO' };
+const reportante = { id_usuario: 'rep-1', rol: 'REPORTANTE' };
+const otroReportante = { id_usuario: 'rep-2', rol: 'REPORTANTE' };
+
+test('Notificaciones: cambios de estado llegan al reportante, al técnico responsable y a supervisores/admins', () => {
+  const payloadEstado = {
+    id_incidencia: 'inc-100',
+    id_reportante: 'rep-1',
+    titulo: 'Proyector sin imagen en C101',
+    nuevo_estado: 'RESUELTA',
+    usuario_responsable: 'tec-a',
+    tipo_evento: 'CAMBIO_ESTADO',
+  };
+
+  assert.equal(debeRecibirNotificacion(payloadEstado, 'incidencia_actualizada', reportante), true);
+  assert.equal(debeRecibirNotificacion(payloadEstado, 'incidencia_actualizada', tecnicoA), true);
+  assert.equal(debeRecibirNotificacion(payloadEstado, 'incidencia_actualizada', supervisor), true);
+  assert.equal(debeRecibirNotificacion(payloadEstado, 'incidencia_actualizada', admin), true);
+  assert.equal(debeRecibirNotificacion(payloadEstado, 'incidencia_actualizada', tecnicoB), false);
+  assert.equal(debeRecibirNotificacion(payloadEstado, 'incidencia_actualizada', otroReportante), false);
+});
+
+test('Notificaciones: cambios de prioridad se muestran a supervisores/admins con clave única por nivel', () => {
+  const payloadAlta = {
+    id_incidencia: 'inc-200',
+    titulo: 'Fuga de agua',
+    prioridad: 'alta',
+    accion: 'CAMBIO_PRIORIDAD',
+    cambio_prioridad: true,
+    tipo_evento: 'CAMBIO_ESTADO',
+  };
+  const payloadCritica = {
+    ...payloadAlta,
+    prioridad: 'critica',
+  };
+
+  assert.equal(debeRecibirNotificacion(payloadAlta, 'incidencia_actualizada', supervisor), true);
+  assert.equal(debeRecibirNotificacion(payloadAlta, 'incidencia_actualizada', admin), true);
+  assert.equal(debeRecibirNotificacion(payloadAlta, 'incidencia_actualizada', tecnicoA), false);
+  assert.equal(debeRecibirNotificacion(payloadAlta, 'incidencia_actualizada', reportante), false);
+
+  const keyAlta = generarClaveDeduplicacion(payloadAlta, 'incidencia_actualizada');
+  const keyCritica = generarClaveDeduplicacion(payloadCritica, 'incidencia_actualizada');
+  assert.notEqual(keyAlta, keyCritica);
+
+  const notifCritica = normalizarEventoNotificacion(payloadCritica, 'incidencia_actualizada', supervisor);
+  assert.equal(notifCritica.titulo, 'Prioridad actualizada');
+  assert.match(notifCritica.mensaje, /Crítica/);
+});
+
+test('Notificaciones: asignación y reasignación de orden llegan solo al técnico asignado, supervisores y admins', () => {
+  const payloadOrden = {
+    id_incidencia: 'inc-300',
+    id_orden: 'ord-300',
+    titulo: 'Switch sin enlace',
+    id_tecnico: 'tec-a',
+    nombre_tecnico: 'Eduardo Necul',
+    nuevo_estado: 'ASIGNADA',
+    tipo_evento: 'ASIGNACION_ORDEN',
+    es_reasignacion: false,
+  };
+
+  assert.equal(debeRecibirNotificacion(payloadOrden, 'incidencia_actualizada', tecnicoA), true);
+  assert.equal(debeRecibirNotificacion(payloadOrden, 'incidencia_actualizada', tecnicoB), false);
+  assert.equal(debeRecibirNotificacion(payloadOrden, 'incidencia_actualizada', reportante), false);
+  assert.equal(debeRecibirNotificacion(payloadOrden, 'incidencia_actualizada', supervisor), true);
+
+  const notifTecnico = normalizarEventoNotificacion(payloadOrden, 'incidencia_actualizada', tecnicoA);
+  assert.equal(notifTecnico.titulo, 'Asignación de orden');
+  assert.match(notifTecnico.mensaje, /Te han asignado/);
+});

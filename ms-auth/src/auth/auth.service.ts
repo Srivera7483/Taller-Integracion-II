@@ -26,13 +26,13 @@ function getRolePermissions(user: any): string[] {
 }
 
 function getRefreshTokenSecret(): string {
-  const refreshSecret = process.env.JWT_REFRESH_SECRET;
+  const refreshSecret = process.env.JWT_REFRESH_SECRET?.trim();
 
   if (!refreshSecret && process.env.NODE_ENV === 'production') {
     throw new Error('JWT_REFRESH_SECRET must be configured in production');
   }
 
-  return refreshSecret ?? process.env.JWT_SECRET ?? 'dev-secret-change-me';
+  return refreshSecret || process.env.JWT_SECRET?.trim() || 'dev-secret-change-me';
 }
 
 @Injectable()
