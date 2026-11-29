@@ -38,6 +38,7 @@ export class SincronizacionService {
   async procesarLote(
     acciones: SyncActionDto[],
     usuario: JwtUser,
+    authHeader?: string,
   ): Promise<ResultadoLoteSincronizacion> {
     const idUsuario = usuario.sub || usuario.userId;
     const emailUsuario = usuario.email;
@@ -81,6 +82,7 @@ export class SincronizacionService {
               accion,
               idUsuario,
               emailUsuario,
+              authHeader,
             );
             resultadoItem.recurso_id = recurso_id;
             break;
@@ -144,6 +146,7 @@ export class SincronizacionService {
     accion: SyncActionDto,
     idUsuario: string,
     emailUsuario?: string,
+    authHeader?: string,
   ): Promise<string> {
     const payload = accion.payload ?? {};
     const idActivo = payload.id_activo;
@@ -171,11 +174,14 @@ export class SincronizacionService {
       prioridad: this.normalizarPrioridad(payload.prioridad),
     };
 
-    const creada = await this.incidenciasService.crear(
-      crearDto,
-      idUsuario,
-      emailUsuario,
-    );
+    const creada = authHeader
+      ? await this.incidenciasService.crear(
+          crearDto,
+          idUsuario,
+          emailUsuario,
+          authHeader,
+        )
+      : await this.incidenciasService.crear(crearDto, idUsuario, emailUsuario);
     if (!creada?.id_incidencia) {
       throw new Error(
         'No se obtuvo id_incidencia tras crear la incidencia',
@@ -350,11 +356,15 @@ export class SincronizacionService {
     return idIncidencia;
   }
 
-  private normalizarPrioridad(
-    valor: any,
-  ): PrioridadIncidencia | undefined {
-    if (!valor) return PrioridadIncidencia.media;
-    const v = String(valor).toLowerCase();
+  private normalizarPrioridad(valor: unknown): PrioridadIncidencia {
+    if (valor === undefined || valor === null || valor === '') {
+      return PrioridadIncidencia.media;
+    }
+    const v = String(valor)
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
     switch (v) {
       case 'baja':
         return PrioridadIncidencia.baja;
@@ -362,8 +372,12 @@ export class SincronizacionService {
         return PrioridadIncidencia.media;
       case 'alta':
         return PrioridadIncidencia.alta;
+      case 'critica':
+        return PrioridadIncidencia.critica;
       default:
-        return PrioridadIncidencia.media;
+        throw new BadRequestException(
+          'prioridad debe ser una de: baja, media, alta o critica',
+        );
     }
   }
 }

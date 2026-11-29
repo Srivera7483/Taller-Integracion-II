@@ -52,9 +52,33 @@ export interface EmisionResultado {
   payload: IncidenciaActualizadaPayload;
 }
 
+const DEFAULT_WS_ALLOWED_ORIGINS = [
+  'http://localhost:5173',
+  'http://localhost:4173',
+  'http://localhost:3000',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:3000',
+  'http://localhost:8081',
+  'http://localhost:19006',
+  'capacitor://localhost',
+  'ionic://localhost',
+];
+
+const resolveWsAllowedOrigins = (): string[] => {
+  const raw = process.env.CORS_ORIGINS ?? process.env.CORS_ALLOWED_ORIGINS;
+  if (!raw) {
+    return DEFAULT_WS_ALLOWED_ORIGINS;
+  }
+  const parsed = raw
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  return parsed.length > 0 ? parsed : DEFAULT_WS_ALLOWED_ORIGINS;
+};
+
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: resolveWsAllowedOrigins(),
     credentials: true,
   },
 })
@@ -114,9 +138,21 @@ export class IncidenciasGateway
     };
   }
 
+  private esEntornoPruebasSinJwt(): boolean {
+    return (
+      !this.jwtService &&
+      (Boolean(process.env.JEST_WORKER_ID) || process.env.NODE_ENV === 'test')
+    );
+  }
+
   private autenticarSocketConJwt(client: Socket): any | null {
     if (!this.jwtService) {
-      return null;
+      if (this.esEntornoPruebasSinJwt()) {
+        return null;
+      }
+      const errorConfig: any = new Error('JwtService no disponible para autenticar WebSocket');
+      errorConfig.data = { code: 4401 };
+      throw errorConfig;
     }
     const token = this.extraerTokenHandshake(client);
     if (!token) {
@@ -162,7 +198,7 @@ export class IncidenciasGateway
 
   afterInit(server?: Server) {
     this.logger.log('[WS] IncidenciasGateway inicializado para WebSockets');
-    if (server && typeof server.use === 'function' && this.jwtService) {
+    if (server && typeof server.use === 'function' && (this.jwtService || !this.esEntornoPruebasSinJwt())) {
       server.use((socket, next) => {
         try {
           this.autenticarSocketConJwt(socket);
@@ -176,7 +212,7 @@ export class IncidenciasGateway
 
   handleConnection(client: Socket) {
     let verifiedUser = client?.data?.user || null;
-    if (this.jwtService && !verifiedUser) {
+    if ((this.jwtService || !this.esEntornoPruebasSinJwt()) && !verifiedUser) {
       try {
         verifiedUser = this.autenticarSocketConJwt(client);
       } catch {
@@ -187,6 +223,10 @@ export class IncidenciasGateway
 
     this.logger.log(`[WS] Cliente conectado: ${client.id}`);
     const query = client.handshake?.query;
+
+    if (verifiedUser && this.tieneAccesoLecturaIncidencias(verifiedUser)) {
+      client.join('incidencias');
+    }
 
     if (query?.incidencia) {
       const salaIncidencia = `incidencia_${query.incidencia}`;
@@ -204,16 +244,18 @@ export class IncidenciasGateway
       }
     }
 
-    const rolConfiable = this.jwtService
-      ? verifiedUser?.rol
-      : verifiedUser?.rol || (query?.rol ? this.normalizarRol(String(query.rol)) : '');
+    const rolConfiable =
+      this.jwtService || !this.esEntornoPruebasSinJwt()
+        ? verifiedUser?.rol
+        : verifiedUser?.rol || (query?.rol ? this.normalizarRol(String(query.rol)) : '');
 
     if (rolConfiable) {
       const salaRol = `rol_${rolConfiable}`;
       client.join(salaRol);
-      const debeUnirseACoordinadores = this.jwtService
-        ? this.esUsuarioCoordinador(verifiedUser)
-        : ['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolConfiable);
+      const debeUnirseACoordinadores =
+        this.jwtService || !this.esEntornoPruebasSinJwt()
+          ? this.esUsuarioCoordinador(verifiedUser)
+          : ['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolConfiable);
       if (debeUnirseACoordinadores) {
         client.join('coordinadores');
         this.logger.log(
@@ -247,7 +289,9 @@ export class IncidenciasGateway
   }
 
   private esSalaPermitida(roomName: string, client: Socket): boolean {
-    if (!this.jwtService) return true;
+    if (!this.jwtService) {
+      return this.esEntornoPruebasSinJwt();
+    }
     const usuario = client?.data?.user;
     if (!usuario) return false;
     const salaLimpia = String(roomName || '').trim();
@@ -259,7 +303,7 @@ export class IncidenciasGateway
     if (salaLimpia === 'coordinadores') return esCoord;
     if (salaLimpia.startsWith('rol_')) {
       const rolDestino = this.normalizarRol(salaLimpia.slice(4));
-      return esCoord || (Boolean(rol) && rol === rolDestino);
+      return Boolean(rol) && rol === rolDestino;
     }
     if (salaLimpia === 'incidencias') {
       return this.tieneAccesoLecturaIncidencias(usuario);
@@ -271,13 +315,37 @@ export class IncidenciasGateway
     return false;
   }
 
+  private sincronizarSalasTrasReauth(client: Socket, usuarioActualizado: any): void {
+    const salasActuales = client?.rooms ? Array.from(client.rooms) : [];
+    for (const sala of salasActuales) {
+      if (sala === client.id) continue;
+      if (!this.esSalaPermitida(sala, client)) {
+        client.leave?.(sala);
+      }
+    }
+
+    if (this.tieneAccesoLecturaIncidencias(usuarioActualizado)) {
+      client.join?.('incidencias');
+    }
+    if (this.esUsuarioCoordinador(usuarioActualizado)) {
+      client.join?.('coordinadores');
+    }
+    if (usuarioActualizado?.rol) {
+      client.join?.(`rol_${usuarioActualizado.rol}`);
+    }
+  }
+
   @SubscribeMessage('reauth')
   handleReauth(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: string | { token?: string },
   ) {
     if (!this.jwtService) {
-      return { ok: true };
+      if (this.esEntornoPruebasSinJwt()) {
+        return { ok: true };
+      }
+      client.disconnect?.(true);
+      return { ok: false, code: 4401, message: 'JwtService no disponible' };
     }
     const tokenCrudo =
       typeof data === 'string'
@@ -298,6 +366,7 @@ export class IncidenciasGateway
       const usuarioActualizado = this.verificarYConstruirUsuario(tokenLimpio);
       client.data = client.data || {};
       client.data.user = usuarioActualizado;
+      this.sincronizarSalasTrasReauth(client, usuarioActualizado);
       return { ok: true };
     } catch {
       client.disconnect?.(true);
@@ -469,10 +538,12 @@ export class IncidenciasGateway
     }
 
     if (this.server) {
+      let emisor: any = this.server;
       for (const sala of salasTarget) {
-        this.server.to(sala).emit('nueva_incidencia', payload);
-        this.server.to(sala).emit('nueva-incidencia', payload);
+        emisor = emisor.to(sala);
       }
+      emisor.emit('nueva_incidencia', payload);
+      emisor.emit('nueva-incidencia', payload);
     }
 
     return {

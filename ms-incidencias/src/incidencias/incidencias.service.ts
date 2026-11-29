@@ -6,6 +6,7 @@ import {
   NotFoundException,
   ForbiddenException,
   InternalServerErrorException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { Prisma, PrioridadIncidencia } from '@prisma/client';
@@ -298,12 +299,94 @@ export class IncidenciasService {
     };
   }
 
+  /**
+   * Valida contra ms-activos que el activo exista y no esté DADO_DE_BAJA
+   * antes de persistir una nueva incidencia. Falla en modo cerrado (sin fallback silencioso).
+   */
+  private async validarActivoExistente(
+    idActivo: string,
+    authHeader?: string,
+  ): Promise<void> {
+    if (!idActivo || !idActivo.trim()) {
+      throw new BadRequestException('id_activo no puede estar vacío');
+    }
+
+    try {
+      const resp = await firstValueFrom(
+        this.httpService.get(
+          `${this.activosUrl}/api/v1/activos/${encodeURIComponent(idActivo.trim())}`,
+          {
+            timeout: 3000,
+            ...(authHeader ? { headers: { Authorization: authHeader } } : {}),
+          },
+        ),
+      );
+      const activo = resp?.data?.datos ?? resp?.data;
+      if (
+        !activo ||
+        typeof activo !== 'object' ||
+        !(activo.id || activo.id_activo)
+      ) {
+        throw new NotFoundException(
+          `No existe un activo registrado con el ID '${idActivo}'.`,
+        );
+      }
+
+      const estadoActivo = String(activo.estado || '')
+        .trim()
+        .toUpperCase();
+      if (estadoActivo === 'DADO_DE_BAJA') {
+        throw new BadRequestException(
+          `El activo '${idActivo}' se encuentra DADO_DE_BAJA y no admite nuevas incidencias.`,
+        );
+      }
+
+      const edificio =
+        activo.id_edificio ||
+        activo.idEdificio ||
+        activo.edificio ||
+        (activo.ubicacion ? this.extraerEdificio(activo.ubicacion) : null);
+      if (edificio) {
+        this.edificioPorActivoCache.set(idActivo, String(edificio));
+      }
+    } catch (error: any) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
+        throw error;
+      }
+
+      const status = error?.response?.status;
+      if (status === 404) {
+        throw new NotFoundException(
+          `No existe un activo registrado con el ID '${idActivo}'.`,
+        );
+      }
+      if (status === 400) {
+        throw new BadRequestException(
+          error?.response?.data?.message ||
+            `El identificador de activo '${idActivo}' no es válido.`,
+        );
+      }
+
+      this.logger.error(
+        `[IncidenciasService] Error al validar activo '${idActivo}' contra ms-activos: ${error?.message || error}`,
+      );
+      throw new ServiceUnavailableException(
+        'No fue posible verificar la existencia del activo en ms-activos. Intenta nuevamente.',
+      );
+    }
+  }
+
   async crear(
     body: CrearIncidenciaDto,
     usuarioId: string,
     emailUsuario?: string,
     authHeader?: string,
   ) {
+    await this.validarActivoExistente(body.id_activo, authHeader);
+
     const prioridadAsignada =
       body.prioridad ?? PrioridadIncidencia.media;
 

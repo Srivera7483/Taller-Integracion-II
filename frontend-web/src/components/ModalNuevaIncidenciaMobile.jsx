@@ -38,6 +38,13 @@ const CATEGORIAS_RAPIDAS = [
   { id: 'otro', nombre: 'Otro', icon: FiHelpCircle, desc: 'Otra anomalía' },
 ];
 
+const PRIORIDADES_RAPIDAS = [
+  { id: 'baja', nombre: 'Baja' },
+  { id: 'media', nombre: 'Media' },
+  { id: 'alta', nombre: 'Alta' },
+  { id: 'critica', nombre: 'Crítica' },
+];
+
 const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -54,6 +61,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
   const [titulo, setTitulo] = useDraftState('incidencia-mobile', 'titulo', '');
   const [idActivo, setIdActivo] = useDraftState('incidencia-mobile', 'idActivo', '');
   const [categoria, setCategoria] = useDraftState('incidencia-mobile', 'categoria', '');
+  const [prioridad, setPrioridad] = useDraftState('incidencia-mobile', 'prioridad', 'media');
   const [descripcion, setDescripcion] = useDraftState('incidencia-mobile', 'descripcion', '');
   const [ubicacion, setUbicacion] = useDraftState('incidencia-mobile', 'ubicacion', '');
 
@@ -148,6 +156,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
     if (campo === 'titulo') setTitulo(valor);
     if (campo === 'idActivo') setIdActivo(valor);
     if (campo === 'categoria') setCategoria(valor);
+    if (campo === 'prioridad') setPrioridad(valor);
     if (campo === 'descripcion') setDescripcion(valor);
     if (campo === 'ubicacion') setUbicacion(valor);
 
@@ -292,6 +301,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
       titulo: titulo.trim(),
       id_activo: resolvedActivoId,
       descripcion: descripcionCompleta,
+      prioridad: prioridad || 'media',
     };
 
     let idGenerado = null;
@@ -532,6 +542,35 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
                 {errores.categoria}
               </p>
             )}
+          </div>
+
+          {/* Campo: Prioridad con Chips Táctiles */}
+          <div>
+            <span className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+              Prioridad <span className="text-red-600" aria-hidden="true">*</span>
+            </span>
+            <div role="group" aria-label="Prioridad de la incidencia" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {PRIORIDADES_RAPIDAS.map((prio) => {
+                const seleccionado = prioridad === prio.id;
+                return (
+                  <button
+                    key={prio.id}
+                    type="button"
+                    aria-pressed={seleccionado}
+                    disabled={isSubmitting}
+                    onClick={() => handleFieldChange('prioridad', prio.id)}
+                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      seleccionado
+                        ? 'bg-primary-50 border-primary text-primary font-bold shadow-xs ring-1 ring-primary'
+                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    <span>{prio.nombre}</span>
+                    {seleccionado && <FiCheck className="w-3.5 h-3.5 text-primary" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Campo: Descripción */}

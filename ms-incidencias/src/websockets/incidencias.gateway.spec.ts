@@ -264,10 +264,83 @@ describe('IncidenciasGateway', () => {
       });
       expect(resultadoReauth).toEqual({ ok: true });
       const intentoTrasReauth = securedGateway.handleJoinRoom(revokedClient, {
-        rooms: ['coordinadores', 'incidencia_99'],
+        rooms: ['coordinadores', 'incidencia_99', 'rol_ADMINISTRADOR'],
       });
       expect(intentoTrasReauth.rooms).toEqual(
         expect.arrayContaining(['coordinadores', 'incidencia_99']),
+      );
+      expect((intentoTrasReauth as any).denied).toContain('rol_ADMINISTRADOR');
+    });
+
+    it('expulsa salas no autorizadas tras reauth con permisos revocados y evita emisiones duplicadas en emitirNuevaIncidencia', () => {
+      const mockJwtService = {
+        verify: jest.fn((token: string) => {
+          if (token === 'coord-valido') {
+            return {
+              sub: 'usr-c1',
+              rol: 'SUPERVISOR',
+              permissions: ['incidencias:ver', 'ordenes:asignar'],
+              tokenUse: 'access',
+            };
+          }
+          if (token === 'coord-revocado') {
+            return {
+              sub: 'usr-c1',
+              rol: 'SUPERVISOR',
+              permissions: [],
+              tokenUse: 'access',
+            };
+          }
+          throw new Error('invalid token');
+        }),
+      } as any;
+
+      const securedGateway = new IncidenciasGateway(mockJwtService);
+      securedGateway.server = mockServer as any;
+
+      const salas = new Set<string>(['sock-1', 'incidencias', 'coordinadores', 'incidencia_50', 'rol_SUPERVISOR']);
+      const client: any = {
+        id: 'sock-1',
+        data: {
+          user: {
+            sub: 'usr-c1',
+            rol: 'SUPERVISOR',
+            permissions: ['incidencias:ver', 'ordenes:asignar'],
+            hasExplicitPermissions: true,
+          },
+        },
+        rooms: salas,
+        join: jest.fn((r: string) => salas.add(r)),
+        leave: jest.fn((r: string) => salas.delete(r)),
+        disconnect: jest.fn(),
+      };
+
+      const resReauth = securedGateway.handleReauth(client, { token: 'coord-revocado' });
+      expect(resReauth).toEqual({ ok: true });
+      expect(client.leave).toHaveBeenCalledWith('coordinadores');
+      expect(client.leave).toHaveBeenCalledWith('incidencias');
+      expect(client.leave).toHaveBeenCalledWith('incidencia_50');
+      expect(salas.has('rol_SUPERVISOR')).toBe(true);
+
+      // emitirNuevaIncidencia debe encadenar .to() para emitir 1 vez por evento (sin duplicados multi-sala)
+      securedGateway.emitirNuevaIncidencia(
+        {
+          id_incidencia: 'inc-new-1',
+          titulo: 'Prueba sin duplicados',
+          timestamp: new Date().toISOString(),
+        },
+        'ED-1',
+      );
+      expect(mockServer.emit).toHaveBeenCalledTimes(2);
+      expect(mockServer.emit).toHaveBeenNthCalledWith(
+        1,
+        'nueva_incidencia',
+        expect.objectContaining({ id_incidencia: 'inc-new-1' }),
+      );
+      expect(mockServer.emit).toHaveBeenNthCalledWith(
+        2,
+        'nueva-incidencia',
+        expect.objectContaining({ id_incidencia: 'inc-new-1' }),
       );
     });
   });

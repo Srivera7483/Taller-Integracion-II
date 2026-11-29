@@ -663,6 +663,34 @@ const buildGateway = (options = {}) => {
             },
         });
 
+        // Sincroniza salas globales y dinámicas activas al conectar o reconectar el puente con ms-incidencias
+        upstreamSocket.on('connect', () => {
+            const salasBridge = new Set(['incidencias', 'coordinadores']);
+            const activeRooms = io.sockets?.adapter?.rooms;
+            if (activeRooms) {
+                for (const [roomName, members] of activeRooms.entries()) {
+                    if (
+                        members &&
+                        members.size > 0 &&
+                        (roomName.startsWith('incidencia_') || roomName.startsWith('edificio_'))
+                    ) {
+                        salasBridge.add(roomName);
+                    }
+                }
+            }
+            upstreamSocket.emit('join_room', { rooms: Array.from(salasBridge) });
+            fastify.log.info(
+                `[Socket.io - Bridge] Conectado a ms-incidencias (${incidenciasWsUrl}) con ${salasBridge.size} sala(s) sincronizada(s)`
+            );
+        });
+
+        upstreamSocket.on('connect_error', (err) => {
+            fastify.log.warn(
+                { err: err?.message, code: err?.data?.code },
+                `[Socket.io - Bridge] Error de conexión hacia ms-incidencias (${incidenciasWsUrl})`
+            );
+        });
+
         // Renueva el JWT del puente antes de los 15 minutos sin interrumpir la conexión hacia ms-incidencias.
         bridgeReauthTimer = setInterval(() => {
             if (upstreamSocket?.connected) {
@@ -718,13 +746,31 @@ const buildGateway = (options = {}) => {
                 setTimeout(() => eventosNuevasRecientes.delete(clave), 3000);
             }
 
-            io.to('incidencias').to('coordinadores').emit('nueva_incidencia', payload);
-            io.to('incidencias').to('coordinadores').emit('nueva-incidencia', payload);
+            let emisores = io.to('incidencias').to('coordinadores');
+            if (payload?.id_edificio) {
+                emisores = emisores.to(`edificio_${payload.id_edificio}`);
+            }
+            emisores.emit('nueva_incidencia', payload);
+            emisores.emit('nueva-incidencia', payload);
         };
 
         upstreamSocket.on('nueva-incidencia', emitirNuevaIncidenciaBridge);
         upstreamSocket.on('nueva_incidencia', emitirNuevaIncidenciaBridge);
     }
+
+    const esSalaDinamicaUpstream = (roomName) =>
+        typeof roomName === 'string' &&
+        (roomName.startsWith('incidencia_') || roomName.startsWith('edificio_'));
+
+    const sincronizarLeaveUpstreamSiVacia = (roomName) => {
+        if (!upstreamSocket || !esSalaDinamicaUpstream(roomName)) {
+            return;
+        }
+        const remaining = io.sockets?.adapter?.rooms?.get(roomName)?.size ?? 0;
+        if (remaining === 0) {
+            upstreamSocket.emit('leave_room', { room: roomName });
+        }
+    };
 
     const anticipoEmisionMs = Number.isFinite(options.tokenExpiryLeadMs)
         ? Math.max(0, options.tokenExpiryLeadMs)
@@ -732,33 +778,42 @@ const buildGateway = (options = {}) => {
 
     io.on('connection', (socket) => {
         // Claims verificados exclusivamente desde el JWT firmado por ms-auth (TAL-184)
-        const user = socket.data.user || { sub: 'anonymous', rol: 'ANONIMO', permissions: [] };
+        const initialUser = socket.data.user;
+        if (!initialUser || !initialUser.sub) {
+            fastify.log.warn(
+                `[Socket.io] Desconectando socket ${socket.id} sin usuario verificado en handshake`
+            );
+            socket.disconnect(true);
+            return;
+        }
         const query = socket.handshake.query || {};
 
         fastify.log.info(
-            `[Socket.io] Cliente conectado: ${socket.id}, user: ${user.sub || 'anonymous'}, rol: ${user.rol}`
+            `[Socket.io] Cliente conectado: ${socket.id}, user: ${initialUser.sub}, rol: ${initialUser.rol}`
         );
 
-        // Sala general de incidencias (validada por PBAC)
-        if (tieneAccesoLecturaIncidencias(user)) {
-            socket.join('incidencias');
-        }
+        const unirSalasBaseUsuario = (activeUser) => {
+            if (tieneAccesoLecturaIncidencias(activeUser)) {
+                socket.join('incidencias');
+            }
+            if (esUsuarioCoordinador(activeUser)) {
+                socket.join('coordinadores');
+            }
+            if (activeUser?.rol) {
+                socket.join(`rol_${activeUser.rol}`);
+            }
+        };
 
-        // Asignación automática de salas de rol y coordinación SOLO desde claims verificados del JWT
-        if (esUsuarioCoordinador(user)) {
-            socket.join('coordinadores');
-        }
-        if (user.rol) {
-            socket.join(`rol_${user.rol}`);
-        }
+        // Asignación automática de salas SOLO desde claims verificados del JWT
+        unirSalasBaseUsuario(initialUser);
 
         // Suscripción contextual opcional de incidencia/edificio si el usuario posee permiso de lectura
-        if (query.incidencia && tieneAccesoLecturaIncidencias(user)) {
+        if (query.incidencia && tieneAccesoLecturaIncidencias(initialUser)) {
             const roomInc = `incidencia_${query.incidencia}`;
             socket.join(roomInc);
             upstreamSocket?.emit('join_room', { room: roomInc });
         }
-        if (query.edificio && tieneAccesoLecturaIncidencias(user)) {
+        if (query.edificio && tieneAccesoLecturaIncidencias(initialUser)) {
             const roomEd = `edificio_${query.edificio}`;
             socket.join(roomEd);
             upstreamSocket?.emit('join_room', { room: roomEd });
@@ -766,6 +821,13 @@ const buildGateway = (options = {}) => {
 
         // Eventos dinámicos join_room / unirse_sala filtrados estrictamente con PBAC (cero spoofing)
         const handleJoinRoom = (data, ack) => {
+            const currentUser = socket.data.user;
+            if (!currentUser) {
+                const errResp = { status: 'error', message: 'Sesión no autenticada' };
+                if (typeof ack === 'function') ack(errResp);
+                return errResp;
+            }
+
             const solicitadas = new Set();
 
             if (typeof data === 'string' && data.trim()) {
@@ -804,7 +866,7 @@ const buildGateway = (options = {}) => {
             const salasDenegadas = [];
 
             for (const candidate of solicitadas) {
-                if (esSalaAutorizadaPBAC(candidate, user)) {
+                if (esSalaAutorizadaPBAC(candidate, currentUser)) {
                     socket.join(candidate);
                     salasUnidas.push(candidate);
                 } else {
@@ -812,8 +874,9 @@ const buildGateway = (options = {}) => {
                 }
             }
 
-            if (salasUnidas.length > 0) {
-                upstreamSocket?.emit('join_room', { rooms: salasUnidas });
+            const salasDinamicas = salasUnidas.filter((sala) => esSalaDinamicaUpstream(sala));
+            if (salasDinamicas.length > 0) {
+                upstreamSocket?.emit('join_room', { rooms: salasDinamicas });
             }
 
             const response = {
@@ -831,7 +894,7 @@ const buildGateway = (options = {}) => {
             const room = typeof data === 'string' ? data.trim() : String(data?.room || data?.sala || '').trim();
             if (room) {
                 socket.leave(room);
-                upstreamSocket?.emit('leave_room', { room });
+                sincronizarLeaveUpstreamSiVacia(room);
                 const response = { status: 'left', room };
                 if (typeof ack === 'function') {
                     ack(response);
@@ -901,9 +964,9 @@ const buildGateway = (options = {}) => {
             }, delayCorteMs);
         };
 
-        programarTimersExpiracion(user);
+        programarTimersExpiracion(initialUser);
 
-        // Renovación de JWT en caliente sobre el mismo socket abierto (cero pérdida de eventos ni salas)
+        // Renovación de JWT en caliente sobre el mismo socket abierto con revalidación PBAC de salas activas
         socket.on('reauth', (data, ack) => {
             const rawNewToken =
                 typeof data === 'string'
@@ -930,6 +993,17 @@ const buildGateway = (options = {}) => {
                     iat: newPayload.iat,
                 };
                 socket.data.user = updatedUser;
+
+                // Expulsar salas que ya no estén autorizadas tras cambio/revocación de permisos
+                for (const salaActual of Array.from(socket.rooms)) {
+                    if (salaActual === socket.id) continue;
+                    if (!esSalaAutorizadaPBAC(salaActual, updatedUser)) {
+                        socket.leave(salaActual);
+                        sincronizarLeaveUpstreamSiVacia(salaActual);
+                    }
+                }
+                unirSalasBaseUsuario(updatedUser);
+
                 programarTimersExpiracion(updatedUser);
                 if (typeof ack === 'function') {
                     ack({ ok: true, exp: updatedUser.exp });
@@ -942,8 +1016,18 @@ const buildGateway = (options = {}) => {
             }
         });
 
+        socket.on('disconnecting', () => {
+            socket.data.dynamicRoomsOnDisconnect = Array.from(socket.rooms).filter((room) =>
+                esSalaDinamicaUpstream(room)
+            );
+        });
+
         socket.on('disconnect', (reason) => {
             fastify.log.info(`[Socket.io] Cliente desconectado: ${socket.id}, reason: ${reason}`);
+            const dynamicRooms = socket.data.dynamicRoomsOnDisconnect || [];
+            for (const room of dynamicRooms) {
+                sincronizarLeaveUpstreamSiVacia(room);
+            }
             limpiarTimersExpiracion();
             socket.removeAllListeners();
         });

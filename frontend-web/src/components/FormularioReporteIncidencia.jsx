@@ -39,6 +39,13 @@ const CATEGORIAS_FALLA = [
   { id: 'otro', nombre: 'Otro', desc: 'Cualquier otra anomalía no categorizada' },
 ];
 
+const PRIORIDADES_INCIDENCIA = [
+  { id: 'baja', nombre: 'Baja', desc: 'Afectación menor sin interrupción operativa.' },
+  { id: 'media', nombre: 'Media', desc: 'Afectación moderada con alternativa temporal.' },
+  { id: 'alta', nombre: 'Alta', desc: 'Afectación relevante en operación de sala o servicio.' },
+  { id: 'critica', nombre: 'Crítica', desc: 'Detención total o riesgo crítico inmediato.' },
+];
+
 const FormularioReporteIncidencia = ({ onCancel }) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -64,6 +71,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
   const [idActivo, setIdActivo] = useDraftState('incidencia', 'idActivo', assetFromUrl, { preferInitial: true });
   const [isUrlPreloaded, setIsUrlPreloaded] = useState(Boolean(assetFromUrl));
   const [categoria, setCategoria] = useDraftState('incidencia', 'categoria', '');
+  const [prioridad, setPrioridad] = useDraftState('incidencia', 'prioridad', 'media');
   const [descripcion, setDescripcion] = useDraftState('incidencia', 'descripcion', '');
   const [ubicacion, setUbicacion] = useDraftState('incidencia', 'ubicacion', '');
 
@@ -187,6 +195,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       setIdActivo(value);
       setIsUrlPreloaded(false);
     } else if (field === 'categoria') setCategoria(value);
+    else if (field === 'prioridad') setPrioridad(value);
     else if (field === 'descripcion') setDescripcion(value);
 
     // Si el usuario ya intentó enviar o tocó el campo, revalidar inmediatamente
@@ -295,6 +304,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       setIsUrlPreloaded(false);
     }
     setCategoria('');
+    setPrioridad('media');
     setDescripcion('');
     setUbicacion('');
     handleLimpiarImagenes({ silent: true });
@@ -400,6 +410,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       titulo: titulo.trim(),
       id_activo: resolvedActivoId,
       descripcion: descripcionCompleta,
+      prioridad: prioridad || 'media',
     };
 
     if (esOffline) {
@@ -680,7 +691,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Campo: Categoría de Falla */}
           <div>
             <label htmlFor="incidencia-categoria" className="block text-sm font-medium text-gray-700 mb-1">
@@ -725,6 +736,38 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
                   : 'Ayuda a canalizar el ticket al equipo técnico idóneo.'}
               </p>
             )}
+          </div>
+
+          {/* Campo: Nivel de Prioridad */}
+          <div>
+            <label htmlFor="incidencia-prioridad" className="block text-sm font-medium text-gray-700 mb-1">
+              Prioridad <span className="text-red-500">*</span>
+            </label>
+            <div className="relative">
+              <select
+                id="incidencia-prioridad"
+                value={prioridad}
+                onChange={(e) => handleFieldChange('prioridad', e.target.value)}
+                disabled={isSubmitting}
+                className="w-full px-4 py-2.5 rounded-lg border border-gray-300 text-sm transition-all outline-none appearance-none bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed"
+                required
+              >
+                {PRIORIDADES_INCIDENCIA.map((prio) => (
+                  <option key={prio.id} value={prio.id}>
+                    {prio.nombre}
+                  </option>
+                ))}
+              </select>
+              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3.5 text-gray-400">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                </svg>
+              </div>
+            </div>
+            <p className="mt-1 text-xs text-gray-600">
+              {PRIORIDADES_INCIDENCIA.find((p) => p.id === prioridad)?.desc ||
+                'Define la urgencia inicial de atención para la incidencia.'}
+            </p>
           </div>
         </div>
       </div>

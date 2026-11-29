@@ -1701,3 +1701,180 @@ test('Rate Limit global aísla cuota por usuario autenticado (JWT sub), excluye 
     });
     assert.equal(terceraForjadaBloqueada.statusCode, 429);
 });
+
+test('Seguridad WebSocket: reauth revoca salas previas no autorizadas y actualiza PBAC en join_room', async (t) => {
+    const app = buildGateway({
+        ...unavailableServices,
+        jwtSecret: TEST_WS_JWT_SECRET,
+    });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address();
+
+    t.after(async () => {
+        await app.close();
+    });
+
+    const supervisorToken = signTestWsToken({
+        sub: 'usr-sup-reauth',
+        rol: 'SUPERVISOR',
+        permissions: ['incidencias:ver', 'ordenes:asignar'],
+    });
+    const client = createSocketClient(`http://127.0.0.1:${port}`, {
+        auth: { token: supervisorToken },
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { origin: 'http://localhost:5173' },
+    });
+
+    await new Promise((resolve, reject) => {
+        client.on('connect_error', reject);
+        client.on('connect', resolve);
+    });
+
+    const serverSocket = app.io.sockets.sockets.get(client.id);
+    const initialJoin = await new Promise((resolve) => {
+        client.emit('join_room', { id_incidencia: '900' }, resolve);
+    });
+    assert.deepEqual(initialJoin.rooms, ['incidencia_900']);
+    assert.equal(serverSocket.rooms.has('coordinadores'), true);
+    assert.equal(serverSocket.rooms.has('incidencias'), true);
+
+    // Reauth con permisos revocados debe expulsar salas previas y usar el nuevo usuario en futuros join_room
+    const revokedToken = signTestWsToken({
+        sub: 'usr-sup-reauth',
+        rol: 'REPORTANTE',
+        permissions: [],
+    });
+    const reauthAck = await new Promise((resolve) => {
+        client.emit('reauth', { token: revokedToken }, resolve);
+    });
+    assert.equal(reauthAck.ok, true);
+    assert.equal(serverSocket.rooms.has('coordinadores'), false);
+    assert.equal(serverSocket.rooms.has('incidencias'), false);
+    assert.equal(serverSocket.rooms.has('incidencia_900'), false);
+    assert.equal(serverSocket.rooms.has('rol_SUPERVISOR'), false);
+    assert.equal(serverSocket.rooms.has('rol_REPORTANTE'), true);
+
+    const postRevokeJoin = await new Promise((resolve) => {
+        client.emit('join_room', { rooms: ['coordinadores', 'incidencia_901'] }, resolve);
+    });
+    assert.deepEqual(postRevokeJoin.rooms, []);
+    assert.ok(postRevokeJoin.denied.includes('coordinadores'));
+    assert.ok(postRevokeJoin.denied.includes('incidencia_901'));
+
+    client.disconnect();
+});
+
+test('Puente WebSocket: leave_room de un cliente no desuscribe salas compartidas ni globales en upstream y reenvia edificio en nueva_incidencia', async (t) => {
+    const { Server: UpstreamIoServer } = require('socket.io');
+    const upstreamHttp = http.createServer();
+    const upstreamIo = new UpstreamIoServer(upstreamHttp, { cors: { origin: '*' } });
+
+    const upstreamLeaveEvents = [];
+    const upstreamJoinEvents = [];
+    let bridgeServerSocket = null;
+    const bridgeReady = new Promise((resolve) => {
+        upstreamIo.on('connection', (sock) => {
+            bridgeServerSocket = sock;
+            sock.on('join_room', (payload) => {
+                upstreamJoinEvents.push(payload);
+                const rooms = Array.isArray(payload?.rooms)
+                    ? payload.rooms
+                    : payload?.room
+                      ? [payload.room]
+                      : [];
+                for (const r of rooms) sock.join(r);
+                resolve();
+            });
+            sock.on('leave_room', (payload) => {
+                upstreamLeaveEvents.push(payload?.room || payload);
+                if (payload?.room) sock.leave(payload.room);
+            });
+        });
+    });
+
+    await new Promise((resolve) => upstreamHttp.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = upstreamHttp.address().port;
+
+    const app = buildGateway({
+        ...unavailableServices,
+        incidenciasUrl: `http://127.0.0.1:${upstreamPort}`,
+        enableUpstreamSocket: true,
+        jwtSecret: TEST_WS_JWT_SECRET,
+    });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address();
+
+    t.after(async () => {
+        await app.close();
+        await new Promise((resolve) => upstreamIo.close(() => resolve()));
+        upstreamHttp.close();
+    });
+
+    await bridgeReady;
+    assert.ok(
+        upstreamJoinEvents.some((e) => Array.isArray(e.rooms) && e.rooms.includes('incidencias') && e.rooms.includes('coordinadores')),
+        'El puente debe sincronizar incidencias y coordinadores al conectar'
+    );
+
+    const tokenA = signTestWsToken({ sub: 'usr-a', rol: 'TECNICO', permissions: ['incidencias:ver'] });
+    const tokenB = signTestWsToken({ sub: 'usr-b', rol: 'TECNICO', permissions: ['incidencias:ver'] });
+
+    const clientA = createSocketClient(`http://127.0.0.1:${port}`, {
+        auth: { token: tokenA },
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { origin: 'http://localhost:5173' },
+    });
+    const clientB = createSocketClient(`http://127.0.0.1:${port}`, {
+        auth: { token: tokenB },
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { origin: 'http://localhost:5173' },
+    });
+
+    await Promise.all([
+        new Promise((resolve, reject) => {
+            clientA.on('connect_error', reject);
+            clientA.on('connect', resolve);
+        }),
+        new Promise((resolve, reject) => {
+            clientB.on('connect_error', reject);
+            clientB.on('connect', resolve);
+        }),
+    ]);
+
+    await new Promise((resolve) => clientA.emit('join_room', { id_incidencia: 'shared-1', id_edificio: 'ED-NORTE' }, resolve));
+    await new Promise((resolve) => clientB.emit('join_room', { id_incidencia: 'shared-1', id_edificio: 'ED-NORTE' }, resolve));
+
+    // Cliente A sale de 'incidencias' y 'incidencia_shared-1': upstream NO debe desuscribirse
+    await new Promise((resolve) => clientA.emit('leave_room', { room: 'incidencias' }, resolve));
+    await new Promise((resolve) => clientA.emit('leave_room', { room: 'incidencia_shared-1' }, resolve));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    assert.equal(upstreamLeaveEvents.includes('incidencias'), false);
+    assert.equal(upstreamLeaveEvents.includes('incidencia_shared-1'), false);
+
+    // Cliente B sale de 'incidencia_shared-1' -> ahora sí queda vacía y upstream puede desuscribirla
+    await new Promise((resolve) => clientB.emit('leave_room', { room: 'incidencia_shared-1' }, resolve));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(upstreamLeaveEvents.includes('incidencia_shared-1'), true);
+
+    // Cliente A salió de 'incidencias', pero sigue en 'edificio_ED-NORTE' -> debe recibir nueva_incidencia por sala de edificio
+    const eventoEdificio = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('No recibió nueva_incidencia en edificio_ED-NORTE')), 2000);
+        clientA.once('nueva_incidencia', (payload) => {
+            clearTimeout(timer);
+            resolve(payload);
+        });
+        bridgeServerSocket.emit('nueva_incidencia', {
+            id_incidencia: 'inc-ed-99',
+            titulo: 'Falla en edificio norte',
+            id_edificio: 'ED-NORTE',
+        });
+    });
+    assert.equal(eventoEdificio.id_incidencia, 'inc-ed-99');
+
+    clientA.disconnect();
+    clientB.disconnect();
+});

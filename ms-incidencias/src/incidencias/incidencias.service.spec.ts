@@ -28,11 +28,13 @@ const transaction = {
     ),
   } as unknown as PrismaService;
   const postMock = jest.fn();
-  const httpService = { post: postMock } as unknown as HttpService;
+  const getMock = jest.fn();
+  const httpService = { post: postMock, get: getMock } as unknown as HttpService;
   const service = new IncidenciasService(prisma, httpService);
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (httpService as any).get = getMock;
     transaction.estadoIncidencia.findFirst.mockResolvedValue({
       id_estado: 1,
       nombre_estado: 'Reportada',
@@ -41,6 +43,15 @@ const transaction = {
     transaction.incidencias.findUnique.mockResolvedValue(incidenciaCreada);
     transaction.historialEstados.create.mockResolvedValue({});
     postMock.mockReturnValue(of({ data: { status: 'encolada' } }));
+    getMock.mockReturnValue(
+      of({
+        data: {
+          id: 'activo-1',
+          nombre: 'Proyector Sala C101',
+          estado: 'OPERATIVO',
+        },
+      }),
+    );
   });
 
   it('notifica después de crear la incidencia y devuelve la respuesta original', async () => {
@@ -72,6 +83,102 @@ const transaction = {
     ).toBeLessThan(
       postMock.mock.invocationCallOrder[0],
     );
+  });
+
+  it('rechaza crear incidencia con 404 si id_activo no existe en ms-activos', async () => {
+    getMock.mockReturnValueOnce(
+      throwError(() => ({ response: { status: 404 }, message: 'Not Found' })),
+    );
+
+    await expect(
+      service.crear(
+        {
+          id_activo: '11111111-1111-4111-8111-111111111111',
+          titulo: 'Activo inexistente',
+          descripcion: 'No debe crearse en base de datos',
+        },
+        'reportante-1',
+        'reportante@example.com',
+        'Bearer token-valido',
+      ),
+    ).rejects.toThrow(/No existe un activo registrado/);
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rechaza crear incidencia con 400 si el activo esta DADO_DE_BAJA', async () => {
+    getMock.mockReturnValueOnce(
+      of({
+        data: {
+          id: 'activo-baja',
+          nombre: 'Equipo retirado',
+          estado: 'DADO_DE_BAJA',
+        },
+      }),
+    );
+
+    await expect(
+      service.crear(
+        {
+          id_activo: 'activo-baja',
+          titulo: 'Activo dado de baja',
+          descripcion: 'No debe admitir nuevas incidencias',
+        },
+        'reportante-1',
+        'reportante@example.com',
+      ),
+    ).rejects.toThrow(/DADO_DE_BAJA/);
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('falla en modo cerrado con 503 si ms-activos no responde al validar id_activo', async () => {
+    getMock.mockReturnValueOnce(
+      throwError(() => new Error('connect ECONNREFUSED')),
+    );
+
+    await expect(
+      service.crear(
+        {
+          id_activo: 'activo-1',
+          titulo: 'Validacion estricta',
+          descripcion: 'Sin fallback silencioso ante caida de ms-activos',
+        },
+        'reportante-1',
+      ),
+    ).rejects.toThrow(/No fue posible verificar la existencia del activo/);
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('persiste prioridades distintas a media (baja, alta y critica) al crear incidencias', async () => {
+    for (const prioridad of ['baja', 'alta', 'critica'] as const) {
+      transaction.incidencias.create.mockResolvedValueOnce({
+        ...incidenciaCreada,
+        prioridad,
+      });
+      transaction.incidencias.findUnique.mockResolvedValueOnce({
+        ...incidenciaCreada,
+        prioridad,
+      });
+
+      const resultado = await service.crear(
+        {
+          id_activo: 'activo-1',
+          titulo: `Incidencia prioridad ${prioridad}`,
+          descripcion: 'Prueba de persistencia de prioridad explicita',
+          prioridad: prioridad as any,
+        },
+        'reportante-1',
+      );
+
+      expect(transaction.incidencias.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ prioridad }),
+        }),
+      );
+      expect(resultado.prioridad).toBe(prioridad);
+    }
   });
 
   it('no propaga fallos de notificación ni altera la respuesta de creación', async () => {

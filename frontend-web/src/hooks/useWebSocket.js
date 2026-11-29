@@ -632,7 +632,6 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
           clearTimeout(timeoutId);
           finish(ack);
         });
-        sock.emit(WS_EVENTS.UNIRSE_SALA, payload);
       });
     },
     [sincronizarSalasEstado],
@@ -673,7 +672,6 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
           clearTimeout(timeoutId);
           finish(ack);
         });
-        sock.emit(WS_EVENTS.DEJAR_SALA, { room, sala: room });
       });
     },
     [sincronizarSalasEstado],
@@ -721,7 +719,7 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
     }
 
     const wsUrl = resolveWebSocketUrl(url);
-    const { token, rol, userId } = resolveSocketAuthContext();
+    const { token, rol } = resolveSocketAuthContext();
 
     if (rol) {
       salasActivasRef.current.add(`rol_${rol}`);
@@ -738,11 +736,8 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
     sincronizarSalasEstado();
 
     const query = {};
-    if (userId) query.userId = userId;
-    if (rol) query.rol = rol;
     if (idIncidencia) query.incidencia = idIncidencia;
     if (idEdificio) query.edificio = idEdificio;
-    if (token) query.token = token;
 
     const sock = socketFactory(wsUrl, {
       autoConnect: Boolean(token),
@@ -813,7 +808,6 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
       const salasParaReunir = Array.from(salasActivasRef.current);
       if (salasParaReunir.length > 0) {
         sock.emit(WS_EVENTS.JOIN_ROOM, { rooms: salasParaReunir, salas: salasParaReunir });
-        sock.emit(WS_EVENTS.UNIRSE_SALA, { rooms: salasParaReunir, salas: salasParaReunir });
       }
 
       if (typeof callbacksRef.current?.onConnect === 'function') {
