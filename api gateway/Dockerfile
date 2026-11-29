@@ -11,7 +11,7 @@ COPY package.json pnpm-lock.yaml ./
 
 RUN pnpm install --prod --frozen-lockfile
 
-COPY --chown=node:node index.js rate-limit-store.js kill-switch.js redis-adapter.js ./
+COPY --chown=node:node *.js ./
 
 USER node
 
