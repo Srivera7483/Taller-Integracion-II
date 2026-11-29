@@ -15,18 +15,30 @@ model EstadoIncidencia {
   @@map("ESTADOS_INCIDENCIA")
 }
 
+enum PrioridadIncidencia {
+  baja
+  media
+  alta
+  critica
+}
+
 model Incidencias {
-  id_incidencia  String   @id @default(uuid()) @db.Uuid
-  id_activo      String   @db.Uuid
-  id_reportante  String   @db.Uuid
-  titulo         String   @db.VarChar(255)
-  descripcion    String   @db.Text
-  fecha_creacion DateTime @default(now()) @db.Timestamp()
+  id_incidencia  String             @id @default(uuid()) @db.Uuid
+  id_activo      String             @db.Uuid
+  id_reportante  String             @db.Uuid
+  titulo         String             @db.VarChar(100)
+  descripcion    String             @db.Text
+  prioridad      PrioridadIncidencia @default(media)
+  fecha_creacion DateTime           @default(now()) @db.Timestamp()
 
   historial_estados HistorialEstados[]
   ordenes_trabajo   OrdenTrabajo[]
   evidencias        Evidencia[]
 
+  @@index([fecha_creacion(sort: Desc)])
+  @@index([prioridad, fecha_creacion(sort: Desc)])
+  @@index([id_activo, fecha_creacion(sort: Desc)])
+  @@index([id_reportante, fecha_creacion(sort: Desc)])
   @@map("INCIDENCIAS")
 }
 
@@ -42,6 +54,7 @@ model HistorialEstados {
 
   @@index([id_incidencia])
   @@index([id_estado])
+  @@index([id_incidencia, fecha_creacion(sort: Desc), id_historial(sort: Desc)])
   @@map("HISTORIAL_ESTADOS")
 }
 
@@ -51,11 +64,14 @@ model OrdenTrabajo {
   id_tecnico          String      @db.Uuid
   diagnostico_tecnico String?     @db.Text
   fecha_creacion      DateTime    @default(now()) @db.Timestamp()
+  fecha_cierre        DateTime?   @db.Timestamp()
 
   incidencia          Incidencias @relation(fields: [id_incidencia], references: [id_incidencia], onDelete: Cascade)
 
   @@index([id_incidencia])
   @@index([id_tecnico])
+  @@index([id_incidencia, fecha_creacion(sort: Desc), id_orden(sort: Desc)])
+  @@index([id_tecnico, fecha_cierre, fecha_creacion(sort: Desc)])
   @@map("ORDENES_TRABAJO")
 }
 

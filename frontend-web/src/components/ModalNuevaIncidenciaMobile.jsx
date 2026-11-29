@@ -18,11 +18,14 @@ import {
   FiFileText
 } from 'react-icons/fi';
 import { useToast } from '../context/ToastContext';
-import { createIncidencia } from '../services/incidenciasService';
-import { saveIncidencia } from '../services/incidenciasStorage';
+import { createIncidencia, saveIncidencia } from '../services/incidenciasService';
 import api from '../services/api';
+import { isKillSwitchError } from '../services/killSwitchService';
+import { useDraftState, clearDrafts } from '../hooks/useDraftState';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 const MAX_FILE_SIZE_BYTES = 5242880; // 5MB
+const MAX_EVIDENCIAS = 5;
 
 // Categorías optimizadas para selección táctil rápida en móviles
 const CATEGORIAS_RAPIDAS = [
@@ -34,13 +37,13 @@ const CATEGORIAS_RAPIDAS = [
   { id: 'otro', nombre: 'Otro', icon: FiHelpCircle, desc: 'Otra anomalía' },
 ];
 
-// Activos sugeridos comunes para selección con 1 tap
-const ACTIVOS_FRECUENTES = [
-  { id: 'ACT-2026-0001', etiqueta: 'Proyector Epson' },
-  { id: 'SRV-BLADE-07', etiqueta: 'Servidor Blade' },
-  { id: 'SW-CORE-01', etiqueta: 'Switch Cisco' },
-  { id: 'ACT-2026-0002', etiqueta: 'All-in-One Dell' },
-  { id: 'SN-MPM2-2023-001', etiqueta: 'MacBook Pro' },
+// Activos sugeridos institucionales UCT para selección con 1 tap
+const ACTIVOS_FRECUENTES_BASE = [
+  { id: 'UCT-PRJ-01', etiqueta: 'Proyector Epson' },
+  { id: 'UCT-PC-01', etiqueta: 'Dell OptiPlex' },
+  { id: 'UCT-SW-01', etiqueta: 'Switch Cisco' },
+  { id: 'UCT-PRJ-03', etiqueta: 'ViewSonic Auditorio' },
+  { id: 'UCT-PC-06', etiqueta: 'HP ProDesk' },
 ];
 
 /**
@@ -55,30 +58,56 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
   const { showToast } = useToast();
   const fileInputRef = useRef(null);
 
-  // Estados del formulario simplificado
-  const [titulo, setTitulo] = useState('');
-  const [idActivo, setIdActivo] = useState('');
-  const [categoria, setCategoria] = useState('');
-  const [descripcion, setDescripcion] = useState('');
-  const [ubicacion, setUbicacion] = useState('');
+  // Estados del formulario simplificado (TAL-188: borradores locales)
+  const [titulo, setTitulo] = useDraftState('incidencia-mobile', 'titulo', '');
+  const [idActivo, setIdActivo] = useDraftState('incidencia-mobile', 'idActivo', '');
+  const [categoria, setCategoria] = useDraftState('incidencia-mobile', 'categoria', '');
+  const [descripcion, setDescripcion] = useDraftState('incidencia-mobile', 'descripcion', '');
+  const [ubicacion, setUbicacion] = useDraftState('incidencia-mobile', 'ubicacion', '');
 
-  // Evidencia fotográfica
-  const [archivoImagen, setArchivoImagen] = useState(null);
-  const [imagenPreviewUrl, setImagenPreviewUrl] = useState(null);
+  // Evidencias fotográficas (hasta 5 fotos, máx. 5MB c/u)
+  const [evidenciasAdjuntas, setEvidenciasAdjuntas] = useState([]);
+  const evidenciasRef = useRef(evidenciasAdjuntas);
+  evidenciasRef.current = evidenciasAdjuntas;
 
   // Estados de control y validación
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errores, setErrores] = useState({});
   const [tocado, setTocado] = useState({});
+  const [activosFrecuentes, setActivosFrecuentes] = useState(ACTIVOS_FRECUENTES_BASE);
 
-  // Limpieza preventiva de URLs en memoria
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let cancelado = false;
+    api
+      .get('/activos?limit=6', { skipGlobalErrorHandler: true })
+      .then((res) => {
+        const datos = res.data?.datos || (Array.isArray(res.data) ? res.data : []);
+        if (!cancelado && Array.isArray(datos) && datos.length > 0) {
+          setActivosFrecuentes(
+            datos.slice(0, 6).map((a) => ({
+              id: a.codigoQr || a.codigo_qr || a.id,
+              etiqueta: a.nombre,
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [isOpen]);
+
+  // Limpieza preventiva de URLs en memoria al desmontar
   useEffect(() => {
     return () => {
-      if (imagenPreviewUrl && imagenPreviewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(imagenPreviewUrl);
+      for (const item of evidenciasRef.current) {
+        if (item.previewUrl && item.previewUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
       }
     };
-  }, [imagenPreviewUrl]);
+  }, []);
 
   // Bloquear scroll de la página trasera mientras el modal esté abierto
   useEffect(() => {
@@ -91,16 +120,12 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
     }
   }, [isOpen]);
 
-  // Cerrar con la tecla Escape
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isOpen && !isSubmitting) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isSubmitting, onClose]);
+  // TAL-204 (WCAG 2.1 AA): Focus trap + cierre con Escape + restauración de foco
+  const dialogRef = useFocusTrap(isOpen, {
+    onClose: () => {
+      if (!isSubmitting) onClose();
+    },
+  });
 
   if (!isOpen) return null;
 
@@ -149,33 +174,63 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
     setErrores((prev) => ({ ...prev, [campo]: validarCampo(campo, val) }));
   };
 
-  // Manejo de archivo fotográfico
+  // Manejo de archivos fotográficos (máx. 5 fotos)
   const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const seleccionados = Array.from(e.target.files || []).filter(Boolean);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (seleccionados.length === 0) return;
 
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      showToast('El archivo supera el límite de 5MB', 'error');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+    const cuposDisponibles = Math.max(0, MAX_EVIDENCIAS - evidenciasAdjuntas.length);
+    if (cuposDisponibles <= 0) {
+      showToast(`Máximo ${MAX_EVIDENCIAS} fotos permitidas`, 'warning');
       return;
     }
 
-    if (imagenPreviewUrl && imagenPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(imagenPreviewUrl);
+    const nuevosItems = [];
+    for (const file of seleccionados) {
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        showToast(`"${file.name}" supera el límite de 5MB`, 'error');
+        continue;
+      }
+      nuevosItems.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+        name: file.name,
+        size: file.size,
+      });
     }
 
-    const preview = URL.createObjectURL(file);
-    setArchivoImagen(file);
-    setImagenPreviewUrl(preview);
-    showToast('Foto adjuntada correctamente', 'info');
+    if (nuevosItems.length === 0) return;
+
+    const aInsertar = nuevosItems.slice(0, cuposDisponibles);
+    const descartados = nuevosItems.slice(cuposDisponibles);
+    for (const desc of descartados) {
+      if (desc.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(desc.previewUrl);
+    }
+
+    if (descartados.length > 0) {
+      showToast(`Solo se agregaron ${aInsertar.length} foto(s) (máximo ${MAX_EVIDENCIAS})`, 'warning');
+    } else {
+      showToast(
+        aInsertar.length === 1
+          ? `Foto adjuntada (${evidenciasAdjuntas.length + 1}/${MAX_EVIDENCIAS})`
+          : `${aInsertar.length} fotos adjuntadas (${evidenciasAdjuntas.length + aInsertar.length}/${MAX_EVIDENCIAS})`,
+        'info',
+      );
+    }
+
+    setEvidenciasAdjuntas((prev) => [...prev, ...aInsertar]);
   };
 
-  const handleEliminarFoto = () => {
-    if (imagenPreviewUrl && imagenPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(imagenPreviewUrl);
-    }
-    setArchivoImagen(null);
-    setImagenPreviewUrl(null);
+  const handleEliminarFoto = (idFoto) => {
+    setEvidenciasAdjuntas((prev) => {
+      const target = prev.find((item) => item.id === idFoto);
+      if (target?.previewUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((item) => item.id !== idFoto);
+    });
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -244,27 +299,36 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
     };
 
     let idGenerado = null;
-    let urlEvidencia = null;
+    const urlsEvidencias = [];
 
     try {
       const resp = await createIncidencia(payloadApi);
       idGenerado = resp?.id_incidencia || resp?.id;
-    } catch {
+    } catch (err) {
+      // TAL-188: con Kill Switch activo se conserva el borrador y no se guarda nada local
+      if (isKillSwitchError(err)) {
+        setIsSubmitting(false);
+        return;
+      }
       // Continuar con fallback local
     }
 
-    // Subir evidencia si fue adjuntada
-    if (idGenerado && archivoImagen && archivoImagen.size <= MAX_FILE_SIZE_BYTES) {
-      try {
-        const formData = new FormData();
-        formData.append('file', archivoImagen);
-        formData.append('id_tipo_evidencia', '1');
-        const uploadResp = await api.post(`/incidencias/${idGenerado}/evidencias/upload`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
-        urlEvidencia = uploadResp.data?.url_evidencia || uploadResp.data?.url_cloudinary;
-      } catch {
-        // Fallback controlado
+    // Subir todas las evidencias adjuntas (máx. 5)
+    if (idGenerado && evidenciasAdjuntas.length > 0) {
+      for (const item of evidenciasAdjuntas.slice(0, MAX_EVIDENCIAS)) {
+        if (!item.file || item.file.size > MAX_FILE_SIZE_BYTES) continue;
+        try {
+          const formData = new FormData();
+          formData.append('file', item.file);
+          formData.append('id_tipo_evidencia', '1');
+          const uploadResp = await api.post(`/incidencias/${idGenerado}/evidencias/upload`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          });
+          const urlSubida = uploadResp.data?.url_evidencia || uploadResp.data?.url_cloudinary;
+          if (urlSubida) urlsEvidencias.push(urlSubida);
+        } catch {
+          // Fallback controlado
+        }
       }
     }
 
@@ -277,12 +341,16 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
       ubicacion: ubicacion.trim(),
       estado: 'Pendiente',
       fecha: new Date().toISOString(),
-      evidencias: urlEvidencia ? [urlEvidencia] : (imagenPreviewUrl ? [imagenPreviewUrl] : []),
-      imagenAdjuntaNombre: archivoImagen?.name || null,
+      evidencias:
+        urlsEvidencias.length > 0
+          ? urlsEvidencias
+          : evidenciasAdjuntas.map((item) => item.previewUrl).filter(Boolean),
+      imagenAdjuntaNombre: evidenciasAdjuntas[0]?.name || null,
     };
 
     // Guardar en cookies / almacenamiento local y emitir evento
     saveIncidencia(nuevaIncidenciaLocal);
+    clearDrafts('incidencia-mobile'); // Envío exitoso: el borrador ya no es necesario
     window.dispatchEvent(new Event('incidencia-creada'));
 
     setIsSubmitting(false);
@@ -300,21 +368,25 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
       aria-modal="true"
       aria-labelledby="modal-incidencia-mobile-titulo"
     >
-      <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92vh] sm:max-h-[85vh] overflow-hidden border border-gray-200 animate-in slide-in-from-bottom-4 duration-250">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92vh] sm:max-h-[85vh] overflow-hidden border border-gray-200 animate-in slide-in-from-bottom-4 duration-250 focus:outline-none"
+      >
         {/* Manilla táctil para arrastrar en celulares */}
-        <div className="w-12 h-1.5 bg-gray-300 rounded-full mx-auto mt-2.5 sm:hidden" />
+        <div className="w-12 h-1.5 bg-gray-300 rounded-full mx-auto mt-2.5 sm:hidden" aria-hidden="true" />
 
         {/* Cabecera del Modal */}
         <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50/70">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-full bg-primary text-white flex items-center justify-center shadow-sm">
-              <FiPlus className="w-5 h-5 stroke-[2.5]" />
+            <div className="w-9 h-9 rounded-full bg-primary text-white flex items-center justify-center shadow-sm" aria-hidden="true">
+              <FiPlus className="w-5 h-5 stroke-[2.5]" aria-hidden="true" />
             </div>
             <div>
               <h2 id="modal-incidencia-mobile-titulo" className="text-base sm:text-lg font-bold text-gray-900 leading-tight">
                 Nueva Incidencia
               </h2>
-              <p className="text-xs text-gray-500 font-medium">Formulario rápido para móviles</p>
+              <p className="text-xs text-gray-600 font-medium">Formulario rápido para móviles</p>
             </div>
           </div>
 
@@ -322,21 +394,21 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
             <button
               type="button"
               onClick={handleIrAFormularioCompleto}
-              className="text-xs font-semibold text-primary hover:text-primary-hover flex items-center gap-1 px-2.5 py-1.5 rounded-lg hover:bg-primary-50 transition-colors"
+              className="text-xs font-semibold text-primary hover:text-primary-hover flex items-center gap-1 px-2.5 py-1.5 rounded-lg hover:bg-primary-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               title="Abrir vista completa con recomendaciones detalladas"
             >
               <span>Completo</span>
-              <FiExternalLink className="w-3.5 h-3.5" />
+              <FiExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
 
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="w-9 h-9 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-200/60 flex items-center justify-center transition-colors cursor-pointer"
-              aria-label="Cerrar modal"
+              className="w-9 h-9 rounded-full text-gray-500 hover:text-gray-800 hover:bg-gray-200/60 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              aria-label="Cerrar modal de nueva incidencia"
             >
-              <FiX className="w-5 h-5" />
+              <FiX className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -392,7 +464,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
                 onChange={(e) => handleFieldChange('idActivo', e.target.value)}
                 onBlur={() => handleBlur('idActivo')}
                 disabled={isSubmitting}
-                placeholder="Ej. ACT-2026-0001 o SN-EPS-9921"
+                placeholder="Ej. UCT-PRJ-01 o UCT-PC-01"
                 className={`w-full pl-9 pr-3 py-2.5 rounded-lg border text-base sm:text-sm font-mono outline-none transition-all ${
                   tocado.idActivo && errores.idActivo
                     ? 'border-red-400 bg-red-50/20 focus:ring-2 focus:ring-red-200'
@@ -404,15 +476,16 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
 
             {/* Chips rápidos de activos comunes para evitar escribir en celular */}
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-gray-400 font-medium">Sugeridos:</span>
-              {ACTIVOS_FRECUENTES.map((act) => {
+              <span className="text-[11px] text-gray-600 font-medium">Sugeridos:</span>
+              {activosFrecuentes.map((act) => {
                 const seleccionado = idActivo === act.id;
                 return (
                   <button
                     key={act.id}
                     type="button"
+                    aria-pressed={seleccionado}
                     onClick={() => handleFieldChange('idActivo', act.id)}
-                    className={`text-[11px] px-2.5 py-1 rounded-full font-mono transition-all cursor-pointer ${
+                    className={`text-[11px] px-2.5 py-1 rounded-full font-mono transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       seleccionado
                         ? 'bg-primary text-white font-bold shadow-xs'
                         : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
@@ -432,12 +505,12 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
             )}
           </div>
 
-          {/* Campo: Categoría con Chips Táctiles Grandes */}
+            {/* Campo: Categoría con Chips Táctiles Grandes */}
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
-              Categoría de Falla <span className="text-red-500">*</span>
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <span className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+              Categoría de Falla <span className="text-red-600" aria-hidden="true">*</span>
+            </span>
+            <div role="group" aria-label="Categoría de falla" className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {CATEGORIAS_RAPIDAS.map((cat) => {
                 const Icono = cat.icon;
                 const seleccionado = categoria === cat.id;
@@ -445,23 +518,24 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
                   <button
                     key={cat.id}
                     type="button"
+                    aria-pressed={seleccionado}
                     onClick={() => handleFieldChange('categoria', cat.id)}
-                    className={`flex items-center gap-2 p-2.5 rounded-lg border text-left transition-all cursor-pointer min-h-[44px] ${
+                    className={`flex items-center gap-2 p-2.5 rounded-lg border text-left transition-all cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       seleccionado
                         ? 'bg-primary-50 border-primary text-primary font-bold shadow-xs ring-1 ring-primary'
                         : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
                     }`}
                   >
-                    <Icono className={`w-4 h-4 flex-shrink-0 ${seleccionado ? 'text-primary' : 'text-gray-400'}`} />
+                    <Icono className={`w-4 h-4 flex-shrink-0 ${seleccionado ? 'text-primary' : 'text-gray-500'}`} aria-hidden="true" />
                     <span className="text-xs truncate">{cat.nombre}</span>
-                    {seleccionado && <FiCheck className="w-3.5 h-3.5 ml-auto text-primary" />}
+                    {seleccionado && <FiCheck className="w-3.5 h-3.5 ml-auto text-primary" aria-hidden="true" />}
                   </button>
                 );
               })}
             </div>
             {tocado.categoria && errores.categoria && (
-              <p className="mt-1 text-xs text-red-600 flex items-center gap-1">
-                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+              <p role="alert" className="mt-1 text-xs text-red-700 flex items-center gap-1">
+                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
                 {errores.categoria}
               </p>
             )}
@@ -471,9 +545,9 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
           <div>
             <div className="flex justify-between items-center mb-1.5">
               <label htmlFor="mobile-descripcion" className="block text-xs font-bold text-gray-700 uppercase tracking-wider">
-                Descripción del Problema <span className="text-red-500">*</span>
+                Descripción del Problema <span className="text-red-600" aria-hidden="true">*</span>
               </label>
-              <span className="text-[11px] text-gray-400 font-mono">
+              <span className="text-[11px] text-gray-600 font-mono">
                 {descripcion.length}/1000
               </span>
             </div>
@@ -486,7 +560,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
               onBlur={() => handleBlur('descripcion')}
               disabled={isSubmitting}
               placeholder="Indica qué anomalía ocurre, luces o códigos de error..."
-              className={`w-full p-3 rounded-lg border text-base sm:text-sm outline-none transition-all resize-none ${
+              className={`w-full p-3 rounded-lg border text-base sm:text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary transition-all resize-none ${
                 tocado.descripcion && errores.descripcion
                   ? 'border-red-400 bg-red-50/20 focus:ring-2 focus:ring-red-200'
                   : 'border-gray-300 focus:border-primary focus:ring-2 focus:ring-primary/20'
@@ -494,8 +568,8 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
               required
             />
             {tocado.descripcion && errores.descripcion && (
-              <p className="mt-1 text-xs text-red-600 flex items-center gap-1">
-                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+              <p role="alert" className="mt-1 text-xs text-red-700 flex items-center gap-1">
+                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
                 {errores.descripcion}
               </p>
             )}
@@ -504,7 +578,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
           {/* Campo: Ubicación (Opcional) */}
           <div>
             <label htmlFor="mobile-ubicacion" className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
-              Ubicación o Sala <span className="text-gray-400 text-[10px] lowercase">(opcional)</span>
+              Ubicación o Sala <span className="text-gray-600 text-[10px] lowercase">(opcional)</span>
             </label>
             <input
               id="mobile-ubicacion"
@@ -513,48 +587,62 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
               onChange={(e) => handleFieldChange('ubicacion', e.target.value)}
               disabled={isSubmitting}
               placeholder="Ej. Auditorio Edificio A / Piso 2"
-              className="w-full px-3 py-2.5 rounded-lg border border-gray-300 focus:border-primary focus:ring-2 focus:ring-primary/20 text-base sm:text-sm outline-none"
+              className="w-full px-3 py-2.5 rounded-lg border border-gray-300 focus:border-primary focus:ring-2 focus:ring-primary/20 focus-visible:ring-2 focus-visible:ring-primary text-base sm:text-sm outline-none"
             />
           </div>
 
-          {/* Campo: Adjuntar Foto o Captura Rápida (Máx. 5MB) */}
-          <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
-              Foto o Evidencia <span className="text-gray-400 text-[10px] lowercase">(máx. 5MB)</span>
-            </label>
+          {/* Campo: Adjuntar Fotos o Capturas Rápidas (Máx. 5 fotos, 5MB c/u) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="block text-xs font-bold text-gray-700 uppercase tracking-wider">
+                Fotos o Evidencias <span className="text-gray-600 text-[10px] lowercase">(máx. {MAX_EVIDENCIAS}, 5MB c/u)</span>
+              </span>
+              <span className="text-[11px] font-semibold text-gray-600 font-mono">
+                {evidenciasAdjuntas.length}/{MAX_EVIDENCIAS}
+              </span>
+            </div>
 
-            {imagenPreviewUrl ? (
-              <div className="relative rounded-lg border border-gray-200 p-2 flex items-center gap-3 bg-gray-50">
-                <img
-                  src={imagenPreviewUrl}
-                  alt="Previsualización de evidencia"
-                  className="w-14 h-14 object-cover rounded-md border border-gray-300 flex-shrink-0"
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-medium text-gray-800 truncate">
-                    {archivoImagen?.name || 'Foto adjuntada'}
-                  </p>
-                  <p className="text-[11px] text-gray-400">
-                    {archivoImagen?.size ? `${(archivoImagen.size / (1024 * 1024)).toFixed(2)} MB` : 'Listo para enviar'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleEliminarFoto}
-                  className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                  title="Eliminar foto"
-                >
-                  <FiTrash2 className="w-4 h-4" />
-                </button>
+            {evidenciasAdjuntas.length > 0 && (
+              <div className="space-y-2">
+                {evidenciasAdjuntas.map((item) => (
+                  <div
+                    key={item.id}
+                    className="relative rounded-lg border border-gray-200 p-2 flex items-center gap-3 bg-gray-50"
+                  >
+                    <img
+                      src={item.previewUrl}
+                      alt={item.name}
+                      className="w-12 h-12 object-cover rounded-md border border-gray-300 flex-shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-medium text-gray-800 truncate">{item.name}</p>
+                      <p className="text-[11px] text-gray-400">
+                        {item.size ? `${(item.size / (1024 * 1024)).toFixed(2)} MB` : 'Listo para enviar'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleEliminarFoto(item.id)}
+                      className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                      title="Eliminar foto"
+                      aria-label={`Eliminar ${item.name}`}
+                    >
+                      <FiTrash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
               </div>
-            ) : (
+            )}
+
+            {/* El botón para agregar fotos se oculta automáticamente al llegar a 5 */}
+            {evidenciasAdjuntas.length < MAX_EVIDENCIAS && (
               <div>
                 <input
                   ref={fileInputRef}
                   type="file"
                   id="mobile-file-input"
                   accept="image/*"
-                  capture="environment"
+                  multiple
                   onChange={handleFileChange}
                   disabled={isSubmitting}
                   className="hidden"
@@ -566,7 +654,11 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
                   className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-dashed border-gray-300 hover:border-primary bg-gray-50/50 hover:bg-primary-50/40 text-gray-600 hover:text-primary transition-all cursor-pointer min-h-[44px]"
                 >
                   <FiCamera className="w-4 h-4" />
-                  <span className="text-xs font-semibold">Tomar foto o subir captura</span>
+                  <span className="text-xs font-semibold">
+                    {evidenciasAdjuntas.length === 0
+                      ? 'Tomar foto o subir capturas'
+                      : `Agregar otra foto (${MAX_EVIDENCIAS - evidenciasAdjuntas.length} disp.)`}
+                  </span>
                 </button>
               </div>
             )}

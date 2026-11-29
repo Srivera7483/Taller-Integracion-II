@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import {
   FiX,
   FiCheckCircle,
@@ -16,8 +16,11 @@ import {
 } from 'react-icons/fi';
 import { LuTriangleAlert, LuCircleAlert, LuInfo } from 'react-icons/lu';
 import { useToast } from '../context/ToastContext';
-import { completarMantenimientoTecnico, rechazarIncidenciaTecnico } from '../services/incidenciasStorage';
+import NetworkStatusContext from '../context/NetworkStatusContext';
+import OfflineActionModal, { ACTION_TYPES } from './OfflineActionModal';
 import api from '../services/api';
+import { hasPermission } from '../services/authService';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 // Lista de materiales e insumos comunes para selección rápida táctil en tablets
 const MATERIALES_FRECUENTES = [
@@ -40,6 +43,30 @@ const MOTIVOS_RECHAZO_FRECUENTES = [
   'Configuración incorrecta u error operacional del usuario.',
   'Equipo o software no corporativo fuera del alcance de soporte.',
   'Incidencia duplicada o resuelta previamente por otro ticket.'
+];
+
+const BOTON_STEPPER_HORAS_CLASE =
+  'w-12 h-12 bg-white hover:bg-gray-100 active:bg-gray-200 text-gray-800 rounded-lg flex items-center justify-center font-bold text-lg border border-gray-200 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring transition-colors disabled:opacity-40 cursor-pointer';
+
+const OPCIONES_MODO_ACCION = [
+  {
+    id: 'tab-completar-mantenimiento',
+    modo: 'COMPLETAR',
+    label: 'Completar Mantenimiento',
+    Icono: FiCheckCircle,
+    claseActiva: 'bg-white text-emerald-800 shadow-xs border border-gray-200',
+    claseInactiva: 'text-gray-600 hover:text-gray-900',
+    claseIconoActivo: 'text-emerald-600',
+  },
+  {
+    id: 'tab-rechazar-incidencia',
+    modo: 'RECHAZAR',
+    label: 'Rechazar Incidencia',
+    Icono: LuTriangleAlert,
+    claseActiva: 'bg-red-50 text-red-800 shadow-xs border border-red-200',
+    claseInactiva: 'text-gray-600 hover:text-red-700',
+    claseIconoActivo: 'text-red-600',
+  },
 ];
 
 /**
@@ -75,6 +102,20 @@ const ModalCierreMantenimiento = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorValidacion, setErrorValidacion] = useState(null);
 
+  // TAL-183: Estados de alerta y conectividad offline
+  const [isOfflineModalOpen, setIsOfflineModalOpen] = useState(false);
+  const [pendingActionType, setPendingActionType] = useState(null);
+  const networkContext = useContext(NetworkStatusContext);
+  const isOnline = networkContext?.isOnline ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const isServerReachable = networkContext?.isServerReachable ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
+
+  // TAL-204 (WCAG 2.1 AA): Focus trap + cierre con Escape (pausado si el submodal offline está abierto)
+  const dialogRef = useFocusTrap(Boolean(isOpen && orden && !isOfflineModalOpen), {
+    onClose: () => {
+      if (!isSubmitting && !isOfflineModalOpen) onClose();
+    },
+  });
+
   // Reiniciar estado cuando se abre para una nueva orden
   useEffect(() => {
     if (isOpen && orden) {
@@ -93,17 +134,46 @@ const ModalCierreMantenimiento = ({
 
   if (!isOpen || !orden) return null;
 
-  // Validación de Ownership / Asignación:
-  // Solo el técnico asignado a esta tarea específica puede acceder al formulario.
-  const nombreAsignado = (orden.tecnico_nombre || orden.asignado || '').trim().toLowerCase();
-  const nombreActual = (tecnicoActual?.nombre || '').trim().toLowerCase();
-  
+  // Validación estricta de Ownership / Asignación por UUID:
+  // Solo el técnico titular vigente de la orden puede operar el formulario.
+  const idTecnicoOrden = String(
+    orden.id_tecnico_asignado ||
+    orden.id_tecnico ||
+    orden.tecnico_id ||
+    orden.orden_trabajo?.id_tecnico ||
+    orden.ordenes_trabajo?.[0]?.id_tecnico ||
+    orden.incidencia?.id_tecnico_asignado ||
+    orden.incidencia?.ordenes_trabajo?.[0]?.id_tecnico ||
+    ''
+  ).trim().toLowerCase();
+
+  const idUsuarioActual = String(
+    tecnicoActual?.id_usuario ||
+    tecnicoActual?.id ||
+    tecnicoActual?.userId ||
+    tecnicoActual?.sub ||
+    ''
+  ).trim().toLowerCase();
+
+  const puedeResolverIncidencia = hasPermission('incidencias:resolver');
   const esTecnicoAsignado =
-    Boolean(nombreAsignado) &&
-    (nombreAsignado === nombreActual ||
-      nombreAsignado.includes(nombreActual) ||
-      nombreActual.includes(nombreAsignado) ||
-      orden.tecnico_id === tecnicoActual?.id);
+    puedeResolverIncidencia &&
+    Boolean(idTecnicoOrden) &&
+    Boolean(idUsuarioActual) &&
+    idTecnicoOrden === idUsuarioActual;
+
+  const nombreTecnicoAsignado =
+    orden.nombre_tecnico ||
+    orden.tecnico_nombre ||
+    orden.orden_trabajo?.nombre_tecnico ||
+    orden.ordenes_trabajo?.[0]?.nombre_tecnico ||
+    orden.asignado ||
+    idTecnicoOrden ||
+    'Otro técnico';
+
+  const idIncidenciaBackend = orden.id_incidencia || orden.incidencia_id || orden.id;
+  const idOrdenBackend = orden.id_orden || orden.orden_trabajo?.id_orden || null;
+  const esOrdenUuid = Boolean(idOrdenBackend && !String(idOrdenBackend).startsWith('ORD-'));
 
   // Validaciones según el modo
   const resolucionValida = resolucion.trim().length >= 10;
@@ -111,6 +181,10 @@ const ModalCierreMantenimiento = ({
   const isFormCompletarValido = resolucionValida && horasValidas;
 
   const motivoRechazoValido = motivoRechazo.trim().length >= 5;
+
+  const esModoRechazar = modoAccion === 'RECHAZAR';
+  const esAccionValida = esModoRechazar ? motivoRechazoValido : isFormCompletarValido;
+  const isSubmitDisabled = isSubmitting || !esAccionValida;
 
   // Manejadores para Horas (Touch Stepper)
   const incrementarHoras = (cantidad = 0.5) => {
@@ -165,125 +239,194 @@ const ModalCierreMantenimiento = ({
     });
   };
 
-  // Envío final para COMPLETAR MANTENIMIENTO
-  const handleGuardarCierre = async () => {
+  const extraerMensajeError = (error, fallbackMensaje) => {
+    const raw = error?.response?.data?.message || error?.message || fallbackMensaje;
+    return Array.isArray(raw) ? raw.join(', ') : String(raw);
+  };
+
+  // Helper para registrar diagnóstico en orden de trabajo
+  const registrarDiagnosticoOrden = async (textoDiagnostico) => {
+    if (esOrdenUuid) {
+      await api.patch(`/ordenes-trabajo/${idOrdenBackend}/diagnostico`, {
+        diagnostico_tecnico: textoDiagnostico,
+      });
+    } else {
+      await api.post('/ordenes-trabajo/diagnostico', {
+        id_incidencia: idIncidenciaBackend,
+        id_tecnico: idTecnicoOrden || idUsuarioActual,
+        diagnostico_tecnico: textoDiagnostico,
+      });
+    }
+  };
+
+  const ejecutarOperacionEnvio = async ({
+    tipoAccion,
+    esValido,
+    mensajeValidacion,
+    fallbackErrorMensaje,
+    operacion,
+  }) => {
     if (!esTecnicoAsignado) {
       setErrorValidacion('Operación denegada: No eres el técnico asignado a esta tarea.');
       return;
     }
 
-    if (!isFormCompletarValido || isSubmitting) {
-      if (!resolucionValida) {
-        setErrorValidacion('La resolución debe contener al menos 10 caracteres detallando el trabajo.');
-      } else if (!horasValidas) {
-        setErrorValidacion('Debes indicar una cantidad válida de horas invertidas.');
-      }
+    if (isSubmitting) return;
+
+    if (!esValido) {
+      if (mensajeValidacion) setErrorValidacion(mensajeValidacion);
       return;
     }
 
     setErrorValidacion(null);
+
+    // TAL-183: Advertir si el técnico está fuera de línea antes de encolar
+    const estaDesconectado = !isOnline || !isServerReachable || (typeof navigator !== 'undefined' && !navigator.onLine);
+    if (estaDesconectado) {
+      setPendingActionType(tipoAccion);
+      setIsOfflineModalOpen(true);
+      return;
+    }
+
     setIsSubmitting(true);
 
-    const payloadCierre = {
-      incidenciaId: orden.incidencia_id || orden.id,
-      ordenId: orden.id_orden || orden.id,
-      resolucion: resolucion.trim(),
-      horasInvertidas: Number(horasInvertidas),
-      materialesUsados: sinMateriales ? [] : materialesUsados,
-      tecnicoNombre: tecnicoActual?.nombre || orden.tecnico_nombre || 'Técnico Responsable',
-      tecnicoId: tecnicoActual?.id || orden.tecnico_id || 'tec-01',
-    };
-
     try {
-      // 1. Guardar de forma reactiva y persistente en el frontend (cookies / localStorage)
-      const resultadoLocal = completarMantenimientoTecnico(payloadCierre);
-
-      // 2. Intentar actualizar en el backend real mediante el API Gateway si está disponible
-      try {
-        const idIncidenciaBackend = orden.incidencia_id || orden.id;
-        await api.patch(`/incidencias/${idIncidenciaBackend}/estado`, {
-          id_estado: 6, // Estado Completada
-        });
-
-        if (orden.id_orden) {
-          await api.patch(`/ordenes-trabajo/${orden.id_orden}/diagnostico`, {
-            diagnostico_tecnico: resolucion.trim(),
-          });
-        }
-      } catch {
-        // Fallback silencioso
-      }
-
-      showToast('¡Mantenimiento técnico confirmado! La tarea pasó a estado Completada.', 'success');
-
-      if (onCierreExitoso) {
-        onCierreExitoso(resultadoLocal);
-      }
-
+      await operacion();
       onClose();
-    } catch {
-      showToast('Error al registrar la confirmación del mantenimiento', 'error');
+    } catch (error) {
+      const esFalloServidor =
+        !error.response ||
+        [502, 503, 504].includes(error.response?.status) ||
+        error.code === 'ERR_NETWORK';
+
+      if (esFalloServidor) {
+        setPendingActionType(tipoAccion);
+        setIsOfflineModalOpen(true);
+        return;
+      }
+
+      const mensajeError = extraerMensajeError(error, fallbackErrorMensaje);
+      setErrorValidacion(mensajeError);
+      showToast(mensajeError, 'error');
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  // Envío final para COMPLETAR MANTENIMIENTO
+  const handleGuardarCierre = async () => {
+    let mensajeValidacion = null;
+    if (!resolucionValida) {
+      mensajeValidacion = 'La resolución debe contener al menos 10 caracteres detallando el trabajo.';
+    } else if (!horasValidas) {
+      mensajeValidacion = 'Debes indicar una cantidad válida de horas invertidas.';
+    }
+
+    await ejecutarOperacionEnvio({
+      tipoAccion: 'COMPLETAR',
+      esValido: isFormCompletarValido,
+      mensajeValidacion,
+      fallbackErrorMensaje: 'Error al registrar la confirmación del mantenimiento en el servidor.',
+      operacion: async () => {
+        // 1. Registrar diagnóstico técnico en la orden vigente en PostgreSQL
+        await registrarDiagnosticoOrden(resolucion.trim());
+
+        // 2. Marcar la incidencia como resuelta en PostgreSQL (registra fecha_cierre e historial)
+        await api.patch(`/incidencias/${idIncidenciaBackend}/resolver`);
+
+        showToast(
+          '¡Mantenimiento técnico confirmado! El diagnóstico fue registrado y la incidencia fue resuelta.',
+          'success'
+        );
+
+        if (onCierreExitoso) {
+          onCierreExitoso({
+            estado: 'Resuelta',
+            resolucion: resolucion.trim(),
+            horasInvertidas: Number(horasInvertidas),
+            materialesUsados: sinMateriales ? [] : materialesUsados,
+            fechaCierre: new Date().toISOString(),
+          });
+        }
+      },
+    });
+  };
+
   // Envío final para RECHAZAR INCIDENCIA
   const handleGuardarRechazo = async () => {
-    if (!esTecnicoAsignado) {
-      setErrorValidacion('Operación denegada: No eres el técnico asignado a esta tarea.');
-      return;
-    }
-
-    if (!motivoRechazoValido || isSubmitting) {
-      setErrorValidacion('Debes indicar el motivo del rechazo (mínimo 5 caracteres).');
-      return;
-    }
-
-    setErrorValidacion(null);
-    setIsSubmitting(true);
-
-    const payloadRechazo = {
-      incidenciaId: orden.incidencia_id || orden.id,
-      ordenId: orden.id_orden || orden.id,
-      motivoRechazo: motivoRechazo.trim(),
-      tecnicoNombre: tecnicoActual?.nombre || orden.tecnico_nombre || 'Técnico Responsable',
-      tecnicoId: tecnicoActual?.id || orden.tecnico_id || 'tec-01',
-    };
-
-    try {
-      // 1. Guardar en cookies / persistencia local con estado RECHAZADO
-      const resultadoLocal = rechazarIncidenciaTecnico(payloadRechazo);
-
-      // 2. Intentar actualizar en el backend si está disponible (id_estado: 5 = Rechazada)
-      try {
-        const idIncidenciaBackend = orden.incidencia_id || orden.id;
-        await api.patch(`/incidencias/${idIncidenciaBackend}/estado`, {
-          id_estado: 5,
-          motivo_rechazo: motivoRechazo.trim(),
-        });
-
-        if (orden.id_orden) {
-          await api.patch(`/ordenes-trabajo/${orden.id_orden}/diagnostico`, {
+    await ejecutarOperacionEnvio({
+      tipoAccion: 'RECHAZAR',
+      esValido: motivoRechazoValido,
+      mensajeValidacion: 'Debes indicar el motivo del rechazo (mínimo 5 caracteres).',
+      fallbackErrorMensaje: 'Error al registrar el rechazo de la incidencia en el servidor.',
+      operacion: async () => {
+        // 1. Registrar el motivo de rechazo en el diagnóstico de la orden vigente
+        if (esOrdenUuid) {
+          await api.patch(`/ordenes-trabajo/${idOrdenBackend}/diagnostico`, {
             diagnostico_tecnico: `[RECHAZADO]: ${motivoRechazo.trim()}`,
           });
         }
-      } catch {
-        // Fallback silencioso
-      }
 
-      showToast('Incidencia rechazada. El motivo ha sido registrado para el reportante.', 'info');
+        // 2. Actualizar el estado de la incidencia en PostgreSQL (id_estado: 5 = Rechazada)
+        const { data: incidenciaActualizada } = await api.patch(
+          `/incidencias/${idIncidenciaBackend}/estado`,
+          {
+            id_estado: 5,
+            motivo_rechazo: motivoRechazo.trim(),
+          }
+        );
 
-      if (onCierreExitoso) {
-        onCierreExitoso(resultadoLocal);
-      }
+        showToast('Incidencia rechazada correctamente. El motivo ha sido registrado.', 'info');
 
-      onClose();
+        if (onCierreExitoso) {
+          onCierreExitoso({
+            resolucion: `[RECHAZADO]: ${motivoRechazo.trim()}`,
+            estado: 'Rechazada',
+            ...(incidenciaActualizada || {}),
+          });
+        }
+      },
+    });
+  };
+
+  const handleConfirmarOffline = () => {
+    setIsOfflineModalOpen(false);
+
+    try {
+      const colaLocal = JSON.parse(localStorage.getItem('cola_ordenes_offline') || '[]');
+      colaLocal.push({
+        id_orden: idOrdenBackend || orden.id,
+        accion: pendingActionType,
+        resolucion: resolucion.trim(),
+        horas: horasInvertidas,
+        materiales: materialesUsados,
+        motivoRechazo: motivoRechazo.trim(),
+        timestamp: new Date().toISOString(),
+      });
+      localStorage.setItem('cola_ordenes_offline', JSON.stringify(colaLocal));
     } catch {
-      showToast('Error al registrar el rechazo de la incidencia', 'error');
-    } finally {
-      setIsSubmitting(false);
+      // Manejo seguro si localStorage no está disponible
     }
+
+    showToast(
+      'Estás trabajando sin conexión. Tu orden se guardará localmente y se enviará de forma automática al recuperar la señal.',
+      'info'
+    );
+
+    if (onCierreExitoso) {
+      onCierreExitoso({
+        resolucion: resolucion.trim() || `[RECHAZADO]: ${motivoRechazo.trim()}`,
+        estado: pendingActionType === 'RECHAZAR' ? 'Rechazada' : 'Resuelta',
+        esOffline: true,
+      });
+    }
+
+    onClose();
+  };
+
+  const handleCancelarOffline = () => {
+    setIsOfflineModalOpen(false);
+    setIsSubmitting(false);
   };
 
   return (
@@ -295,21 +438,22 @@ const ModalCierreMantenimiento = ({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         id="modal-cierre-contenedor"
-        className="bg-white w-full max-w-2xl rounded-xl shadow-2xl border border-gray-200 overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[88vh] transform transition-all"
+        className="bg-white w-full max-w-2xl rounded-xl shadow-2xl border border-gray-200 overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[88vh] transform transition-all focus:outline-none"
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-cierre-titulo"
       >
         {/* Cabecera del Modal */}
-        <div className={`px-5 sm:px-6 py-4 flex items-center justify-between flex-shrink-0 text-white transition-colors duration-300 ${
-          modoAccion === 'RECHAZAR'
+        <div className={`px-5 sm:px-6 py-4 flex items-center justify-between flex-shrink-0 text-white transition-colors duration-300 ${esModoRechazar
             ? 'bg-gradient-to-r from-red-700 via-rose-700 to-red-800'
             : 'bg-primary'
-        }`}>
+          }`}>
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center text-white flex-shrink-0 border border-white/20">
-              {modoAccion === 'RECHAZAR' ? (
+              {esModoRechazar ? (
                 <LuTriangleAlert className="w-5 h-5 text-white" />
               ) : (
                 <FiTool className="w-5 h-5 text-white" />
@@ -317,12 +461,12 @@ const ModalCierreMantenimiento = ({
             </div>
             <div>
               <h3 id="modal-cierre-titulo" className="text-lg sm:text-xl font-bold tracking-tight">
-                {modoAccion === 'RECHAZAR' ? 'Rechazar Incidencia' : 'Confirmación de Mantenimiento Técnico'}
+                {esModoRechazar ? 'Rechazar Incidencia' : 'Confirmación de Mantenimiento Técnico'}
               </h3>
               <p className="text-xs text-white/80 mt-0.5 flex items-center gap-2">
-                <span>Orden: <strong>{orden.id_orden || orden.id}</strong></span>
+                <span>Orden: <strong>{orden.id_orden || orden.orden_trabajo?.id_orden || orden.id}</strong></span>
                 <span>•</span>
-                <span>Activo: <strong>{orden.id_activo || 'N/A'}</strong></span>
+                <span>Activo: <strong>{orden.nombre_activo || orden.id_activo || 'N/A'}</strong></span>
               </p>
             </div>
           </div>
@@ -356,11 +500,11 @@ const ModalCierreMantenimiento = ({
                   <p className="text-sm text-amber-800 leading-relaxed">
                     Esta orden de mantenimiento está asignada a:{' '}
                     <strong className="text-amber-950 underline font-semibold">
-                      {orden.tecnico_nombre || orden.asignado || 'Otro técnico'}
+                      {nombreTecnicoAsignado}
                     </strong>.
                   </p>
                   <p className="text-xs text-amber-700 bg-amber-100/60 p-3 rounded-lg border border-amber-200">
-                    <strong>Regla de negocio:</strong> Solo el técnico asignado puede reportar la finalización o el rechazo justificado de la incidencia.
+                    <strong>Regla de negocio:</strong> Solo el técnico asignado vigente puede reportar la finalización o el rechazo justificado de la incidencia.
                   </p>
                   <div className="text-xs text-gray-600 pt-1">
                     Tu perfil activo actualmente es: <strong className="text-gray-900">{tecnicoActual?.nombre || 'Técnico no identificado'}</strong>.
@@ -394,24 +538,24 @@ const ModalCierreMantenimiento = ({
                   <FiUser className="w-4 h-4 text-primary flex-shrink-0" />
                   <div>
                     <span className="text-gray-600 block text-[10px] uppercase font-semibold">Técnico Responsable</span>
-                    <strong className="text-primary-950 font-semibold">{tecnicoActual?.nombre || orden.tecnico_nombre}</strong>
+                    <strong className="text-primary-950 font-semibold">{tecnicoActual?.nombre || nombreTecnicoAsignado}</strong>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  {modoAccion === 'RECHAZAR' ? (
+                  {esModoRechazar ? (
                     <LuTriangleAlert className="w-4 h-4 text-red-600 flex-shrink-0" />
                   ) : (
                     <FiCheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
                   )}
                   <div>
                     <span className="text-gray-600 block text-[10px] uppercase font-semibold">Nuevo Estado</span>
-                    {modoAccion === 'RECHAZAR' ? (
+                    {esModoRechazar ? (
                       <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-red-100 text-red-800 border border-red-300">
-                        RECHAZADO
+                        Rechazada
                       </span>
                     ) : (
                       <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        Completada
+                        Resuelta
                       </span>
                     )}
                   </div>
@@ -420,44 +564,30 @@ const ModalCierreMantenimiento = ({
 
               {/* SELECTOR ERGONÓMICO DE ACCIÓN: COMPLETAR VS RECHAZAR */}
               <div className="flex items-center p-1 bg-gray-100 rounded-xl border border-gray-200">
-                <button
-                  type="button"
-                  id="tab-completar-mantenimiento"
-                  onClick={() => {
-                    setModoAccion('COMPLETAR');
-                    setErrorValidacion(null);
-                  }}
-                  disabled={isSubmitting}
-                  className={`flex-1 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                    modoAccion === 'COMPLETAR'
-                      ? 'bg-white text-emerald-800 shadow-xs border border-gray-200'
-                      : 'text-gray-600 hover:text-gray-900'
-                  } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
-                >
-                  <FiCheckCircle className={`w-4 h-4 ${modoAccion === 'COMPLETAR' ? 'text-emerald-600' : 'text-gray-400'}`} />
-                  <span>Completar Mantenimiento</span>
-                </button>
-
-                <button
-                  type="button"
-                  id="tab-rechazar-incidencia"
-                  onClick={() => {
-                    setModoAccion('RECHAZAR');
-                    setErrorValidacion(null);
-                  }}
-                  disabled={isSubmitting}
-                  className={`flex-1 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                    modoAccion === 'RECHAZAR'
-                      ? 'bg-red-50 text-red-800 shadow-xs border border-red-200'
-                      : 'text-gray-600 hover:text-red-700'
-                  } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
-                >
-                  <LuTriangleAlert className={`w-4 h-4 ${modoAccion === 'RECHAZAR' ? 'text-red-600' : 'text-gray-400'}`} />
-                  <span>Rechazar Incidencia</span>
-                </button>
+                {OPCIONES_MODO_ACCION.map(({ id, modo, label, Icono, claseActiva, claseInactiva, claseIconoActivo }) => {
+                  const esActivo = modoAccion === modo;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      id={id}
+                      onClick={() => {
+                        setModoAccion(modo);
+                        setErrorValidacion(null);
+                      }}
+                      disabled={isSubmitting}
+                      className={`flex-1 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                        esActivo ? claseActiva : claseInactiva
+                      } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
+                    >
+                      <Icono className={`w-4 h-4 ${esActivo ? claseIconoActivo : 'text-gray-400'}`} />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Banner de error de validación */}
+              {/* Banner de error de validación o error HTTP del backend */}
               {errorValidacion && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs flex items-center gap-2 animate-fadeIn">
                   <FiAlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
@@ -468,7 +598,7 @@ const ModalCierreMantenimiento = ({
               {/* ============================================================ */}
               {/* VISTA 1: FORMULARIO DE RECHAZO DE INCIDENCIA */}
               {/* ============================================================ */}
-              {modoAccion === 'RECHAZAR' ? (
+              {esModoRechazar ? (
                 <div className="space-y-4 animate-fadeIn">
                   {/* Banner Explicativo de Rechazo */}
                   <div className="bg-red-50/80 border border-red-200 rounded-xl p-3.5 text-xs text-red-800 flex items-start gap-2.5">
@@ -587,7 +717,7 @@ const ModalCierreMantenimiento = ({
                           onClick={() => decrementarHoras(0.5)}
                           disabled={isSubmitting || horasInvertidas <= 0.5}
                           aria-label="Restar 0.5 horas"
-                          className="w-12 h-12 bg-white hover:bg-gray-100 active:bg-gray-200 text-gray-800 rounded-lg flex items-center justify-center font-bold text-lg border border-gray-200 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring transition-colors disabled:opacity-40 cursor-pointer"
+                          className={BOTON_STEPPER_HORAS_CLASE}
                           title="Restar 0.5 horas"
                         >
                           -
@@ -613,7 +743,7 @@ const ModalCierreMantenimiento = ({
                           onClick={() => incrementarHoras(0.5)}
                           disabled={isSubmitting || horasInvertidas >= 24}
                           aria-label="Sumar 0.5 horas"
-                          className="w-12 h-12 bg-white hover:bg-gray-100 active:bg-gray-200 text-gray-800 rounded-lg flex items-center justify-center font-bold text-lg border border-gray-200 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring transition-colors disabled:opacity-40 cursor-pointer"
+                          className={BOTON_STEPPER_HORAS_CLASE}
                           title="Sumar 0.5 horas"
                         >
                           +
@@ -628,11 +758,10 @@ const ModalCierreMantenimiento = ({
                             type="button"
                             onClick={() => setHorasPreset(h)}
                             disabled={isSubmitting}
-                            className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
-                              Number(horasInvertidas) === h
+                            className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${Number(horasInvertidas) === h
                                 ? 'bg-primary text-white border-primary shadow-xs'
                                 : 'bg-white hover:bg-primary-50 text-gray-700 border-gray-300'
-                            } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
+                              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
                           >
                             {h}h
                           </button>
@@ -736,11 +865,11 @@ const ModalCierreMantenimiento = ({
                                     type="button"
                                     onClick={() => eliminarMaterial(idx)}
                                     disabled={isSubmitting}
-                                    className="text-gray-400 hover:text-red-600 p-1 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring cursor-pointer"
+                                    className="text-gray-500 hover:text-red-700 p-1 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 cursor-pointer"
                                     title="Eliminar material"
-                                    aria-label="Eliminar"
+                                    aria-label={`Eliminar material ${m.nombre}`}
                                   >
-                                    <FiTrash2 className="w-3.5 h-3.5" />
+                                    <FiTrash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                   </button>
                                 </div>
                               ))}
@@ -764,15 +893,15 @@ const ModalCierreMantenimiento = ({
         {esTecnicoAsignado && (
           <div className="bg-gray-50 border-t border-gray-200 px-5 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 flex-shrink-0">
             <div className="text-xs text-gray-500 flex items-center gap-1.5 order-2 sm:order-1">
-              {modoAccion === 'RECHAZAR' ? (
+              {esModoRechazar ? (
                 <>
                   <LuTriangleAlert className="w-4 h-4 text-red-600" />
-                  <span>Al confirmar, la tarea pasará a <strong>RECHAZADO</strong></span>
+                  <span>Al confirmar, la incidencia pasará a <strong>Rechazada</strong></span>
                 </>
               ) : (
                 <>
                   <FiCheck className="w-4 h-4 text-emerald-600" />
-                  <span>Al confirmar, la tarea pasará a <strong>Completada</strong></span>
+                  <span>Al confirmar, la incidencia pasará a <strong>Resuelta</strong></span>
                 </>
               )}
             </div>
@@ -789,67 +918,52 @@ const ModalCierreMantenimiento = ({
               </button>
 
               {/* BOTÓN PRINCIPAL SEGÚN EL MODO */}
-              {modoAccion === 'RECHAZAR' ? (
-                <button
-                  type="button"
-                  id="btn-confirmar-rechazo-incidencia"
-                  aria-label="Confirmar rechazo de incidencia"
-                  onClick={handleGuardarRechazo}
-                  disabled={isSubmitting || !motivoRechazoValido}
-                  className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg font-bold text-sm text-white shadow-md hover:shadow-lg transition-all min-h-[48px] cursor-pointer ${
-                    isSubmitting || !motivoRechazoValido
-                      ? 'bg-gray-400 cursor-not-allowed opacity-60'
-                      : 'bg-red-700 hover:bg-red-800 active:scale-98 shadow-red-700/20'
-                  } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
-                >
-                  {isSubmitting ? (
-                    <>
-                      <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                      </svg>
-                      <span>Rechazando...</span>
-                    </>
-                  ) : (
-                    <>
-                      <LuTriangleAlert className="w-4 h-4" />
-                      <span>Confirmar Rechazo</span>
-                    </>
-                  )}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  id="btn-confirmar-cierre-mantenimiento"
-                  aria-label="Confirmar cierre de mantenimiento"
-                  onClick={handleGuardarCierre}
-                  disabled={isSubmitting || !isFormCompletarValido}
-                  className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg font-bold text-sm text-white shadow-md hover:shadow-lg transition-all min-h-[48px] cursor-pointer ${
-                    isSubmitting || !isFormCompletarValido
-                      ? 'bg-gray-400 cursor-not-allowed opacity-60'
+              <button
+                type="button"
+                id={esModoRechazar ? 'btn-confirmar-rechazo-incidencia' : 'btn-confirmar-cierre-mantenimiento'}
+                aria-label={esModoRechazar ? 'Confirmar rechazo de incidencia' : 'Confirmar cierre de mantenimiento'}
+                onClick={esModoRechazar ? handleGuardarRechazo : handleGuardarCierre}
+                disabled={isSubmitDisabled}
+                className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg font-bold text-sm text-white shadow-md hover:shadow-lg transition-all min-h-[48px] cursor-pointer ${
+                  isSubmitDisabled
+                    ? 'bg-gray-400 cursor-not-allowed opacity-60'
+                    : esModoRechazar
+                      ? 'bg-red-700 hover:bg-red-800 active:scale-98 shadow-red-700/20'
                       : 'bg-primary hover:bg-primary-hover active:scale-98 shadow-primary/20'
-                  } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
-                >
-                  {isSubmitting ? (
-                    <>
-                      <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                      </svg>
-                      <span>Guardando Cierre...</span>
-                    </>
-                  ) : (
-                    <>
+                } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
+              >
+                {isSubmitting ? (
+                  <>
+                    <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                    </svg>
+                    <span>{esModoRechazar ? 'Rechazando...' : 'Guardando Cierre...'}</span>
+                  </>
+                ) : (
+                  <>
+                    {esModoRechazar ? (
+                      <LuTriangleAlert className="w-4 h-4" />
+                    ) : (
                       <FiCheckCircle className="w-4 h-4" />
-                      <span>Guardar y Finalizar</span>
-                    </>
-                  )}
-                </button>
-              )}
+                    )}
+                    <span>{esModoRechazar ? 'Confirmar Rechazo' : 'Guardar y Finalizar'}</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
         )}
       </div>
+
+      {/* TAL-183: Modal Informativo y Alerta de Sincronización Diferida para Técnicos */}
+      <OfflineActionModal
+        isOpen={isOfflineModalOpen}
+        actionType={ACTION_TYPES.ORDEN}
+        onConfirm={handleConfirmarOffline}
+        onCancel={handleCancelarOffline}
+        isSubmitting={isSubmitting}
+      />
     </div>
   );
 };

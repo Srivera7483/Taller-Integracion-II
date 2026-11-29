@@ -15,10 +15,11 @@ describe('IncidenciasService notifications', () => {
       { estado: { id_estado: 1, nombre_estado: 'Reportada' } },
     ],
   };
-  const transaction = {
+const transaction = {
     estadoIncidencia: { findFirst: jest.fn(), findUnique: jest.fn() },
     incidencias: { create: jest.fn(), findUnique: jest.fn() },
     historialEstados: { create: jest.fn() },
+    ordenTrabajo: { findFirst: jest.fn().mockResolvedValue({ id_orden: 'ord-1', id_tecnico: 'tecnico-1' }) }, // <--- Añadir esta línea
   };
   const prisma = {
     $transaction: jest.fn(
@@ -222,6 +223,620 @@ describe('IncidenciasService notifications', () => {
           where: expect.objectContaining({ id_activo: 'activo-1' }),
         }),
       );
+    });
+  });
+
+  describe('TAL-201: Enriquecimiento de Técnico Real, Mis Asignadas y Resumen Dashboard', () => {
+    it('enriquece obtener() con datos de orden de trabajo, técnico real, reportante y activo', async () => {
+      const mockPrisma = prisma as any;
+      const fechaAsignacion = new Date('2026-10-06T09:30:00Z');
+      mockPrisma.incidencias = {
+        findUnique: jest.fn().mockResolvedValue({
+          ...incidenciaCreada,
+          ordenes_trabajo: [
+            {
+              id_orden: 'orden-101',
+              id_incidencia: 'incidencia-1',
+              id_tecnico: 'tecnico-real-uuid',
+              diagnostico_tecnico: 'Cambio de lámpara óptica',
+              fecha_creacion: fechaAsignacion,
+            },
+          ],
+        }),
+      };
+
+      const getMock = jest.fn((url: string) => {
+        if (url.includes('/activos')) {
+          return of({
+            data: {
+              datos: [
+                {
+                  id: 'activo-1',
+                  nombre: 'Proyector Epson Aula 301',
+                  codigoQr: 'ACT-2026-0301',
+                },
+              ],
+            },
+          });
+        }
+        return of({
+          data: {
+            datos: [
+              {
+                id_usuario: 'tecnico-real-uuid',
+                nombre: 'Carlos',
+                apellido: 'Ruiz',
+                email: 'carlos.ruiz@duoc.cl',
+              },
+              {
+                id_usuario: 'reportante-1',
+                nombre: 'Ana',
+                apellido: 'Gómez',
+                email: 'ana.gomez@duoc.cl',
+              },
+            ],
+          },
+        });
+      });
+      (httpService as any).get = getMock;
+
+      const resultado = await service.obtener('incidencia-1', 'Bearer token-123');
+
+      expect(resultado).toMatchObject({
+        id_incidencia: 'incidencia-1',
+        id_orden: 'orden-101',
+        id_tecnico: 'tecnico-real-uuid',
+        nombre_tecnico: 'Carlos Ruiz',
+        tecnico_asignado: 'Carlos Ruiz',
+        nombre_reportante: 'Ana Gómez',
+        nombre_activo: 'Proyector Epson Aula 301',
+        codigo_qr_activo: 'ACT-2026-0301',
+        diagnostico_tecnico: 'Cambio de lámpara óptica',
+        fecha_asignacion: fechaAsignacion,
+      });
+    });
+
+    it('calcula el resumen global de métricas en obtenerResumenMetricas() sobre toda la BD', async () => {
+      const mockPrisma = prisma as any;
+      mockPrisma.incidencias = {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            ...incidenciaCreada,
+            id_incidencia: 'inc-rep',
+            titulo: 'Falla eléctrica crítica en servidor',
+            historial_estados: [{ estado: { id_estado: 1, nombre_estado: 'Reportada' } }],
+            ordenes_trabajo: [],
+          },
+          {
+            ...incidenciaCreada,
+            id_incidencia: 'inc-asig',
+            fecha_creacion: new Date(),
+            historial_estados: [{ estado: { id_estado: 2, nombre_estado: 'Asignada' } }],
+            ordenes_trabajo: [{ id_orden: 'ord-1', id_tecnico: 'tec-1' }],
+          },
+          {
+            ...incidenciaCreada,
+            id_incidencia: 'inc-res',
+            historial_estados: [{ estado: { id_estado: 3, nombre_estado: 'Resuelta' } }],
+            ordenes_trabajo: [{ id_orden: 'ord-2', id_tecnico: 'tec-1' }],
+          },
+        ]),
+      };
+
+      const resumen = await service.obtenerResumenMetricas();
+
+      expect(resumen).toEqual({
+        total: 3,
+        pendientes: 2,
+        reportadas: 1,
+        asignadas: 1,
+        criticas: 1,
+        resueltas: 1,
+        cerradas: 0,
+        sin_asignar: 1,
+      });
+    });
+
+    it('separa el estado Cerrada de Órdenes Resueltas para no inflar el contador de Resueltas en el Dashboard', async () => {
+      const mockPrisma = prisma as any;
+      mockPrisma.incidencias = {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            ...incidenciaCreada,
+            id_incidencia: 'inc-resuelta-1',
+            historial_estados: [{ estado: { id_estado: 3, nombre_estado: 'Resuelta' } }],
+            ordenes_trabajo: [{ id_orden: 'ord-real-1', id_tecnico: 'tec-1' }],
+          },
+          {
+            ...incidenciaCreada,
+            id_incidencia: 'inc-cerrada-1',
+            historial_estados: [{ estado: { id_estado: 4, nombre_estado: 'Cerrada' } }],
+            ordenes_trabajo: [],
+          },
+        ]),
+      };
+
+      const resumen = await service.obtenerResumenMetricas();
+
+      expect(resumen.total).toBe(2);
+      expect(resumen.resueltas).toBe(1);
+      expect(resumen.cerradas).toBe(1);
+    });
+  });
+
+  describe('TAL-185: Emisión WebSocket y Sincronización RabbitMQ (TAL-11)', () => {
+    it('emite el evento incidencia_actualizada por WebSocket y RabbitMQ al actualizar estado', async () => {
+      const mockGateway = {
+        emitirIncidenciaActualizada: jest.fn().mockReturnValue({ tiempoMs: 1.5 }),
+      } as any;
+      const mockRabbitmq = {
+        emitirIncidenciaActualizada: jest.fn().mockResolvedValue(true),
+      } as any;
+
+      const customService = new IncidenciasService(
+        prisma,
+        httpService,
+        mockRabbitmq,
+        undefined as any,
+        undefined as any,
+        undefined as any,
+        mockGateway,
+      );
+
+      const incidenciaPendiente = {
+        ...incidenciaCreada,
+        historial_estados: [
+          { estado: { id_estado: 1, nombre_estado: 'Reportada' } },
+        ],
+      };
+      const incidenciaAsignada = {
+        ...incidenciaCreada,
+        historial_estados: [
+          { estado: { id_estado: 2, nombre_estado: 'Asignada' } },
+        ],
+      };
+
+      transaction.incidencias.findUnique
+        .mockResolvedValueOnce(incidenciaPendiente)
+        .mockResolvedValueOnce(incidenciaAsignada);
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 2,
+        nombre_estado: 'Asignada',
+      });
+
+      const resultado = await customService.actualizarEstado(
+        'incidencia-1',
+        2,
+        'supervisor-1',
+        'SUPERVISOR',
+      );
+
+      expect(resultado).toBeDefined();
+      expect(mockGateway.emitirIncidenciaActualizada).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id_incidencia: 'incidencia-1',
+          nuevo_estado: 'Asignada',
+          usuario_responsable: 'supervisor-1',
+          tipo_evento: 'CAMBIO_ESTADO',
+        }),
+        null,
+      );
+      expect(mockRabbitmq.emitirIncidenciaActualizada).toHaveBeenCalledWith(
+        expect.objectContaining({
+          evento: 'INCIDENCIA_ACTUALIZADA',
+          id_incidencia: 'incidencia-1',
+          nuevo_estado: 'Asignada',
+          usuario_responsable: 'supervisor-1',
+          tipo_evento: 'CAMBIO_ESTADO',
+          titulo: 'Falla de proyector',
+        }),
+      );
+    });
+
+    it('incluye email en evento crítico y emailReportante al resolver incidencia vía RabbitMQ (TAL-177)', async () => {
+      const mockRabbitmq = {
+        emitirIncidenciaCritica: jest.fn().mockResolvedValue(true),
+        emitirIncidenciaActualizada: jest.fn().mockResolvedValue(true),
+      } as any;
+
+      const customService = new IncidenciasService(
+        prisma,
+        httpService,
+        mockRabbitmq,
+      );
+      jest.spyOn(customService as any, 'resolverUsuarios').mockResolvedValue(
+        new Map([
+          ['reportante-1', { nombre: 'Ana', apellido: 'Gómez', email: 'ana.reportante@uct.cl' }],
+        ]),
+      );
+
+      await customService.crear(
+        {
+          id_activo: 'activo-1',
+          titulo: 'Corte eléctrico',
+          descripcion: 'Tablero principal sin energía',
+          prioridad: 'critica' as any,
+        },
+        'reportante-1',
+        'ana.reportante@uct.cl',
+      );
+
+      expect(mockRabbitmq.emitirIncidenciaCritica).toHaveBeenCalledWith(
+        expect.objectContaining({
+          evento: 'INCIDENCIA_CRITICA_REGISTRADA',
+          email: 'ana.reportante@uct.cl',
+          prioridad: 'critica',
+        }),
+      );
+
+      const incidenciaAsignada = {
+        ...incidenciaCreada,
+        historial_estados: [
+          { estado: { id_estado: 2, nombre_estado: 'Asignada' } },
+        ],
+      };
+      const incidenciaResuelta = {
+        ...incidenciaCreada,
+        historial_estados: [
+          { estado: { id_estado: 3, nombre_estado: 'Resuelta' } },
+        ],
+      };
+      transaction.incidencias.findUnique
+        .mockResolvedValueOnce(incidenciaAsignada)
+        .mockResolvedValueOnce(incidenciaResuelta);
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 3,
+        nombre_estado: 'Resuelta',
+      });
+
+      await customService.actualizarEstado(
+        'incidencia-1',
+        3,
+        'tecnico-1',
+        'TECNICO',
+        'tecnico@uct.cl',
+      );
+
+      expect(mockRabbitmq.emitirIncidenciaActualizada).toHaveBeenCalledWith(
+        expect.objectContaining({
+          evento: 'INCIDENCIA_ACTUALIZADA',
+          nuevo_estado: 'Resuelta',
+          titulo: 'Falla de proyector',
+          emailReportante: 'ana.reportante@uct.cl',
+          email: 'ana.reportante@uct.cl',
+        }),
+      );
+    });
+  });
+
+  describe('TAL-128: obtenerEstadisticasTiempoResolucion', () => {
+    it('calcula MTTR tomando el paso a Resuelta más reciente respecto a la orden vigente y genera desgloses y conteos', async () => {
+      const mockIncidencias = [
+        {
+          id_incidencia: 'inc-1',
+          id_activo: 'act-1',
+          prioridad: 'alta',
+          fecha_creacion: new Date('2026-11-01T09:00:00Z'),
+          ordenes_trabajo: [
+            {
+              id_orden: 'ot-1',
+              id_tecnico: 'tec-1',
+              fecha_creacion: new Date('2026-11-01T10:00:00Z'),
+            },
+          ],
+          historial_estados: [
+            {
+              id_historial: 'h-1',
+              fecha_creacion: new Date('2026-11-01T09:00:00Z'),
+              estado: { id_estado: 1, nombre_estado: 'Reportada' },
+            },
+            {
+              id_historial: 'h-2',
+              fecha_creacion: new Date('2026-11-01T14:30:00Z'),
+              estado: { id_estado: 3, nombre_estado: 'Resuelta' },
+            },
+          ],
+        },
+        {
+          id_incidencia: 'inc-2',
+          id_activo: 'act-2',
+          prioridad: 'media',
+          fecha_creacion: new Date('2026-11-02T08:00:00Z'),
+          ordenes_trabajo: [
+            {
+              id_orden: 'ot-anterior',
+              id_tecnico: 'tec-1',
+              fecha_creacion: new Date('2026-11-02T08:30:00Z'),
+            },
+            {
+              id_orden: 'ot-vigente',
+              id_tecnico: 'tec-2',
+              fecha_creacion: new Date('2026-11-02T10:00:00Z'),
+            },
+          ],
+          historial_estados: [
+            {
+              id_historial: 'h-3',
+              fecha_creacion: new Date('2026-11-02T08:00:00Z'),
+              estado: { id_estado: 1, nombre_estado: 'Reportada' },
+            },
+            {
+              id_historial: 'h-4',
+              fecha_creacion: new Date('2026-11-02T12:00:00Z'),
+              estado: { id_estado: 3, nombre_estado: 'resuelta' }, // case-insensitive
+            },
+            {
+              id_historial: 'h-5',
+              fecha_creacion: new Date('2026-11-02T15:00:00Z'),
+              estado: { id_estado: 4, nombre_estado: 'Cerrada' },
+            },
+          ],
+        },
+        {
+          // Incidencia pendiente (no resuelta, sin ordenes de trabajo)
+          id_incidencia: 'inc-3',
+          id_activo: 'act-1',
+          prioridad: 'baja',
+          fecha_creacion: new Date('2026-11-03T10:00:00Z'),
+          ordenes_trabajo: [],
+          historial_estados: [
+            {
+              id_historial: 'h-6',
+              fecha_creacion: new Date('2026-11-03T10:00:00Z'),
+              estado: { id_estado: 1, nombre_estado: 'Reportada' },
+            },
+          ],
+        },
+      ];
+
+      const mockPrisma = {
+        incidencias: {
+          findMany: jest.fn().mockResolvedValue(mockIncidencias),
+        },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+      } as unknown as PrismaService;
+
+      const mockHttp = {
+        get: jest.fn().mockReturnValue(of({ data: { datos: [] } })),
+      } as unknown as HttpService;
+
+      const statsService = new IncidenciasService(mockPrisma, mockHttp);
+
+      // Espiar y mockear resolutores
+      jest.spyOn(statsService as any, 'resolverActivos').mockResolvedValue(
+        new Map([
+          ['act-1', { nombre: 'Generador Principal' }],
+          ['act-2', { nombre: 'Bomba de Agua' }],
+        ]),
+      );
+      jest.spyOn(statsService as any, 'resolverUsuarios').mockResolvedValue(
+        new Map([
+          ['tec-1', { nombre: 'Carlos', apellido: 'Santana' }],
+          ['tec-2', { nombre: 'Maria', apellido: 'Lopez' }],
+        ]),
+      );
+
+      const resultado = await statsService.obtenerEstadisticasTiempoResolucion('Bearer token');
+
+      // inc-1: 14:30 - 10:00 = 4.5 horas
+      // inc-2: 12:00 - 10:00 = 2.0 horas (ot-vigente)
+      // promedio = (4.5 + 2.0) / 2 = 3.25
+      expect(resultado.totalOrdenesCerradas).toBe(2);
+      expect(resultado.promedioHorasTotal).toBe(3.25);
+
+      // Desglose por Técnico
+      expect(resultado.desglosePorTecnico).toHaveLength(2);
+      const tec1 = resultado.desglosePorTecnico.find((t) => t.id_tecnico === 'tec-1');
+      expect(tec1).toEqual({
+        id_tecnico: 'tec-1',
+        nombre_tecnico: 'Carlos Santana',
+        totalOrdenesCerradas: 1,
+        promedioHoras: 4.5,
+      });
+      const tec2 = resultado.desglosePorTecnico.find((t) => t.id_tecnico === 'tec-2');
+      expect(tec2).toEqual({
+        id_tecnico: 'tec-2',
+        nombre_tecnico: 'Maria Lopez',
+        totalOrdenesCerradas: 1,
+        promedioHoras: 2.0,
+      });
+
+      // Desglose por Activo
+      expect(resultado.desglosePorActivo).toHaveLength(2);
+      const act1 = resultado.desglosePorActivo.find((a) => a.id_activo === 'act-1');
+      expect(act1).toEqual({
+        id_activo: 'act-1',
+        nombre_activo: 'Generador Principal',
+        totalOrdenesCerradas: 1,
+        promedioHoras: 4.5,
+      });
+
+      // Conteos globales
+      expect(resultado.conteoPorEstado).toEqual({
+        Resuelta: 1,
+        Cerrada: 1,
+        Reportada: 1,
+      });
+      expect(resultado.conteoPorPrioridad).toEqual({
+        alta: 1,
+        media: 1,
+        baja: 1,
+      });
+    });
+
+    it('caso borde: sin órdenes resueltas retorna promedioHorasTotal: 0 sin NaN ni Infinity', async () => {
+      const mockIncidencias = [
+        {
+          id_incidencia: 'inc-1',
+          id_activo: 'act-1',
+          prioridad: 'baja',
+          fecha_creacion: new Date('2026-11-01T10:00:00Z'),
+          ordenes_trabajo: [
+            {
+              id_orden: 'ot-1',
+              id_tecnico: 'tec-1',
+              fecha_creacion: new Date('2026-11-01T11:00:00Z'),
+            },
+          ],
+          historial_estados: [
+            {
+              id_historial: 'h-1',
+              fecha_creacion: new Date('2026-11-01T10:00:00Z'),
+              estado: { id_estado: 1, nombre_estado: 'Reportada' },
+            },
+            {
+              id_historial: 'h-2',
+              fecha_creacion: new Date('2026-11-01T11:00:00Z'),
+              estado: { id_estado: 2, nombre_estado: 'Asignada' },
+            },
+          ],
+        },
+      ];
+
+      const mockPrisma = {
+        incidencias: {
+          findMany: jest.fn().mockResolvedValue(mockIncidencias),
+        },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+      } as unknown as PrismaService;
+
+      const mockHttp = {
+        get: jest.fn().mockReturnValue(of({ data: { datos: [] } })),
+      } as unknown as HttpService;
+
+      const statsService = new IncidenciasService(mockPrisma, mockHttp);
+      jest.spyOn(statsService as any, 'resolverActivos').mockResolvedValue(new Map());
+      jest.spyOn(statsService as any, 'resolverUsuarios').mockResolvedValue(new Map());
+
+      const resultado = await statsService.obtenerEstadisticasTiempoResolucion();
+
+      expect(resultado.totalOrdenesCerradas).toBe(0);
+      expect(resultado.promedioHorasTotal).toBe(0);
+      expect(Number.isNaN(resultado.promedioHorasTotal)).toBe(false);
+      expect(Number.isFinite(resultado.promedioHorasTotal)).toBe(true);
+      expect(resultado.desglosePorTecnico).toEqual([]);
+      expect(resultado.desglosePorActivo).toEqual([]);
+      expect(resultado.conteoPorEstado).toEqual({ Asignada: 1 });
+      expect(resultado.conteoPorPrioridad).toEqual({ baja: 1 });
+    });
+
+    it('maneja fallback a null cuando resolutores de activos y usuarios no tienen datos', async () => {
+      const mockIncidencias = [
+        {
+          id_incidencia: 'inc-1',
+          id_activo: 'act-desconocido',
+          prioridad: 'critica',
+          fecha_creacion: new Date('2026-11-01T10:00:00Z'),
+          ordenes_trabajo: [
+            {
+              id_orden: 'ot-1',
+              id_tecnico: null,
+              fecha_creacion: new Date('2026-11-01T10:00:00Z'),
+            },
+          ],
+          historial_estados: [
+            {
+              id_historial: 'h-1',
+              fecha_creacion: new Date('2026-11-01T12:00:00Z'),
+              estado: { id_estado: 3, nombre_estado: 'RESUELTA' },
+            },
+          ],
+        },
+      ];
+
+      const mockPrisma = {
+        incidencias: {
+          findMany: jest.fn().mockResolvedValue(mockIncidencias),
+        },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+      } as unknown as PrismaService;
+
+      const mockHttp = {
+        get: jest.fn().mockReturnValue(of({ data: { datos: [] } })),
+      } as unknown as HttpService;
+
+      const statsService = new IncidenciasService(mockPrisma, mockHttp);
+      jest.spyOn(statsService as any, 'resolverActivos').mockResolvedValue(new Map());
+      jest.spyOn(statsService as any, 'resolverUsuarios').mockResolvedValue(new Map());
+
+      const resultado = await statsService.obtenerEstadisticasTiempoResolucion();
+
+      expect(resultado.totalOrdenesCerradas).toBe(1);
+      expect(resultado.promedioHorasTotal).toBe(2.0);
+      expect(resultado.desglosePorTecnico[0].nombre_tecnico).toBeNull();
+      expect(resultado.desglosePorActivo[0].nombre_activo).toBeNull();
+      expect(resultado.conteoPorPrioridad).toEqual({ critica: 1 });
+    });
+  });
+
+  describe('TAL-222: Eliminación de aprobación/rechazo de resolución por reportante', () => {
+    it('rechaza con BadRequestException transiciones 3 -> 4 (Cerrada) y 3 -> 5 (Rechazada) desde Resuelta', async () => {
+      const incidenciaResuelta = {
+        ...incidenciaCreada,
+        historial_estados: [
+          { estado: { id_estado: 3, nombre_estado: 'Resuelta' } },
+        ],
+      };
+
+      transaction.incidencias.findUnique.mockResolvedValue(incidenciaResuelta);
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 4,
+        nombre_estado: 'Cerrada',
+      });
+
+      await expect(
+        service.actualizarEstado('incidencia-1', 4, 'reportante-1', 'REPORTANTE'),
+      ).rejects.toThrow('retirada');
+
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 5,
+        nombre_estado: 'Rechazada',
+      });
+
+      await expect(
+        service.actualizarEstado('incidencia-1', 5, 'reportante-1', 'REPORTANTE'),
+      ).rejects.toThrow('retirada');
+    });
+
+    it('impone el ciclo estricto de 4 estados (bloquea Reportada -> Resuelta directo, retroceso Asignada -> Reportada y reapertura desde Rechazada)', async () => {
+      // 1. Bloquea salto directo Reportada (1) -> Resuelta (3)
+      transaction.incidencias.findUnique.mockResolvedValue({
+        ...incidenciaCreada,
+        historial_estados: [{ estado: { id_estado: 1, nombre_estado: 'Reportada' } }],
+      });
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 3,
+        nombre_estado: 'Resuelta',
+      });
+      await expect(
+        service.actualizarEstado('incidencia-1', 3, 'admin-1', 'ADMINISTRADOR'),
+      ).rejects.toThrow('Asignada previamente');
+
+      // 2. Bloquea retroceso Asignada (2) -> Reportada (1)
+      transaction.incidencias.findUnique.mockResolvedValue({
+        ...incidenciaCreada,
+        historial_estados: [{ estado: { id_estado: 2, nombre_estado: 'Asignada' } }],
+      });
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 1,
+        nombre_estado: 'Reportada',
+      });
+      await expect(
+        service.actualizarEstado('incidencia-1', 1, 'supervisor-1', 'SUPERVISOR'),
+      ).rejects.toThrow('retroceder');
+
+      // 3. Bloquea reapertura desde estado terminal Rechazada (5)
+      transaction.incidencias.findUnique.mockResolvedValue({
+        ...incidenciaCreada,
+        historial_estados: [{ estado: { id_estado: 5, nombre_estado: 'Rechazada' } }],
+      });
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 2,
+        nombre_estado: 'Asignada',
+      });
+      await expect(
+        service.actualizarEstado('incidencia-1', 2, 'supervisor-1', 'SUPERVISOR'),
+      ).rejects.toThrow('estado terminal Rechazada');
     });
   });
 });

@@ -12,23 +12,35 @@ import {
   FiUploadCloud,
   FiMaximize2,
   FiAlertCircle,
-  FiPlusCircle
+  FiPlusCircle,
+  FiRepeat,
+  FiUserCheck
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
 import api from '../services/api';
-import AprobacionReportante from '../components/AprobacionReportante';
 import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
+import ModalPrevisualizadorImagen from '../components/ModalPrevisualizadorImagen';
 import EvidenciaUploader from '../components/EvidenciaUploader';
-import {
-  getIncidencias,
-  getTecnicoActual,
-  adjuntarEvidenciaIncidencia
-} from '../services/incidenciasStorage';
+import PanelIncidenciaRechazada from '../components/PanelIncidenciaRechazada';
+import { useToast } from '../context/ToastContext';
+import { getUsuarioActual, hasPermission } from '../services/authService';
 
-/**
- * Componente TarjetaEvidenciaCloudinary (TAL-136)
- * Despliega la evidencia fotográfica de la incidencia con animación fluida de carga.
- */
+const esUuid = (valor) =>
+  typeof valor === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(valor);
+
+const getPriorityBadgeClass = (prioridad) => {
+  const p = (
+    typeof prioridad === 'string'
+      ? prioridad
+      : prioridad?.nombre_prioridad || prioridad?.nombre || ''
+  ).toLowerCase();
+  if (p === 'critica' || p === 'crítica') return 'bg-purple-100 text-purple-800 border-purple-300';
+  if (p === 'alta') return 'bg-red-100 text-red-800 border-red-300';
+  if (p === 'media') return 'bg-amber-100 text-amber-800 border-amber-300';
+  return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+};
+
 const TarjetaEvidenciaCloudinary = ({ url, nombre, onAmpliar }) => {
   const [cargando, setCargando] = useState(true);
   const [errorCarga, setErrorCarga] = useState(false);
@@ -152,106 +164,315 @@ const TarjetaEvidenciaCloudinary = ({ url, nombre, onAmpliar }) => {
 
 const DetalleIncidencia = () => {
   const { idIncidencia } = useParams();
+  const { showToast } = useToast();
   const [incidencia, setIncidencia] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [tecnicoActual, setTecnicoActual] = useState(() => getTecnicoActual());
+  const [actualizandoPrioridad, setActualizandoPrioridad] = useState(false);
+  const [resolviendo, setResolviendo] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [mostrarSubidorNuevo, setMostrarSubidorNuevo] = useState(false);
   const [imagenModal, setImagenModal] = useState({ url: null, nombre: null });
 
-  useEffect(() => {
-    const handleCambioTecnico = () => {
-      setTecnicoActual(getTecnicoActual());
-    };
-    window.addEventListener('tecnico-cambiado', handleCambioTecnico);
-    return () => window.removeEventListener('tecnico-cambiado', handleCambioTecnico);
-  }, []);
+  const usuarioSesion = getUsuarioActual();
+  const nombreSesionCompleto =
+    `${usuarioSesion?.nombre || ''} ${usuarioSesion?.apellido || ''}`.trim() ||
+    usuarioSesion?.nombre ||
+    null;
+  const puedeClasificar = hasPermission('incidencias:clasificar_prioridad');
+  const puedeAsignar = hasPermission('ordenes:asignar');
+  const puedeResolver = hasPermission('incidencias:resolver');
+  const puedeSubirEvidencia = hasPermission('evidencias:subir');
 
   const cargarIncidencia = async () => {
     try {
       setLoading(true);
-      const locales = getIncidencias();
-      const encontradaLocal = locales.find((i) => i.id === idIncidencia);
+      const response = await api.get(`/incidencias/${idIncidencia}`);
+      if (response.data) {
+        const apiData = response.data;
+        const activoEmbebido = apiData.activo || null;
 
-      try {
-        const response = await api.get(`/incidencias/${idIncidencia}`);
-        if (response.data) {
-          const apiData = response.data;
-          setIncidencia({
-            id: apiData.id_incidencia || idIncidencia,
-            titulo: apiData.titulo,
-            descripcion: apiData.descripcion,
-            id_activo: apiData.id_activo,
-            estado: encontradaLocal?.estado || apiData.estado?.nombre_estado || 'Pendiente',
-            fecha_creacion: apiData.fecha_creacion || new Date().toISOString(),
-            asignado: encontradaLocal?.asignado || 'Carlos Ruiz',
-            resolucion: encontradaLocal?.resolucion || null,
-            horasInvertidas: encontradaLocal?.horasInvertidas || null,
-            materialesUsados: encontradaLocal?.materialesUsados || [],
-            fechaCierre: encontradaLocal?.fechaCierre || null,
-            evidencias: encontradaLocal?.evidencias || apiData.evidencias || [],
-          });
-          setLoading(false);
-          return;
+        let nombreActivo =
+          apiData.nombre_activo ||
+          activoEmbebido?.nombre_activo ||
+          activoEmbebido?.nombre ||
+          null;
+        let codigoQrActivo =
+          apiData.codigo_qr_activo ||
+          activoEmbebido?.codigo_qr ||
+          activoEmbebido?.codigoQr ||
+          null;
+        let numeroSerieActivo =
+          apiData.numero_serie ||
+          apiData.numero_serie_activo ||
+          apiData.sn ||
+          activoEmbebido?.numero_serie ||
+          activoEmbebido?.numeroSerie ||
+          activoEmbebido?.sn ||
+          null;
+
+        // Resolver datos completos del activo antes de renderizar para evitar parpadeo y asegurar S/N
+        if (apiData.id_activo && (!nombreActivo || !numeroSerieActivo)) {
+          try {
+            const activoResp = await api.get(`/activos/${apiData.id_activo}`);
+            const activoData = activoResp.data?.datos || activoResp.data;
+            if (activoData) {
+              nombreActivo =
+                nombreActivo ||
+                activoData.nombre_activo ||
+                activoData.nombre ||
+                null;
+              codigoQrActivo =
+                codigoQrActivo ||
+                activoData.codigo_qr ||
+                activoData.codigoQr ||
+                null;
+              numeroSerieActivo =
+                numeroSerieActivo ||
+                activoData.numero_serie ||
+                activoData.numeroSerie ||
+                activoData.sn ||
+                null;
+            }
+          } catch {
+            // Si el activo no existe o no responde, se mantienen los campos recibidos desde la incidencia
+          }
         }
-      } catch (err) {
-        console.warn('API incidencias no disponible o 404, usando fallback local.', err.message);
+
+        const ordenAsociada = apiData.orden_trabajo || apiData.ordenes_trabajo?.[0] || null;
+        const idTecnicoApi =
+          apiData.id_tecnico_asignado ||
+          apiData.id_tecnico ||
+          ordenAsociada?.id_tecnico ||
+          null;
+
+        const idUsuarioSesion =
+          usuarioSesion?.id_usuario || usuarioSesion?.id || usuarioSesion?.userId || null;
+        const nombreSesionCompleto =
+          `${usuarioSesion?.nombre || ''} ${usuarioSesion?.apellido || ''}`.trim() ||
+          usuarioSesion?.nombre ||
+          null;
+        const esMiAsignacion = Boolean(
+          idUsuarioSesion &&
+          idTecnicoApi &&
+          String(idTecnicoApi).toLowerCase() === String(idUsuarioSesion).toLowerCase()
+        );
+
+        let nombreTecnicoApi =
+          apiData.nombre_tecnico ||
+          ordenAsociada?.nombre_tecnico ||
+          apiData.tecnico_asignado ||
+          null;
+
+        // Principio de Ownership: si la incidencia pertenece al técnico en sesión, proyectar su nombre real
+        if ((!nombreTecnicoApi || esUuid(nombreTecnicoApi)) && esMiAsignacion && nombreSesionCompleto) {
+          nombreTecnicoApi = nombreSesionCompleto;
+        } else if (esUuid(nombreTecnicoApi)) {
+          nombreTecnicoApi = `ID ${nombreTecnicoApi.substring(0, 8)}`;
+        }
+
+        // Si el activo no vino enriquecido o es un UUID, resolverlo puntualmente por su ID/QR
+        if ((!nombreActivo || esUuid(nombreActivo)) && apiData.id_activo) {
+          try {
+            const activoResp = await api.get(
+              `/activos/validar-qr?codigoQr=${encodeURIComponent(apiData.id_activo)}`
+            );
+            if (activoResp.data?.valido && activoResp.data?.activo) {
+              nombreActivo = activoResp.data.activo.nombre || nombreActivo;
+              codigoQrActivo =
+                activoResp.data.activo.codigoQr ||
+                activoResp.data.activo.codigo_qr ||
+                codigoQrActivo;
+            }
+          } catch {
+            // Silencioso ante fallo de resolución secundaria
+          }
+        }
+
+        const diagnosticoApi =
+          apiData.diagnostico_tecnico ||
+          ordenAsociada?.diagnostico_tecnico ||
+          null;
+
+        const historialAsignacionesProcesado = (
+          Array.isArray(apiData.historial_asignaciones)
+            ? apiData.historial_asignaciones
+            : []
+        ).map((item) => {
+          const esMiItem =
+            idUsuarioSesion &&
+            item.id_tecnico &&
+            String(item.id_tecnico).toLowerCase() === String(idUsuarioSesion).toLowerCase();
+          const nombreItem =
+            item.nombre_tecnico && !esUuid(item.nombre_tecnico)
+              ? item.nombre_tecnico
+              : esMiItem && nombreSesionCompleto
+              ? nombreSesionCompleto
+              : item.nombre_tecnico || null;
+          return {
+            ...item,
+            nombre_tecnico: nombreItem,
+          };
+        });
+
+        setIncidencia({
+          id: apiData.id_incidencia || idIncidencia,
+          id_orden:
+            apiData.id_orden ||
+            ordenAsociada?.id_orden ||
+            null,
+          id_tecnico: idTecnicoApi,
+          id_tecnico_asignado: idTecnicoApi,
+          orden_trabajo: ordenAsociada,
+          ordenes_trabajo: Array.isArray(apiData.ordenes_trabajo) ? apiData.ordenes_trabajo : [],
+          historial_asignaciones: historialAsignacionesProcesado,
+          titulo: apiData.titulo,
+          descripcion: apiData.descripcion,
+          id_activo: apiData.id_activo,
+          nombre_activo: nombreActivo,
+          codigo_qr_activo: codigoQrActivo,
+          numero_serie_activo: numeroSerieActivo,
+          nombre_reportante: apiData.nombre_reportante || null,
+          prioridad: apiData.prioridad || apiData.prioridad_relativa || 'Media',
+          prioridad_relativa: apiData.prioridad_relativa,
+          estado:
+            apiData.estado?.nombre_estado ||
+            (typeof apiData.estado === 'string' ? apiData.estado : null) ||
+            'Reportada',
+          fecha_creacion: apiData.fecha_creacion || new Date().toISOString(),
+          fecha_asignacion:
+            apiData.fecha_asignacion ||
+            ordenAsociada?.fecha_creacion ||
+            null,
+          asignado: nombreTecnicoApi,
+          resolucion: diagnosticoApi || apiData.resolucion || null,
+          horasInvertidas: apiData.horas_invertidas ?? ordenAsociada?.horas_invertidas ?? null,
+          materialesUsados: Array.isArray(apiData.materiales_usados) ? apiData.materiales_usados : [],
+          fechaCierre: ordenAsociada?.fecha_cierre || null,
+          evidencias: Array.isArray(apiData.evidencias) ? apiData.evidencias : [],
+        });
       }
-
-      setIncidencia(
-        encontradaLocal || {
-          id: idIncidencia,
-          titulo: 'Problemas de conectividad en el piso 3',
-          descripcion: 'Los routers no están asignando IPs correctamente.',
-          id_activo: 'ROUTER-03',
-          prioridad: 'Alta',
-          estado: 'Asignada',
-          fecha_creacion: new Date().toISOString(),
-          asignado: 'Carlos Ruiz',
-          resolucion: null,
-          horasInvertidas: null,
-          materialesUsados: [],
-          evidencias: [],
-        }
-      );
     } catch (err) {
-      console.error('Error al cargar la incidencia:', err);
       setError(err);
+      showToast('Error al conectar con la base de datos de incidencias', 'error');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    cargarIncidencia();
+    void cargarIncidencia();
   }, [idIncidencia]);
 
-  const handleAprobacionCompletada = (nuevoEstado) => {
-    setIncidencia((prev) => ({
-      ...prev,
-      estado: nuevoEstado === 'Aprobada' ? 'Cerrada' : 'En Progreso',
-    }));
+  const handleCambiarPrioridad = async (nuevaPrioridad) => {
+    try {
+      setActualizandoPrioridad(true);
+      await api.patch(`/incidencias/${idIncidencia}/prioridad`, {
+        prioridad: nuevaPrioridad,
+      });
+      setIncidencia((prev) => ({
+        ...prev,
+        prioridad: nuevaPrioridad,
+      }));
+      showToast(`Prioridad actualizada a ${nuevaPrioridad} correctamente`, 'success');
+    } catch (err) {
+      showToast(
+        err.response?.data?.mensaje || err.response?.data?.message || 'Error al clasificar prioridad',
+        'error'
+      );
+    } finally {
+      setActualizandoPrioridad(false);
+    }
+  };
+
+  const handleResolverDirecto = async () => {
+    try {
+      setResolviendo(true);
+      await api.patch(`/incidencias/${idIncidencia}/resolver`);
+      setIncidencia((prev) => ({
+        ...prev,
+        estado: 'Resuelta',
+      }));
+      showToast('Incidencia marcada como Resuelta exitosamente', 'success');
+      void cargarIncidencia();
+    } catch (err) {
+      showToast(
+        err.response?.data?.mensaje || err.response?.data?.message || 'Error al marcar la incidencia como resuelta',
+        'error'
+      );
+    } finally {
+      setResolviendo(false);
+    }
   };
 
   const handleCierreExitoso = (datosActualizados) => {
     setIncidencia((prev) => ({
       ...prev,
-      estado: 'Completada',
-      resolucion: datosActualizados.resolucion,
-      horasInvertidas: datosActualizados.horasInvertidas,
-      materialesUsados: datosActualizados.materialesUsados,
-      fechaCierre: datosActualizados.fechaCierre,
+      estado: datosActualizados?.estado || 'Resuelta',
+      resolucion: datosActualizados?.resolucion || prev?.resolucion,
+      horasInvertidas: datosActualizados?.horasInvertidas ?? prev?.horasInvertidas,
+      materialesUsados: datosActualizados?.materialesUsados ?? prev?.materialesUsados,
+      fechaCierre: datosActualizados?.fechaCierre || new Date().toISOString(),
     }));
+    void cargarIncidencia();
   };
 
-  const handleEvidenciaSubidaDesdeDetalle = (urlEvidencia) => {
-    adjuntarEvidenciaIncidencia(incidencia.id, urlEvidencia);
-    setIncidencia((prev) => ({
-      ...prev,
-      evidencias: [...(prev.evidencias || []), urlEvidencia],
-    }));
-    setMostrarSubidorNuevo(false);
+  const MAX_EVIDENCIAS = 5;
+
+  const handleEvidenciaSubidaDesdeDetalle = async (evidenciaPayload) => {
+    const cantidadActual = Array.isArray(incidencia?.evidencias) ? incidencia.evidencias.length : 0;
+    if (cantidadActual >= MAX_EVIDENCIAS) {
+      showToast(`Esta incidencia ya alcanzó el máximo de ${MAX_EVIDENCIAS} evidencias.`, 'warning');
+      setMostrarSubidorNuevo(false);
+      return;
+    }
+
+    try {
+      let urlSubida = null;
+      const file = evidenciaPayload?.file;
+
+      if (file) {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('id_tipo_evidencia', '1');
+
+        const uploadResp = await api.post(`/incidencias/${idIncidencia}/evidencias`, formData);
+        urlSubida = uploadResp.data?.url_cloudinary || uploadResp.data?.url_evidencia;
+      } else {
+        const urlParam =
+          typeof evidenciaPayload === 'string'
+            ? evidenciaPayload
+            : (evidenciaPayload?.previewUrl || evidenciaPayload?.cloudinaryResult?.url);
+
+        if (urlParam) {
+          const uploadResp = await api.post(`/incidencias/${idIncidencia}/evidencias`, {
+            id_tipo_evidencia: 1,
+            url_evidencia: urlParam,
+          });
+          urlSubida = uploadResp.data?.url_cloudinary || uploadResp.data?.url_evidencia || urlParam;
+        }
+      }
+
+      const urlFinal =
+        urlSubida ||
+        (typeof evidenciaPayload === 'string' ? evidenciaPayload : evidenciaPayload?.previewUrl);
+
+      if (urlFinal) {
+        setIncidencia((prev) => ({
+          ...prev,
+          evidencias: [...(prev.evidencias || []), urlFinal],
+        }));
+        showToast('Evidencia fotográfica guardada en Cloudinary exitosamente', 'success');
+      }
+    } catch (err) {
+      const msg =
+        err.response?.data?.mensaje ||
+        err.response?.data?.message ||
+        'Error al guardar la evidencia fotográfica.';
+      showToast(msg, 'error');
+    } finally {
+      setMostrarSubidorNuevo(false);
+    }
   };
 
   const handleAbrirPrevisualizador = (url, nombre) => {
@@ -259,44 +480,115 @@ const DetalleIncidencia = () => {
   };
 
   if (loading) {
-    return <div className="p-8 text-center text-gray-500 font-medium">Cargando detalles de la incidencia...</div>;
+    return (
+      <div role="status" aria-label="Cargando detalles de la incidencia..." className="max-w-4xl mx-auto space-y-6">
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 space-y-4">
+          <div className="flex justify-between items-start gap-4">
+            <div className="space-y-2 flex-1">
+              <div className="h-6 w-2/5 rounded bg-gray-200 skeleton-shimmer animate-pulse" />
+              <div className="h-4 w-1/4 rounded bg-gray-200/80 skeleton-shimmer animate-pulse" />
+            </div>
+            <div className="h-7 w-28 rounded-full bg-gray-200 skeleton-shimmer animate-pulse" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-gray-100">
+            <div className="h-16 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
+            <div className="h-16 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
+            <div className="h-16 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (error || !incidencia) {
-    return <div className="p-8 text-center text-red-500 font-medium">Error al cargar la incidencia.</div>;
+    return <div role="alert" className="p-8 text-center text-red-700 font-medium">Error al cargar la incidencia.</div>;
   }
 
-  const estaResuelta = incidencia.estado?.toLowerCase() === 'resuelta';
-  const estaCompletada = incidencia.estado?.toLowerCase() === 'completada';
-  const estaRechazada = incidencia.estado?.toLowerCase() === 'rechazada';
+  const estadoLower = (incidencia.estado || '').toLowerCase();
+  const estaResuelta = estadoLower === 'resuelta';
+  const estaCompletada = estadoLower === 'completada';
+  const estaRechazada = estadoLower === 'rechazada' || estadoLower === 'rechazado';
+  const estaCerrada = estaCompletada || estaResuelta || estaRechazada || estadoLower === 'cerrada';
+
+  const idUsuarioSesion =
+    usuarioSesion?.id_usuario || usuarioSesion?.id || usuarioSesion?.userId || null;
+  const nombreUsuarioSesion = `${usuarioSesion?.nombre || ''} ${usuarioSesion?.apellido || ''}`
+    .trim()
+    .toLowerCase();
 
   const nombreAsignado = (incidencia.asignado || '').trim().toLowerCase();
-  const nombreActual = (tecnicoActual?.nombre || '').trim().toLowerCase();
-  const esTecnicoAsignado =
+  const idTecnicoVigente =
+    incidencia.id_tecnico_asignado ||
+    incidencia.id_tecnico ||
+    incidencia.orden_trabajo?.id_tecnico ||
+    incidencia.ordenes_trabajo?.[0]?.id_tecnico ||
+    null;
+
+  const coincidePorIdTecnico = Boolean(
+    idUsuarioSesion &&
+      idTecnicoVigente &&
+      String(idTecnicoVigente).toLowerCase() === String(idUsuarioSesion).toLowerCase()
+  );
+  const coincidePorNombreSesion =
     Boolean(nombreAsignado) &&
-    (nombreAsignado === nombreActual ||
-      nombreAsignado.includes(nombreActual) ||
-      nombreActual.includes(nombreAsignado));
+    Boolean(nombreUsuarioSesion) &&
+    (nombreAsignado === nombreUsuarioSesion ||
+      nombreAsignado.includes(nombreUsuarioSesion) ||
+      nombreUsuarioSesion.includes(nombreAsignado));
+
+  const esTecnicoAsignado = coincidePorIdTecnico || coincidePorNombreSesion;
+  const puedeOperarResolucion = puedeResolver && esTecnicoAsignado;
 
   const evidencias = Array.isArray(incidencia.evidencias) ? incidencia.evidencias : [];
+  const historialAsignaciones = Array.isArray(incidencia.historial_asignaciones)
+    ? incidencia.historial_asignaciones
+    : [];
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {/* Navegación */}
       <nav aria-label="Ruta de navegación" className="flex items-center gap-2 text-sm text-gray-600">
-        <Link to="/dashboard" className="hover:text-blue-600 transition-colors">Inicio</Link>
+        <Link to="/dashboard" className="hover:text-blue-700 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Inicio</Link>
         <FiChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-        <Link to="/incidencias" className="hover:text-blue-600 transition-colors">Incidencias</Link>
+        <Link to="/incidencias" className="hover:text-blue-700 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Incidencias</Link>
         <FiChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-        <span className="font-semibold text-gray-900">Incidencia {incidencia.id}</span>
+        <span className="font-semibold text-gray-900" aria-current="page">Incidencia {incidencia.id}</span>
       </nav>
+
+      {/* TAL-135: Panel destacado cuando la incidencia fue desestimada / rechazada */}
+      {estaRechazada && (
+        <PanelIncidenciaRechazada
+          motivoRechazo={
+            incidencia.motivo_rechazo ||
+            incidencia.resolucion ||
+            incidencia.diagnostico_tecnico ||
+            incidencia.orden_trabajo?.diagnostico_tecnico ||
+            null
+          }
+          fechaRechazo={
+            incidencia.fecha_cierre
+              ? new Date(incidencia.fecha_cierre).toLocaleString()
+              : incidencia.fecha_actualizacion
+                ? new Date(incidencia.fecha_actualizacion).toLocaleString()
+                : null
+          }
+          tecnicoNombre={
+            esTecnicoAsignado && nombreSesionCompleto
+              ? nombreSesionCompleto
+              : !esUuid(incidencia.asignado)
+                ? incidencia.asignado
+                : null
+          }
+          idActivo={incidencia.codigo_qr_activo || incidencia.id_activo || null}
+        />
+      )}
 
       {/* Información principal de la incidencia */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
           <div>
-            <h1 className="text-xl font-bold text-gray-900">{incidencia.titulo}</h1>
-            <p className="text-xs text-gray-500 font-mono mt-0.5">ID: {incidencia.id}</p>
+            <h2 className="text-xl font-bold text-gray-900">{incidencia.titulo}</h2>
+            <p className="text-xs text-gray-600 font-mono mt-0.5">ID: {incidencia.id}</p>
           </div>
           <div className="flex flex-col items-start md:items-end gap-1.5">
             <StatusBadge status={incidencia.estado} />
@@ -306,60 +598,179 @@ const DetalleIncidencia = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <h4 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">Activo Afectado</h4>
-            <div className="flex items-center gap-2 text-gray-800 font-medium">
-              <FiBox className="w-4 h-4 text-orange-600" aria-hidden="true" />
-              <span>{incidencia.id_activo || 'N/A'}</span>
+            <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">Activo Afectado</h3>
+            <div className="flex items-start gap-2 text-gray-800 font-medium">
+              <FiBox className="w-4 h-4 text-orange-600 flex-shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-0.5 min-w-0">
+                <span className="block">
+                  {incidencia.nombre_activo
+                    ? `${incidencia.nombre_activo}${incidencia.codigo_qr_activo ? ` (${incidencia.codigo_qr_activo})` : ''}`
+                    : incidencia.codigo_qr_activo || (incidencia.id_activo ? (esUuid(incidencia.id_activo) ? `ID ${incidencia.id_activo.substring(0, 8)}` : incidencia.id_activo) : 'Sin activo asociado')}
+                </span>
+                {incidencia.numero_serie_activo && (
+                  <span className="inline-block text-xs font-mono text-gray-700 bg-gray-100 px-2 py-0.5 rounded border border-gray-200">
+                    S/N: {incidencia.numero_serie_activo}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
           <div>
-            <h4 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">Técnico Asignado</h4>
-            <div className="flex items-center gap-2 text-gray-800 font-medium">
-              <FiUser className="w-4 h-4 text-blue-600" aria-hidden="true" />
-              <span>{incidencia.asignado || 'Sin asignar'}</span>
+            <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">Técnico Asignado</h3>
+            <div className="flex items-center justify-between gap-2 text-gray-800 font-medium">
+              <div className="flex items-center gap-2">
+                <FiUser className="w-4 h-4 text-blue-600" aria-hidden="true" />
+                <span>
+                  {esTecnicoAsignado && nombreSesionCompleto
+                    ? nombreSesionCompleto
+                    : (esUuid(incidencia.asignado)
+                        ? `ID ${incidencia.asignado.substring(0, 8)}`
+                        : incidencia.asignado || 'Sin asignar')}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {incidencia.id_orden && (puedeResolver || puedeAsignar) && (
+                  <Link
+                    to={`/ordenes/${encodeURIComponent(incidencia.id_orden)}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    title="Abrir detalle de la Orden de Trabajo"
+                  >
+                    <FiFileText className="w-3.5 h-3.5" aria-hidden="true" /> Orden
+                  </Link>
+                )}
+                {puedeAsignar && !estaCerrada && (
+                  <Link
+                    to={`/incidencias/asignar?incidenciaId=${incidencia.id}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-primary-50 text-primary border border-primary-200 hover:bg-primary-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    {incidencia.asignado ? (
+                      <>
+                        <FiRepeat className="w-3.5 h-3.5" aria-hidden="true" /> Reasignar
+                      </>
+                    ) : (
+                      <>
+                        <FiUserCheck className="w-3.5 h-3.5" aria-hidden="true" /> Asignar
+                      </>
+                    )}
+                  </Link>
+                )}
+              </div>
+            </div>
+          </div>
+          <div>
+            <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">Prioridad (Clasificación)</h3>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border uppercase ${getPriorityBadgeClass(incidencia.prioridad)}`}>
+                {incidencia.prioridad || 'Media'}
+              </span>
+              {puedeClasificar && (
+                <select
+                  aria-label="Clasificar prioridad de la incidencia"
+                  disabled={actualizandoPrioridad}
+                  value={(incidencia.prioridad || 'Media').toLowerCase()}
+                  onChange={(e) => void handleCambiarPrioridad(e.target.value)}
+                  className="text-xs border border-gray-300 rounded-lg px-2 py-1 bg-white text-gray-700 font-medium focus:ring-2 focus:ring-primary focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer"
+                  title="Clasificar Prioridad (Solo Supervisor / Administrador)"
+                >
+                  <option value="baja">Baja</option>
+                  <option value="media">Media</option>
+                  <option value="alta">Alta</option>
+                  <option value="critica">Crítica</option>
+                </select>
+              )}
             </div>
           </div>
         </div>
 
         <div className="space-y-2">
-          <h4 className="text-xs uppercase tracking-wider text-gray-600 font-semibold">Descripción del problema</h4>
+          <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold">Descripción del problema</h3>
           <p className="text-sm text-gray-700 bg-gray-50 p-4 rounded-xl border border-gray-100 whitespace-pre-wrap leading-relaxed">
             {incidencia.descripcion}
           </p>
         </div>
+
+        {/* Historial de Asignaciones / Órdenes de Trabajo */}
+        {historialAsignaciones.length > 0 && (
+          <div className="pt-3 border-t border-gray-100 space-y-2">
+            <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold">
+              Trazabilidad de Asignaciones ({historialAsignaciones.length})
+            </h3>
+            <div className="space-y-2">
+              {historialAsignaciones.map((item) => (
+                <div
+                  key={item.id_orden}
+                  className={`p-3 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                    item.vigente
+                      ? 'bg-emerald-50/60 border-emerald-200 text-emerald-950'
+                      : 'bg-gray-50 border-gray-200 text-gray-600'
+                  }`}
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold">
+                        {item.nombre_tecnico || (item.id_tecnico ? `ID ${item.id_tecnico.substring(0, 8)}` : 'Técnico')}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          item.vigente
+                            ? 'bg-emerald-200 text-emerald-900'
+                            : 'bg-gray-200 text-gray-700'
+                        }`}
+                      >
+                        {item.vigente ? 'Vigente' : 'Histórica'}
+                      </span>
+                    </div>
+                    {item.diagnostico_tecnico && (
+                      <p className="text-[11px] opacity-90">{item.diagnostico_tecnico}</p>
+                    )}
+                  </div>
+                  <span className="font-mono text-[11px] opacity-80">
+                    {item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString() : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Sección de Evidencia Fotográfica y Cloudinary */}
+      {/* Sección de Evidencia Fotográfica y Cloudinary (máximo 5 fotos) */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 sm:p-6 space-y-4">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-gray-100 pb-4">
           <div>
-            <h2 className="font-bold text-lg text-gray-900">Evidencia Fotográfica (Cloudinary)</h2>
-            <p className="text-xs text-gray-600">
-              Imágenes adjuntadas por el reportante para respaldo del fallo.
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-bold text-lg text-gray-900">Evidencia Fotográfica (Cloudinary)</h2>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-gray-100 text-gray-700 border border-gray-200 font-mono">
+                {evidencias.length}/{MAX_EVIDENCIAS} fotos
+              </span>
+            </div>
+            <p className="text-xs text-gray-600 mt-0.5">
+              Imágenes adjuntadas para respaldo del fallo (máximo {MAX_EVIDENCIAS} fotos por incidencia).
             </p>
           </div>
-          {!mostrarSubidorNuevo && (
+          {/* El botón de agregar foto se oculta automáticamente al alcanzar 5 evidencias */}
+          {puedeSubirEvidencia && evidencias.length < MAX_EVIDENCIAS && !mostrarSubidorNuevo && (
             <button
               type="button"
               onClick={() => setMostrarSubidorNuevo(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-primary bg-primary-50 hover:bg-primary-100 border border-primary-200 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-primary bg-primary-50 hover:bg-primary-100 border border-primary-200 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
-              <FiPlusCircle className="w-3.5 h-3.5" />
+              <FiPlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Agregar Foto</span>
             </button>
           )}
         </div>
 
-        {mostrarSubidorNuevo && (
+        {puedeSubirEvidencia && evidencias.length < MAX_EVIDENCIAS && mostrarSubidorNuevo && (
           <div className="bg-slate-50 border border-primary-200 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-primary">Subir nueva evidencia para esta incidencia:</span>
               <button
                 type="button"
                 onClick={() => setMostrarSubidorNuevo(false)}
-                className="text-xs text-gray-500 hover:text-gray-800"
+                className="text-xs text-gray-600 hover:text-gray-900 rounded px-1.5 py-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 Cancelar
               </button>
@@ -373,14 +784,25 @@ const DetalleIncidencia = () => {
 
         {evidencias.length > 0 ? (
           <div className="space-y-4">
-            {evidencias.map((urlEvidencia, idx) => (
-              <TarjetaEvidenciaCloudinary
-                key={idx}
-                url={urlEvidencia}
-                nombre={incidencia.imagenAdjuntaNombre || `evidencia_incidencia_${idx + 1}.webp`}
-                onAmpliar={handleAbrirPrevisualizador}
-              />
-            ))}
+            {evidencias.map((evItem, idx) => {
+              const urlResuelta =
+                typeof evItem === 'string'
+                  ? evItem
+                  : evItem?.url_cloudinary || evItem?.url_evidencia || evItem?.url || '';
+              const nombreResuelto =
+                incidencia.imagenAdjuntaNombre ||
+                (typeof evItem === 'object' && evItem?.tipo?.nombre_tipo
+                  ? `evidencia_${evItem.tipo.nombre_tipo.toLowerCase()}_${idx + 1}.webp`
+                  : `Incidencia: ${incidencia.id}${evidencias.length > 1 ? ` (Foto ${idx + 1})` : ''}`);
+              return (
+                <TarjetaEvidenciaCloudinary
+                  key={evItem?.id_evidencia || idx}
+                  url={urlResuelta}
+                  nombre={nombreResuelto}
+                  onAmpliar={handleAbrirPrevisualizador}
+                />
+              );
+            })}
           </div>
         ) : !mostrarSubidorNuevo ? (
           <div className="p-8 text-center bg-gray-50/60 rounded-xl border-2 border-dashed border-gray-200 space-y-2">
@@ -389,28 +811,30 @@ const DetalleIncidencia = () => {
             <p className="text-xs text-gray-500 max-w-sm mx-auto">
               Esta incidencia no incluyó fotos al momento de ser creada. Puedes adjuntar una prueba ahora.
             </p>
-            <button
-              type="button"
-              onClick={() => setMostrarSubidorNuevo(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 mt-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
-            >
-              <FiUploadCloud className="w-4 h-4" />
-              <span>Subir Evidencia a Cloudinary</span>
-            </button>
+            {puedeSubirEvidencia && (
+              <button
+                type="button"
+                onClick={() => setMostrarSubidorNuevo(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 mt-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              >
+                <FiUploadCloud className="w-4 h-4" aria-hidden="true" />
+                <span>Subir Evidencia a Cloudinary</span>
+              </button>
+            )}
           </div>
         ) : null}
       </div>
 
-      {/* Reporte de Mantenimiento si ya está completada */}
-      {estaCompletada && (
+      {/* Reporte de Resolución Técnica cuando la incidencia ya está Resuelta */}
+      {(estaResuelta || estaCompletada) && (
         <div className="bg-white rounded-2xl shadow-sm border border-emerald-200 p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between border-b border-emerald-100 pb-3">
             <div className="flex items-center gap-2.5">
               <FiCheckCircle className="w-6 h-6 text-emerald-600" aria-hidden="true" />
-              <h2 className="font-bold text-lg text-emerald-950">Mantenimiento Completado</h2>
+              <h2 className="font-bold text-lg text-emerald-950">Incidencia Resuelta</h2>
             </div>
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-              Completada
+              Resuelta
             </span>
           </div>
 
@@ -419,8 +843,14 @@ const DetalleIncidencia = () => {
               <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1">
                 Horas Invertidas
               </span>
-              <span className="text-2xl font-black text-gray-900">{incidencia.horasInvertidas || 1.5}</span>
-              <span className="text-xs text-gray-600 ml-1">horas</span>
+              {incidencia.horasInvertidas != null ? (
+                <>
+                  <span className="text-2xl font-black text-gray-900">{incidencia.horasInvertidas}</span>
+                  <span className="text-xs text-gray-600 ml-1">horas</span>
+                </>
+              ) : (
+                <span className="text-xs text-gray-600 italic">No registradas</span>
+              )}
             </div>
             <div className="bg-emerald-50/50 p-3.5 rounded-xl border border-emerald-100">
               <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1">
@@ -442,49 +872,63 @@ const DetalleIncidencia = () => {
 
           <div className="space-y-1">
             <span className="text-xs uppercase font-bold text-gray-600 block flex items-center gap-1">
-              <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" /> Resolución Técnica
+              <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" /> Diagnóstico / Resolución Técnica
             </span>
             <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap">
-              {incidencia.resolucion || 'Intervención técnica completada satisfactoriamente.'}
+              {incidencia.resolucion ||
+                incidencia.diagnostico_tecnico ||
+                incidencia.orden_trabajo?.diagnostico_tecnico ||
+                'Sin diagnóstico registrado.'}
             </div>
           </div>
         </div>
       )}
 
-      {/* Acciones de mantenimiento si aún no está completada ni resuelta */}
-      {!estaCompletada && !estaResuelta && !estaRechazada && (
+      {/* Acciones de mantenimiento si aún no está completada ni resuelta (PBAC: incidencias:resolver) */}
+      {puedeResolver && !estaCompletada && !estaResuelta && !estaRechazada && (
         <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 sm:p-6 space-y-3">
           <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
             <FiCheckCircle className="w-5 h-5 text-blue-600" aria-hidden="true" />
-            Acciones de Mantenimiento
+            Acciones de Mantenimiento y Cierre
           </h3>
 
-          {esTecnicoAsignado ? (
+          {puedeOperarResolucion ? (
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 p-4 rounded-xl">
               <div>
                 <p className="text-xs font-bold text-emerald-950">
-                  Eres el técnico asignado por el supervisor.
+                  Usuario autorizado para registrar el cierre.
                 </p>
                 <p className="text-xs text-emerald-800 mt-0.5">
-                  Puedes abrir el formulario táctil para registrar resolución, horas invertidas y materiales.
+                  Puedes registrar el diagnóstico técnico y confirmar la resolución de la incidencia.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(true)}
-                className="w-full sm:w-auto px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer min-h-[44px]"
-              >
-                <FiCheckCircle className="w-4 h-4" />
-                <span>Confirmar y Finalizar Mantenimiento</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  disabled={resolviendo}
+                  onClick={() => void handleResolverDirecto()}
+                  className="w-full sm:w-auto px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                >
+                  <FiCheckCircle className="w-4 h-4" aria-hidden="true" />
+                  <span>{resolviendo ? 'Resolviendo...' : 'Marcar como Resuelta'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="w-full sm:w-auto px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                >
+                  <FiFileText className="w-4 h-4" aria-hidden="true" />
+                  <span>Diagnóstico y Cierre</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl flex items-start gap-3 text-amber-900">
               <FiShield className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
               <div className="text-xs space-y-1">
-                <p className="font-bold text-amber-950">Acceso restringido al formulario finalizativo</p>
+                <p className="font-bold text-amber-950">Acceso restringido a la resolución</p>
                 <p>
-                  Esta incidencia está asignada a <strong>{incidencia.asignado || 'otro técnico'}</strong>. Únicamente dicho técnico puede rendir cuentas de la intervención y cerrarla.
+                  Esta incidencia está asignada a <strong>{esTecnicoAsignado && nombreSesionCompleto ? nombreSesionCompleto : (incidencia.asignado || 'otro técnico')}</strong>. Solo el técnico asignado con permiso de resolución puede resolverla.
                 </p>
               </div>
             </div>
@@ -492,31 +936,36 @@ const DetalleIncidencia = () => {
         </div>
       )}
 
-      {/* Renderizado condicional si ya está marcada como resuelta para aprobación del reportante */}
-      {estaResuelta && (
-        <AprobacionReportante
-          incidenciaId={incidencia.id}
-          onAprobacionCompletada={handleAprobacionCompletada}
-        />
-      )}
-
       {/* Modal de Cierre */}
       <ModalCierreMantenimiento
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         orden={{
-          id_orden: `ORD-${incidencia.id}`,
+          id_orden: incidencia.orden_trabajo?.id_orden || incidencia.id_orden || `ORD-${incidencia.id}`,
           incidencia_id: incidencia.id,
+          id_incidencia: incidencia.id,
           id: incidencia.id,
+          id_tecnico: incidencia.orden_trabajo?.id_tecnico || incidencia.id_tecnico_asignado,
+          id_tecnico_asignado: incidencia.orden_trabajo?.id_tecnico || incidencia.id_tecnico_asignado,
+          nombre_tecnico: incidencia.orden_trabajo?.nombre_tecnico || incidencia.asignado,
+          orden_trabajo: incidencia.orden_trabajo,
+          ordenes_trabajo: incidencia.ordenes_trabajo,
           titulo: incidencia.titulo,
           id_activo: incidencia.id_activo,
-          tecnico_nombre: incidencia.asignado,
           resolucion: incidencia.resolucion,
           horasInvertidas: incidencia.horasInvertidas,
           materialesUsados: incidencia.materialesUsados,
         }}
-        tecnicoActual={tecnicoActual}
+        tecnicoActual={usuarioSesion}
         onCierreExitoso={handleCierreExitoso}
+      />
+
+      {/* Modal Previsualizador de Imagen Cloudinary en Alta Resolución */}
+      <ModalPrevisualizadorImagen
+        isOpen={Boolean(imagenModal.url)}
+        onClose={() => setImagenModal({ url: null, nombre: null })}
+        imageUrl={imagenModal.url}
+        imageName={imagenModal.nombre}
       />
     </div>
   );

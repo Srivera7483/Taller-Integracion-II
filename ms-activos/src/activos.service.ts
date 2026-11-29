@@ -15,7 +15,17 @@ import {
 import { ValidarQrDto } from './dto/validar-qr.dto';
 import { ValidarFiltroEstadisticasDto } from './dto/filtrar-estadisticas.dto';
 import { TrazabilidadQueryDto } from './dto/trazabilidad-query.dto';
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  Optional,
+} from '@nestjs/common';
+import { HttpService } from '@nestjs/axios';
+import { JwtService } from '@nestjs/jwt';
+import { firstValueFrom } from 'rxjs';
+import { randomUUID } from 'node:crypto';
 import { PrismaService } from './prisma.service';
 import { CrearMantenimientoDto } from './dto/crear-mantenimiento.dto';
 
@@ -431,85 +441,84 @@ export class ActivosService {
   private activosEnMemoria: Activo[] = [...SEMILLAS_ACTIVOS_BASE];
   private eventosTrazabilidad: Record<string, EventoTrazabilidad[]> = { ...HISTORIAL_TRAZABILIDAD_INICIAL };
 
+  private crearSemillaMantenimiento(
+    id: string,
+    idActivo: string,
+    fechaProgramadaIso: string,
+    nombre: string,
+    codigoQr: string,
+    ubicacion: string,
+    categoria: string,
+  ) {
+    return {
+      id,
+      id_mantenimiento: id,
+      id_activo: idActivo,
+      fecha_programada: new Date(fechaProgramadaIso),
+      fecha_creacion: new Date('2026-10-01T10:00:00.000Z'),
+      activo: { id: idActivo, nombre, codigoQr, ubicacion, categoria },
+    };
+  }
+
   private mantenimientosEnMemoria: any[] = [
-    {
-      id: 'mant-001', id_mantenimiento: 'mant-001', fecha_creacion: new Date('2026-10-01T10:00:00.000Z'),
-      id_activo: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-      fecha_programada: new Date('2026-10-15T10:00:00.000Z'),
-      descripcion: 'Mantenimiento preventivo semestral de lámpara y calibración óptico-láser',
-      tipo: 'Preventivo',
-      estado: 'Pendiente',
-      activo: {
-        id: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-        nombre: 'Proyector Láser Epson PowerLite',
-        codigoQr: 'ACT-2026-0001',
-        ubicacion: 'Edificio A - Auditorio Principal',
-        categoria: 'AUDIOVISUAL',
-      },
-    },
-    {
-      id: 'mant-002', id_mantenimiento: 'mant-002', fecha_creacion: new Date('2026-10-01T10:00:00.000Z'),
-      id_activo: '550e8400-e29b-41d4-a716-446655440000',
-      fecha_programada: new Date('2026-10-20T14:30:00.000Z'),
-      descripcion: 'Limpieza de ventiladores, cambio de pasta térmica y diagnóstico de RAM',
-      tipo: 'Correctivo',
-      estado: 'En Proceso',
-      activo: {
-        id: '550e8400-e29b-41d4-a716-446655440000',
-        nombre: 'Computador Docente All-in-One Dell',
-        codigoQr: 'ACT-2026-0002',
-        ubicacion: 'Edificio B - Laboratorio 302',
-        categoria: 'COMPUTO',
-      },
-    },
-    {
-      id: 'mant-003', id_mantenimiento: 'mant-003', fecha_creacion: new Date('2026-10-01T10:00:00.000Z'),
-      id_activo: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-      fecha_programada: new Date('2026-10-28T09:00:00.000Z'),
-      descripcion: 'Inspección de hardware dado de baja y rescate de componentes reutilizables',
-      tipo: 'Preventivo',
-      estado: 'Pendiente',
-      activo: {
-        id: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-        nombre: 'Estación de Trabajo Desincorporada',
-        codigoQr: 'ACT-2026-0003',
-        ubicacion: 'Edificio B - Rack Principal Piso 2',
-        categoria: 'COMPUTO',
-      },
-    },
-    {
-      id: 'mant-004', id_mantenimiento: 'mant-004', fecha_creacion: new Date('2026-10-01T10:00:00.000Z'),
-      id_activo: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-      fecha_programada: new Date('2026-11-05T11:00:00.000Z'),
-      descripcion: 'Revisión trimestral de filtros de aire y pruebas térmicas',
-      tipo: 'Preventivo',
-      estado: 'Pendiente',
-      activo: {
-        id: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-        nombre: 'Proyector Láser Epson PowerLite',
-        codigoQr: 'ACT-2026-0001',
-        ubicacion: 'Edificio A - Auditorio Principal',
-        categoria: 'AUDIOVISUAL',
-      },
-    },
-    {
-      id: 'mant-005', id_mantenimiento: 'mant-005', fecha_creacion: new Date('2026-10-01T10:00:00.000Z'),
-      id_activo: 'SW-CORE-01',
-      fecha_programada: new Date('2026-11-12T16:00:00.000Z'),
-      descripcion: 'Actualización preventiva de firmware y verificación de redundancia PoE',
-      tipo: 'Preventivo',
-      estado: 'Pendiente',
-      activo: {
-        id: 'SW-CORE-01',
-        nombre: 'Switch de Distribución Cisco Catalyst 9300',
-        codigoQr: 'SW-CORE-01',
-        ubicacion: 'Edificio Central - Sala de Comunicaciones 1',
-        categoria: 'REDES',
-      },
-    },
+    this.crearSemillaMantenimiento('mant-001', 'f47ac10b-58cc-4372-a567-0e02b2c3d479', '2026-10-15T10:00:00.000Z', 'Proyector Láser Epson PowerLite', 'ACT-2026-0001', 'Edificio A - Auditorio Principal', 'AUDIOVISUAL'),
+    this.crearSemillaMantenimiento('mant-002', '550e8400-e29b-41d4-a716-446655440000', '2026-10-20T14:30:00.000Z', 'Computador Docente All-in-One Dell', 'ACT-2026-0002', 'Edificio B - Laboratorio 302', 'COMPUTO'),
+    this.crearSemillaMantenimiento('mant-003', '3fa85f64-5717-4562-b3fc-2c963f66afa6', '2026-10-28T09:00:00.000Z', 'Estación de Trabajo Desincorporada', 'ACT-2026-0003', 'Edificio B - Rack Principal Piso 2', 'COMPUTO'),
+    this.crearSemillaMantenimiento('mant-004', 'f47ac10b-58cc-4372-a567-0e02b2c3d479', '2026-11-05T11:00:00.000Z', 'Proyector Láser Epson PowerLite', 'ACT-2026-0001', 'Edificio A - Auditorio Principal', 'AUDIOVISUAL'),
+    this.crearSemillaMantenimiento('mant-005', 'SW-CORE-01', '2026-11-12T16:00:00.000Z', 'Switch de Distribución Cisco Catalyst 9300', 'SW-CORE-01', 'Edificio Central - Sala de Comunicaciones 1', 'REDES'),
   ];
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly httpService?: HttpService,
+    @Optional() private readonly jwtService?: JwtService,
+  ) {}
+
+  private obtenerEndpointIncidencias(): string {
+    const rawBase = (process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002')
+      .trim()
+      .replace(/\/+$/, '');
+    if (rawBase.endsWith('/incidencias')) {
+      return rawBase;
+    }
+    if (rawBase.endsWith('/api/v1')) {
+      return `${rawBase}/incidencias`;
+    }
+    return `${rawBase}/api/v1/incidencias`;
+  }
+
+  private async obtenerIncidenciasRealesDeActivo(idActivo: string): Promise<any[]> {
+    if (
+      !this.httpService ||
+      !this.jwtService ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idActivo)
+    ) {
+      return [];
+    }
+
+    try {
+      const token = this.jwtService.sign(
+        {
+          sub: '00000000-0000-4000-8000-000000000001',
+          email: 'trazabilidad-activos@uct.cl',
+          rol: 'SUPERVISOR',
+          permissions: ['incidencias:ver'],
+        },
+        { expiresIn: '2m' },
+      );
+      const url = `${this.obtenerEndpointIncidencias()}?id_activo=${encodeURIComponent(idActivo)}&limite=50`;
+      const response = await firstValueFrom(
+        this.httpService.get(url, {
+          headers: { Authorization: `Bearer ${token}` },
+          timeout: 3500,
+        }),
+      );
+      const data = response?.data?.datos || response?.data?.data || response?.data;
+      return Array.isArray(data) ? data : [];
+    } catch {
+      return [];
+    }
+  }
 
   async listarMantenimientos(filtros?: { startDate?: string; endDate?: string; id_activo?: string }) {
     let fechaInicio: Date | undefined;
@@ -517,7 +526,7 @@ export class ActivosService {
 
     if (filtros?.startDate) {
       fechaInicio = new Date(filtros.startDate);
-      if (isNaN(fechaInicio.getTime())) {
+      if (Number.isNaN(fechaInicio.getTime())) {
         throw new BadRequestException('Formato de fecha de inicio inválido. Use ISO o YYYY-MM-DD.');
       }
       if (filtros.startDate.length === 10) {
@@ -527,7 +536,7 @@ export class ActivosService {
 
     if (filtros?.endDate) {
       fechaFin = new Date(filtros.endDate);
-      if (isNaN(fechaFin.getTime())) {
+      if (Number.isNaN(fechaFin.getTime())) {
         throw new BadRequestException('Formato de fecha de fin inválido. Use ISO o YYYY-MM-DD.');
       }
       if (filtros.endDate.length === 10) {
@@ -645,6 +654,59 @@ export class ActivosService {
       throw new NotFoundException(`No existe un activo con el ID ${dto.id_activo} en el sistema.`);
     }
 
+    const idActivoCanonico = activoExiste.id || dto.id_activo;
+    const inicioDia = new Date(
+      fechaProgramada.getFullYear(),
+      fechaProgramada.getMonth(),
+      fechaProgramada.getDate(),
+      0,
+      0,
+      0,
+      0,
+    );
+    const finDia = new Date(
+      fechaProgramada.getFullYear(),
+      fechaProgramada.getMonth(),
+      fechaProgramada.getDate(),
+      23,
+      59,
+      59,
+      999,
+    );
+
+    let mantenimientoDuplicado: any = null;
+    try {
+      if (this.prisma?.mantenimiento?.findFirst) {
+        mantenimientoDuplicado = await this.prisma.mantenimiento.findFirst({
+          where: {
+            id_activo: idActivoCanonico,
+            fecha_programada: {
+              gte: inicioDia,
+              lte: finDia,
+            },
+          },
+        });
+      }
+    } catch {
+      // Fallback a validación en memoria si Prisma no está conectado
+    }
+
+    if (!mantenimientoDuplicado) {
+      mantenimientoDuplicado = this.mantenimientosEnMemoria.find((m) => {
+        if (m.id_activo !== idActivoCanonico && m.id_activo !== dto.id_activo) {
+          return false;
+        }
+        const f = new Date(m.fecha_programada);
+        return f >= inicioDia && f <= finDia;
+      });
+    }
+
+    if (mantenimientoDuplicado) {
+      throw new ConflictException(
+        'Este equipo ya cuenta con un mantenimiento preventivo programado para esa misma fecha.',
+      );
+    }
+
     let nuevoMantenimiento: any = null;
     try {
       if (this.prisma?.mantenimiento) {
@@ -663,13 +725,13 @@ export class ActivosService {
     }
 
     if (!nuevoMantenimiento) {
+      const idGenerado = `mant-${Date.now()}`;
       nuevoMantenimiento = {
-        id: `mant-${Date.now()}`,
+        id: idGenerado,
+        id_mantenimiento: idGenerado,
         id_activo: dto.id_activo,
         fecha_programada: new Date(dto.fecha_programada),
-        descripcion: dto.descripcion,
-        tipo: dto.tipo,
-        estado: dto.estado || 'Pendiente',
+        fecha_creacion: new Date(),
         activo: {
           id: activoExiste.id,
           nombre: activoExiste.nombre,
@@ -727,6 +789,7 @@ export class ActivosService {
             OR: [
               { codigoQr: { equals: codigoBuscado, mode: 'insensitive' } },
               { id: codigoBuscado.toLowerCase() },
+              { numeroSerie: { equals: codigoBuscado, mode: 'insensitive' } },
             ],
           },
         });
@@ -740,7 +803,7 @@ export class ActivosService {
 
     if (!activo) {
       activo = this.activosEnMemoria.find(
-        (item) => item.codigoQr.toUpperCase() === codigoBuscado || item.id === codigoBuscado.toLowerCase(),
+        (item) => item.codigoQr.toUpperCase() === codigoBuscado || item.id === codigoBuscado.toLowerCase() || item.numeroSerie?.toUpperCase() === codigoBuscado,
       ) || null;
     }
 
@@ -813,37 +876,245 @@ export class ActivosService {
     return this.activosEnMemoria.find((item) => item.id === id) || null;
   }
 
-  async listarTodos(query?: { page?: number; limit?: number }): Promise<Activo[]> {
+  async listarTodos(query?: { page?: number; limit?: number; busqueda?: string }): Promise<Activo[]> {
     const page = Math.max(1, Number(query?.page) || 1);
     const limit = Math.max(1, Math.min(50, Number(query?.limit) || 50));
     const skip = (page - 1) * limit;
+    const termino = query?.busqueda?.trim();
 
     try {
       if (this.prisma?.activo) {
+        const where = termino
+          ? {
+              OR: [
+                { nombre: { contains: termino, mode: 'insensitive' as const } },
+                { codigoQr: { contains: termino, mode: 'insensitive' as const } },
+                { numeroSerie: { contains: termino, mode: 'insensitive' as const } },
+                { ubicacion: { contains: termino, mode: 'insensitive' as const } },
+                { modelo: { contains: termino, mode: 'insensitive' as const } },
+              ],
+            }
+          : undefined;
         const activosDb = await this.prisma.activo.findMany({
+          where,
           orderBy: { fechaRegistro: 'desc' },
           skip,
           take: limit,
         });
-        if (activosDb.length > 0) {
+        if (activosDb.length > 0 || termino) {
           return activosDb as unknown as Activo[];
         }
       }
     } catch {
       // Fallback a memoria
     }
-    return this.activosEnMemoria.slice(skip, skip + limit);
+
+    let lista = this.activosEnMemoria;
+    if (termino) {
+      const txt = termino.toLowerCase();
+      lista = lista.filter(
+        (a) =>
+          a.nombre.toLowerCase().includes(txt) ||
+          a.codigoQr.toLowerCase().includes(txt) ||
+          (a.numeroSerie || '').toLowerCase().includes(txt) ||
+          a.ubicacion.toLowerCase().includes(txt),
+      );
+    }
+    return lista.slice(skip, skip + limit);
   }
 
-  async contarTotalActivos(): Promise<number> {
+  async contarTotalActivos(busqueda?: string): Promise<number> {
+    const termino = busqueda?.trim();
     try {
       if (this.prisma?.activo) {
-        return await this.prisma.activo.count();
+        const where = termino
+          ? {
+              OR: [
+                { nombre: { contains: termino, mode: 'insensitive' as const } },
+                { codigoQr: { contains: termino, mode: 'insensitive' as const } },
+                { numeroSerie: { contains: termino, mode: 'insensitive' as const } },
+                { ubicacion: { contains: termino, mode: 'insensitive' as const } },
+                { modelo: { contains: termino, mode: 'insensitive' as const } },
+              ],
+            }
+          : undefined;
+        return await this.prisma.activo.count({ where });
       }
     } catch {
       // Fallback a memoria
     }
-    return this.activosEnMemoria.length;
+    if (!termino) return this.activosEnMemoria.length;
+    const txt = termino.toLowerCase();
+    return this.activosEnMemoria.filter(
+      (a) =>
+        a.nombre.toLowerCase().includes(txt) ||
+        a.codigoQr.toLowerCase().includes(txt) ||
+        (a.numeroSerie || '').toLowerCase().includes(txt) ||
+        a.ubicacion.toLowerCase().includes(txt),
+    ).length;
+  }
+
+  async crearActivo(payload: any): Promise<Activo> {
+    const nombre = String(payload?.nombre || '').trim();
+    const codigoQr = String(payload?.codigoQr || payload?.codigo_qr || '').trim().toUpperCase();
+    const ubicacion = String(payload?.ubicacion || '').trim();
+    const categoriaRaw = String(payload?.categoria || CategoriaActivo.OTRO).trim().toUpperCase();
+    const estadoRaw = String(payload?.estado || EstadoActivo.OPERATIVO).trim().toUpperCase();
+    const modelo = payload?.modelo ? String(payload.modelo).trim() : null;
+    const numeroSerie = (payload?.numeroSerie ?? payload?.numero_serie)
+      ? String(payload.numeroSerie ?? payload.numero_serie).trim()
+      : null;
+
+    if (!nombre || !codigoQr || !ubicacion) {
+      throw new BadRequestException(
+        'Los campos nombre, codigoQr y ubicacion son obligatorios para registrar un activo.',
+      );
+    }
+
+    const categoriasValidas = Object.values(CategoriaActivo) as string[];
+    const estadosValidos = Object.values(EstadoActivo) as string[];
+    if (!categoriasValidas.includes(categoriaRaw)) {
+      throw new BadRequestException(`Categoría inválida. Valores permitidos: ${categoriasValidas.join(', ')}`);
+    }
+    if (!estadosValidos.includes(estadoRaw)) {
+      throw new BadRequestException(`Estado inválido. Valores permitidos: ${estadosValidos.join(', ')}`);
+    }
+
+    try {
+      if (this.prisma?.activo?.findFirst && this.prisma?.activo?.create) {
+        const existente = await this.prisma.activo.findFirst({
+          where: { codigoQr: { equals: codigoQr, mode: 'insensitive' } },
+        });
+        if (existente) {
+          throw new ConflictException(`Ya existe un activo registrado con el código QR '${codigoQr}'.`);
+        }
+
+        const creado = await this.prisma.activo.create({
+          data: {
+            id: randomUUID(),
+            codigoQr,
+            nombre,
+            categoria: categoriaRaw as any,
+            modelo,
+            numeroSerie,
+            ubicacion,
+            estado: estadoRaw as any,
+          },
+        });
+        return creado as unknown as Activo;
+      }
+    } catch (err) {
+      if (err instanceof ConflictException || err instanceof BadRequestException) {
+        throw err;
+      }
+    }
+
+    const duplicadoMem = this.activosEnMemoria.find(
+      (a) => a.codigoQr.toUpperCase() === codigoQr,
+    );
+    if (duplicadoMem) {
+      throw new ConflictException(`Ya existe un activo registrado con el código QR '${codigoQr}'.`);
+    }
+
+    const nuevoMem: Activo = {
+      id: randomUUID(),
+      codigoQr,
+      nombre,
+      categoria: categoriaRaw as CategoriaActivo,
+      modelo: modelo ?? undefined,
+      numeroSerie: numeroSerie ?? undefined,
+      ubicacion,
+      estado: estadoRaw as EstadoActivo,
+      fechaRegistro: new Date().toISOString(),
+    };
+    this.activosEnMemoria.unshift(nuevoMem);
+    return nuevoMem;
+  }
+
+  async actualizarActivo(id: string, payload: any): Promise<Activo> {
+    const actual = await this.obtenerPorId(id);
+    if (!actual) {
+      throw new NotFoundException(`No se encontró ningún activo con ID '${id}'.`);
+    }
+
+    const dataUpdate: Record<string, any> = {};
+    if (payload?.nombre !== undefined) {
+      const n = String(payload.nombre).trim();
+      if (!n) throw new BadRequestException('El nombre del activo no puede quedar vacío.');
+      dataUpdate.nombre = n;
+    }
+    if (payload?.codigoQr !== undefined || payload?.codigo_qr !== undefined) {
+      const qr = String(payload.codigoQr ?? payload.codigo_qr).trim().toUpperCase();
+      if (!qr) throw new BadRequestException('El código QR no puede quedar vacío.');
+      dataUpdate.codigoQr = qr;
+    }
+    if (payload?.ubicacion !== undefined) {
+      const u = String(payload.ubicacion).trim();
+      if (!u) throw new BadRequestException('La ubicación no puede quedar vacía.');
+      dataUpdate.ubicacion = u;
+    }
+    if (payload?.modelo !== undefined) {
+      dataUpdate.modelo = payload.modelo ? String(payload.modelo).trim() : null;
+    }
+    if (payload?.numeroSerie !== undefined || payload?.numero_serie !== undefined) {
+      const ns = payload.numeroSerie ?? payload.numero_serie;
+      dataUpdate.numeroSerie = ns ? String(ns).trim() : null;
+    }
+    if (payload?.categoria !== undefined) {
+      const cat = String(payload.categoria).trim().toUpperCase();
+      if (!(Object.values(CategoriaActivo) as string[]).includes(cat)) {
+        throw new BadRequestException('Categoría de activo no válida.');
+      }
+      dataUpdate.categoria = cat;
+    }
+    if (payload?.estado !== undefined) {
+      const est = String(payload.estado).trim().toUpperCase();
+      if (!(Object.values(EstadoActivo) as string[]).includes(est)) {
+        throw new BadRequestException('Estado de activo no válido.');
+      }
+      dataUpdate.estado = est;
+    }
+
+    try {
+      if (this.prisma?.activo?.update) {
+        if (dataUpdate.codigoQr && dataUpdate.codigoQr !== actual.codigoQr) {
+          const colision = await this.prisma.activo.findFirst({
+            where: {
+              codigoQr: { equals: dataUpdate.codigoQr, mode: 'insensitive' },
+              NOT: { id: actual.id },
+            },
+          });
+          if (colision) {
+            throw new ConflictException(
+              `El código QR '${dataUpdate.codigoQr}' ya está asignado a otro equipo.`,
+            );
+          }
+        }
+        const actualizado = await this.prisma.activo.update({
+          where: { id: actual.id },
+          data: dataUpdate,
+        });
+        return actualizado as unknown as Activo;
+      }
+    } catch (err) {
+      if (err instanceof ConflictException || err instanceof BadRequestException) {
+        throw err;
+      }
+    }
+
+    const idx = this.activosEnMemoria.findIndex((a) => a.id === actual.id);
+    const fusionado: Activo = {
+      ...actual,
+      ...dataUpdate,
+    };
+    if (idx >= 0) {
+      this.activosEnMemoria[idx] = fusionado;
+    }
+    return fusionado;
+  }
+
+  async darDeBajaActivo(id: string): Promise<Activo> {
+    return this.actualizarActivo(id, { estado: EstadoActivo.DADO_DE_BAJA });
   }
 
   async obtenerEstadisticas(filtros?: FiltroEstadisticasDto): Promise<RespuestaEstadisticas> {
@@ -1039,29 +1310,154 @@ export class ActivosService {
     // Si existen mantenimientos en Prisma, se mapean a eventos si no estaban registrados
     if (mantenimientosPrisma.length > 0) {
       for (const m of mantenimientosPrisma) {
-        const existeEvento = todosLosEventos.some((e) => e.detalles?.id_mantenimiento === m.id);
-        if (!existeEvento) {
-          const esCompletado = m.estado === 'Completado';
+        const idMant = String(m.id_mantenimiento || m.id || '');
+        const existeEvento = todosLosEventos.some((e) => e.detalles?.id_mantenimiento === idMant);
+        if (!existeEvento && idMant) {
           todosLosEventos.push({
-            id: `MNT-${m.id.substring(0, 8)}`,
+            id: `MNT-${idMant.substring(0, 8)}`,
             fecha: new Date(m.fecha_programada).toISOString(),
-            tipo: esCompletado ? 'resolucion' : 'mantenimiento',
-            tipoLabel: esCompletado ? 'Mantenimiento Completado' : 'Mantenimiento Programado',
-            titulo: `${m.tipo}: ${m.descripcion}`,
-            descripcion: m.descripcion,
+            tipo: 'mantenimiento',
+            tipoLabel: 'Mantenimiento Preventivo Programado',
+            titulo: 'Mantenimiento Preventivo Programado',
+            descripcion: `Mantenimiento preventivo programado en cronograma (Ref: ${idMant.substring(0, 8)}).`,
             estadoAnterior: EstadoActivo.EN_REVISION,
-            estadoNuevo: esCompletado ? EstadoActivo.OPERATIVO : EstadoActivo.EN_MANTENIMIENTO,
+            estadoNuevo: EstadoActivo.EN_MANTENIMIENTO,
             responsable: {
               nombre: 'Área de Mantenimiento',
               rol: 'Técnico',
               avatar: 'MNT',
             },
             detalles: {
-              id_mantenimiento: m.id,
-              estado: m.estado,
-              tipo: m.tipo,
+              id_mantenimiento: idMant,
+              fecha_programada: new Date(m.fecha_programada).toISOString(),
+              fecha_creacion: m.fecha_creacion ? new Date(m.fecha_creacion).toISOString() : undefined,
             },
           });
+        }
+      }
+    }
+
+    // Integrar incidencias y órdenes de trabajo reales desde ms-incidencias (F-03)
+    const incidenciasReales = await this.obtenerIncidenciasRealesDeActivo(activoEncontrado.id);
+    for (const inc of incidenciasReales) {
+      const idInc = String(inc.id_incidencia || inc.id || '');
+      if (!idInc) continue;
+
+      const estadoInc =
+        (typeof inc.estado === 'object' ? inc.estado?.nombre_estado : inc.estado) || 'Reportada';
+      const estadoNorm = String(estadoInc).toLowerCase();
+      const ordenAsociada = inc.orden_trabajo || inc.ordenes_trabajo?.[0] || null;
+      const nombreRep = inc.nombre_reportante || 'Usuario Reportante';
+      const inicialesRep = nombreRep
+        .split(' ')
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((p: string) => p[0].toUpperCase())
+        .join('') || 'REP';
+
+      if (!todosLosEventos.some((e) => e.id === `INC-${idInc.substring(0, 8)}`)) {
+        todosLosEventos.push({
+          id: `INC-${idInc.substring(0, 8)}`,
+          fecha: inc.fecha_creacion
+            ? new Date(inc.fecha_creacion).toISOString()
+            : new Date().toISOString(),
+          tipo: 'fallo',
+          tipoLabel: 'Avería / Incidencia Reportada',
+          titulo: `Incidencia Registrada: ${inc.titulo || 'Reporte de falla'}`,
+          descripcion: inc.descripcion || 'Falla reportada sobre el activo.',
+          estadoAnterior: EstadoActivo.OPERATIVO,
+          estadoNuevo: EstadoActivo.EN_REVISION,
+          responsable: {
+            nombre: nombreRep,
+            rol: 'Reportante',
+            avatar: inicialesRep,
+          },
+          detalles: {
+            id_incidencia: idInc,
+            prioridad: inc.prioridad || 'media',
+            estado_incidencia: estadoInc,
+            fecha_creacion: inc.fecha_creacion,
+          },
+        });
+      }
+
+      if (ordenAsociada) {
+        const idOrden = String(ordenAsociada.id_orden || idInc);
+        const nombreTec = ordenAsociada.nombre_tecnico || inc.nombre_tecnico || 'Técnico Asignado';
+        const inicialesTec = nombreTec
+          .split(' ')
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((p: string) => p[0].toUpperCase())
+          .join('') || 'TEC';
+
+        if (['resuelta', 'completada', 'cerrada', 'rechazada', 'rechazado'].includes(estadoNorm)) {
+          const esRechazada = estadoNorm.startsWith('rechaz');
+          const idEventoRes = `RES-${idOrden.substring(0, 8)}`;
+          if (!todosLosEventos.some((e) => e.id === idEventoRes)) {
+            todosLosEventos.push({
+              id: idEventoRes,
+              fecha: ordenAsociada.fecha_cierre
+                ? new Date(ordenAsociada.fecha_cierre).toISOString()
+                : new Date(ordenAsociada.fecha_creacion || inc.fecha_creacion).toISOString(),
+              tipo: 'resolucion',
+              tipoLabel: esRechazada ? 'Incidencia Desestimada' : 'Resolución de Falla',
+              titulo: esRechazada
+                ? `Incidencia Rechazada: ${inc.titulo}`
+                : `Resolución Técnica: ${inc.titulo}`,
+              descripcion:
+                ordenAsociada.diagnostico_tecnico ||
+                (esRechazada
+                  ? 'Incidencia desestimada tras revisión técnica.'
+                  : 'Intervención completada y activo operativo.'),
+              estadoAnterior: EstadoActivo.EN_MANTENIMIENTO,
+              estadoNuevo: EstadoActivo.OPERATIVO,
+              responsable: {
+                nombre: nombreTec,
+                rol: 'Técnico',
+                avatar: inicialesTec,
+              },
+              detalles: {
+                id_incidencia: idInc,
+                id_orden: idOrden,
+                prioridad: inc.prioridad || 'media',
+                estado_orden: estadoInc,
+                diagnostico_tecnico: ordenAsociada.diagnostico_tecnico || undefined,
+                fecha_asignacion: ordenAsociada.fecha_creacion,
+                fecha_termino: ordenAsociada.fecha_cierre || null,
+              },
+            });
+          }
+        } else {
+          const idEventoOrd = `ORD-${idOrden.substring(0, 8)}`;
+          if (!todosLosEventos.some((e) => e.id === idEventoOrd)) {
+            todosLosEventos.push({
+              id: idEventoOrd,
+              fecha: ordenAsociada.fecha_creacion
+                ? new Date(ordenAsociada.fecha_creacion).toISOString()
+                : new Date().toISOString(),
+              tipo: 'mantenimiento',
+              tipoLabel: 'Orden de Trabajo Asignada',
+              titulo: `Orden de Trabajo en Atención: ${inc.titulo}`,
+              descripcion:
+                ordenAsociada.diagnostico_tecnico ||
+                `Orden asignada a ${nombreTec} para diagnóstico e intervención.`,
+              estadoAnterior: EstadoActivo.EN_REVISION,
+              estadoNuevo: EstadoActivo.EN_MANTENIMIENTO,
+              responsable: {
+                nombre: nombreTec,
+                rol: 'Técnico',
+                avatar: inicialesTec,
+              },
+              detalles: {
+                id_incidencia: idInc,
+                id_orden: idOrden,
+                prioridad: inc.prioridad || 'media',
+                estado_orden: estadoInc,
+                fecha_asignacion: ordenAsociada.fecha_creacion,
+              },
+            });
+          }
         }
       }
     }

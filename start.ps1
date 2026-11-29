@@ -1,4 +1,4 @@
-# Script de Inicialización Automatizado de Microservicios
+﻿# Script de Inicialización Automatizado de Microservicios
 # ------------------------------------------------------------------------------
 $ErrorActionPreference = "Stop"
 
@@ -37,6 +37,47 @@ foreach ($carpeta in $carpetasEnv) {
     }
 }
 
+# Inicialización local de seed.local.json (ignorado en Git) a partir de la plantilla ficticia seed.example.json
+if (-not (Test-Path "seed.local.json") -and (Test-Path "seed.example.json")) {
+    Copy-Item "seed.example.json" "seed.local.json"
+    Write-Host "  [CREADO] seed.local.json (a partir de seed.example.json)." -ForegroundColor Green
+} elseif (Test-Path "seed.local.json") {
+    Write-Host "  [OK] seed.local.json detectado (datos locales protegidos fuera de Git)." -ForegroundColor DarkGray
+}
+
+# Autogeneración segura de SEED_DEFAULT_PASSWORD en .env local si no existe o está vacía
+$seedPassRecienGenerada = $null
+if (Test-Path ".env") {
+    $envRaizLineas = Get-Content ".env"
+    $valorSeedActual = ""
+    foreach ($ln in $envRaizLineas) {
+        if ($ln -match "^\s*SEED_DEFAULT_PASSWORD\s*=\s*(.*)$") {
+            $valorSeedActual = $matches[1].Trim().Trim('"').Trim("'")
+        }
+    }
+
+    if (-not $valorSeedActual -or $valorSeedActual.Length -lt 8) {
+        $alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%*+-_"
+        $bytesAleatorios = New-Object byte[] 16
+        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        $rng.GetBytes($bytesAleatorios)
+        $rng.Dispose()
+        $seedPassRecienGenerada = -join ($bytesAleatorios | ForEach-Object { $alfabeto[$_ % $alfabeto.Length] })
+
+        if ($envRaizLineas -match "^\s*SEED_DEFAULT_PASSWORD\s*=") {
+            $envRaizLineas = $envRaizLineas -replace "^\s*SEED_DEFAULT_PASSWORD\s*=.*", "SEED_DEFAULT_PASSWORD=$seedPassRecienGenerada"
+        } else {
+            $envRaizLineas += ""
+            $envRaizLineas += "# Contraseña local autogenerada para cuentas del seed (no se sube a Git)"
+            $envRaizLineas += "SEED_DEFAULT_PASSWORD=$seedPassRecienGenerada"
+        }
+        $envRaizLineas | Set-Content ".env"
+        Write-Host "  [SEGURIDAD] SEED_DEFAULT_PASSWORD autogenerada en tu .env local: $seedPassRecienGenerada" -ForegroundColor Yellow
+    } else {
+        Write-Host "  [OK] SEED_DEFAULT_PASSWORD configurada en .env local." -ForegroundColor Green
+    }
+}
+
 
 # Sincronización preventiva de JWT_SECRET
 if (Test-Path "ms-auth\.env") {
@@ -48,8 +89,81 @@ if (Test-Path "ms-auth\.env") {
             $contenido -replace "^JWT_SECRET=.*", "JWT_SECRET=$secretAuth" | Set-Content "ms-incidencias\.env"
             Write-Host "  [OK] JWT_SECRET sincronizado en ms-incidencias." -ForegroundColor Green
         }
+        if (Test-Path "ms-activos\.env") {
+            $contenidoAct = Get-Content "ms-activos\.env"
+            if ($contenidoAct -match "^JWT_SECRET=") {
+                $contenidoAct -replace "^JWT_SECRET=.*", "JWT_SECRET=$secretAuth" | Set-Content "ms-activos\.env"
+            } else {
+                ($contenidoAct + "JWT_SECRET=$secretAuth") | Set-Content "ms-activos\.env"
+            }
+            Write-Host "  [OK] JWT_SECRET sincronizado en ms-activos." -ForegroundColor Green
+        }
+        if (Test-Path "api gateway\.env") {
+            $contenidoGw = Get-Content "api gateway\.env"
+            if ($contenidoGw -match "^JWT_SECRET=") {
+                $contenidoGw -replace "^JWT_SECRET=.*", "JWT_SECRET=$secretAuth" | Set-Content "api gateway\.env"
+            } else {
+                ($contenidoGw + "JWT_SECRET=$secretAuth") | Set-Content "api gateway\.env"
+            }
+            Write-Host "  [OK] JWT_SECRET sincronizado en api gateway." -ForegroundColor Green
+        }
     }
 }
+
+# Sincronización de credenciales de Cloudinary desde .env raíz hacia ms-incidencias y frontend-web
+if (Test-Path ".env") {
+    $cName = ""
+    $cPreset = ""
+    Get-Content ".env" | ForEach-Object {
+        if ($_ -match "^\s*CLOUDINARY_CLOUD_NAME\s*=\s*(.+)") { $cName = $matches[1].Trim() }
+        if ($_ -match "^\s*CLOUDINARY_UPLOAD_PRESET\s*=\s*(.+)") { $cPreset = $matches[1].Trim() }
+    }
+
+    if ($cName -and $cPreset) {
+        if (Test-Path "ms-incidencias\.env") {
+            $cInc = Get-Content "ms-incidencias\.env"
+            if ($cInc -match "CLOUDINARY_CLOUD_NAME=") {
+                $cInc = $cInc -replace "^CLOUDINARY_CLOUD_NAME=.*", "CLOUDINARY_CLOUD_NAME=$cName"
+            } else {
+                $cInc += "CLOUDINARY_CLOUD_NAME=$cName"
+            }
+            if ($cInc -match "CLOUDINARY_UPLOAD_PRESET=") {
+                $cInc = $cInc -replace "^CLOUDINARY_UPLOAD_PRESET=.*", "CLOUDINARY_UPLOAD_PRESET=$cPreset"
+            } else {
+                $cInc += "CLOUDINARY_UPLOAD_PRESET=$cPreset"
+            }
+            $cInc | Set-Content "ms-incidencias\.env"
+            Write-Host "  [OK] Credenciales Cloudinary sincronizadas en ms-incidencias." -ForegroundColor Green
+        }
+
+        $frontendEnvPath = "frontend-web\.env"
+        $frontendEnvLines = @(
+            "VITE_API_URL=http://localhost:3000/api/v1",
+            "VITE_CLOUDINARY_CLOUD_NAME=$cName",
+            "VITE_CLOUDINARY_UPLOAD_PRESET=$cPreset",
+            "CLOUDINARY_CLOUD_NAME=$cName",
+            "CLOUDINARY_UPLOAD_PRESET=$cPreset"
+        )
+        $frontendEnvLines | Set-Content $frontendEnvPath
+        Write-Host "  [OK] Credenciales Cloudinary sincronizadas en frontend-web." -ForegroundColor Green
+    }
+}
+
+# Sincronizar dependencias de MS Notificaciones antes de Docker
+Write-Host "  -> Sincronizando dependencias de ms-notificaciones..." -ForegroundColor Cyan
+
+Push-Location "ms-notificaciones"
+try {
+    pnpm.cmd install
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Error al instalar dependencias de ms-notificaciones"
+    }
+}
+finally {
+    Pop-Location
+}
+
 
 Write-Host "`n[3/7] Levantando contenedores..." -ForegroundColor Yellow
 
@@ -61,8 +175,11 @@ foreach ($c in $contenedores) {
         docker rm -f $c > $null 2>&1
     }
 }
-docker compose up -d --remove-orphans
+docker compose up -d --build --remove-orphans
 
+if ($LASTEXITCODE -ne 0) {
+    throw "Error al construir o iniciar los contenedores Docker"
+}
 
 Write-Host "`n[4/7] Verificando conexion a bases de datos PostgreSQL..." -ForegroundColor Yellow
 
@@ -86,56 +203,101 @@ foreach ($db in $bases) {
 }
 
 
-Write-Host "`n[5/7] Verificando dependencias y migraciones de Prisma..." -ForegroundColor Yellow
-
-$OldPreference = $ErrorActionPreference # solo en este proceso
+Write-Host "`n[5/7] Sincronizando bases de datos desde schema.prisma..." -ForegroundColor Yellow
 
 $serviciosPrisma = @("ms-auth", "ms-activos", "ms-incidencias")
-foreach ($srv in $serviciosPrisma) {
-    Write-Host "  -> Procesando $srv..." -ForegroundColor DarkGray
-    Push-Location $srv
 
-    $ErrorActionPreference = "Continue"
+foreach ($srv in $serviciosPrisma) {
+    Write-Host "  -> Procesando $srv..." -ForegroundColor Cyan
+
+    Push-Location $srv
 
     try {
         if (-not (Test-Path "node_modules")) {
-            Write-Host "     Instalando paquetes con pnpm..." -ForegroundColor DarkGray
-            pnpm.cmd install --silent
+            Write-Host "     Instalando dependencias con pnpm..." -ForegroundColor DarkGray
+
+            pnpm.cmd install
+
+            if ($LASTEXITCODE -ne 0) {
+                throw "Error instalando dependencias de $srv"
+            }
         }
-        pnpm.cmd exec prisma generate > $null 2>&1
-        pnpm.cmd exec prisma db push --skip-generate > $null 2>&1
-        Write-Host "     Esquema y tablas de $srv sincronizadas exitosamente." -ForegroundColor Green
-    } catch {
-        Write-Host "     [AVISO] Ocurrio un detalle durante la migracion de $($srv): $_" -ForegroundColor Yellow
-    } finally {
+
+        Write-Host "     Sincronizando schema.prisma..." -ForegroundColor DarkGray
+
+        pnpm.cmd exec prisma db push
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Error ejecutando prisma db push en $srv"
+        }
+
+        Write-Host "     Generando Prisma Client..." -ForegroundColor DarkGray
+
+        pnpm.cmd exec prisma generate
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Error generando Prisma Client en $srv"
+        }
+
+        Write-Host "     [OK] $srv sincronizado correctamente." -ForegroundColor Green
+    }
+    finally {
         Pop-Location
     }
 }
 
-$ErrorActionPreference = $OldPreference
 
 # sixseven xddxdxd
-Write-Host "`n[6/7] Agregando datos de prueba..." -ForegroundColor Yellow
+# [6/7] Aplicando migraciones y agregando datos de prueba...
+Write-Host "`n[6/7] Ejecutando seeds de datos iniciales..." -ForegroundColor Yellow
 
-Push-Location "ms-incidencias"
+# Seed de MS Auth
+Push-Location "ms-auth"
 try {
-    Write-Host "Ingreso a ms-incidencias" -ForegroundColor Cyan
-    pnpm.cmd exec prisma db seed | Out-Null
-    Write-Host "  -> Estados de incidencia ingresados correctamente." -ForegroundColor Green
-} catch {
-    Write-Host "  [AVISO] No se pudo ejecutar prisma db seed en ms-incidencias: $_" -ForegroundColor Yellow
-} finally {
+    Write-Host "  -> Ejecutando seed de ms-auth..." -ForegroundColor Cyan
+
+    node prisma/seed.cjs
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Error ejecutando seed de ms-auth"
+    }
+
+    Write-Host "     [OK] Seed de ms-auth completado." -ForegroundColor Green
+}
+finally {
     Pop-Location
 }
 
-if (Test-Path "seed.cjs") {
-    try {
-        node seed.cjs | Out-Null
-        Write-Host "  -> 40 incidencias de pruebas ingresadas a la DB (seed.cjs)." -ForegroundColor Green
-    } catch {
-        Write-Host "  [AVISO] No se pudo ejecutar seed.cjs: $_" -ForegroundColor Yellow
+# Seed de MS Incidencias
+Push-Location "ms-incidencias"
+try {
+    Write-Host "  -> Ejecutando seed de ms-incidencias..." -ForegroundColor Cyan
+
+    pnpm.cmd exec prisma db seed
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Error ejecutando seed de ms-incidencias"
     }
+
+    Write-Host "     [OK] Seed de ms-incidencias completado." -ForegroundColor Green
 }
+finally {
+    Pop-Location
+}
+
+# Seed raíz
+if (Test-Path "seed.cjs") {
+    Write-Host "  -> Ejecutando seed raíz..." -ForegroundColor Cyan
+
+    node seed.cjs
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Error ejecutando seed raíz"
+    }
+
+    Write-Host "     [OK] Seed raíz completado." -ForegroundColor Green
+}
+
 
 Write-Host "`n[7/7] Levantando microservicios en ventanas de Powershell..." -ForegroundColor Yellow
 
@@ -163,5 +325,9 @@ Write-Host "  MS Auth:           http://localhost:3001" -ForegroundColor White
 Write-Host "  MS Incidencias:    http://localhost:3002" -ForegroundColor White
 Write-Host "  MS Activos:        http://localhost:3003" -ForegroundColor White
 Write-Host "  MS Notificaciones: http://localhost:3004 (Docker loopback)" -ForegroundColor White
+if ($seedPassRecienGenerada) {
+    Write-Host "----------------------------------------------------------" -ForegroundColor Yellow
+    Write-Host "  [CLAVE LOCAL SEED] SEED_DEFAULT_PASSWORD = $seedPassRecienGenerada (guardada en .env)" -ForegroundColor Yellow
+}
 Write-Host "----------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host "NOTA: Cerrar las ventanas no acaba realmente los procesos del todo, para realmente detener todos los servicios y liberar puertos, RAM, ejecuta .\stop.ps1" -ForegroundColor Yellow

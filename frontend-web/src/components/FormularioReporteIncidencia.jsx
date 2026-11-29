@@ -1,26 +1,33 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useContext } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { 
-  FiFileText, 
-  FiBox, 
-  FiLayers, 
-  FiAlignLeft, 
-  FiAlertCircle, 
-  FiCheckCircle, 
-  FiLink, 
-  FiX, 
-  FiSend, 
+import {
+  FiFileText,
+  FiBox,
+  FiLayers,
+  FiAlignLeft,
+  FiAlertCircle,
+  FiCheckCircle,
+  FiLink,
+  FiX,
+  FiSend,
   FiArrowLeft
 } from 'react-icons/fi';
 import { useToast } from '../context/ToastContext';
+import NetworkStatusContext from '../context/NetworkStatusContext';
 import { saveIncidencia } from '../services/incidenciasStorage';
 import { createIncidencia } from '../services/incidenciasService';
 import ModalPrevisualizadorImagen from './ModalPrevisualizadorImagen';
 import ImageUploader from './ImageUploader';
+import OfflineActionModal, { ACTION_TYPES, DEFAULT_OFFLINE_MESSAGE } from './OfflineActionModal';
 import api from '../services/api';
+import { useDraftState, clearDrafts } from '../hooks/useDraftState';
 
 const MAX_FILE_SIZE_BYTES = 5242880;
+const MAX_EVIDENCIAS = 5;
 const MENSAJE_ERROR_LIMITE_5MB = 'El archivo supera el límite de 5MB';
+
+// Expresión regular para formato estándar UUID v4
+const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const CATEGORIAS_FALLA = [
   { id: 'hardware', nombre: 'Hardware', desc: 'Falla física en servidores, equipos o periféricos' },
@@ -37,41 +44,77 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
   const { showToast } = useToast();
 
   // Extraer ID del activo desde varios posibles parámetros de URL
-  const assetFromUrl = 
-    searchParams.get('id_activo') || 
-    searchParams.get('activo') || 
-    searchParams.get('assetId') || 
-    searchParams.get('id') || 
+  const assetFromUrl =
+    searchParams.get('id_activo') ||
+    searchParams.get('activo') ||
+    searchParams.get('assetId') ||
+    searchParams.get('id') ||
     '';
 
-  // Estado del formulario
-  const [titulo, setTitulo] = useState('');
-  const [idActivo, setIdActivo] = useState(assetFromUrl);
+  // Estado del formulario (TAL-188: borradores locales que sobreviven a la pantalla de mantenimiento)
+  const [titulo, setTitulo] = useDraftState('incidencia', 'titulo', '');
+  const [idActivo, setIdActivo] = useDraftState('incidencia', 'idActivo', assetFromUrl, { preferInitial: true });
   const [isUrlPreloaded, setIsUrlPreloaded] = useState(Boolean(assetFromUrl));
-  const [categoria, setCategoria] = useState('');
-  const [descripcion, setDescripcion] = useState('');
-  const [ubicacion, setUbicacion] = useState('');
+  const [categoria, setCategoria] = useDraftState('incidencia', 'categoria', '');
+  const [descripcion, setDescripcion] = useDraftState('incidencia', 'descripcion', '');
+  const [ubicacion, setUbicacion] = useDraftState('incidencia', 'ubicacion', '');
 
-  // Archivo adjunto y estados para previsualizador de imágenes (TAL-133 y TAL-136)
+  // Archivos adjuntos y previsualizador de imágenes (hasta 5 fotos, máx. 5MB c/u)
   const fileInputRef = useRef(null);
-  const [adjuntoNombre, setAdjuntoNombre] = useState('');
-  const [archivoImagen, setArchivoImagen] = useState(null);
-  const [imagenPreviewUrl, setImagenPreviewUrl] = useState(null);
-  const [isImageModalOpen, setIsImageModalOpen] = useState(false);
+  const [evidenciasAdjuntas, setEvidenciasAdjuntas] = useState([]);
+  const [evidenciaPreviewModal, setEvidenciaPreviewModal] = useState(null);
+  const [catalogoActivos, setCatalogoActivos] = useState([]);
+  const evidenciasRef = useRef(evidenciasAdjuntas);
+  evidenciasRef.current = evidenciasAdjuntas;
 
-  // Limpieza preventiva de URLs en memoria al desmontar o actualizar
+  // Cargar catálogo real de activos para autocompletar códigos QR / nombres UCT
+  useEffect(() => {
+    let cancelado = false;
+    api
+      .get('/activos?limit=50', { skipGlobalErrorHandler: true })
+      .then((res) => {
+        const datos = res.data?.datos || (Array.isArray(res.data) ? res.data : []);
+        if (!cancelado && Array.isArray(datos) && datos.length > 0) {
+          setCatalogoActivos(datos);
+          if (assetFromUrl) {
+            const match = datos.find(
+              (a) =>
+                a.id === assetFromUrl ||
+                (a.codigoQr && a.codigoQr.toUpperCase() === assetFromUrl.toUpperCase())
+            );
+            if (match?.ubicacion && !ubicacion) {
+              setUbicacion(match.ubicacion);
+            }
+          }
+        }
+      })
+      .catch(() => { });
+    return () => {
+      cancelado = true;
+    };
+  }, [assetFromUrl]);
+
+  // Limpieza preventiva de URLs en memoria al desmontar
   useEffect(() => {
     return () => {
-      if (imagenPreviewUrl && imagenPreviewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(imagenPreviewUrl);
+      for (const item of evidenciasRef.current) {
+        if (item.previewUrl && item.previewUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
       }
     };
-  }, [imagenPreviewUrl]);
+  }, []);
 
   // Estados de control y validación
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
   const [touched, setTouched] = useState({});
+  const [isOfflineModalOpen, setIsOfflineModalOpen] = useState(false);
+
+  // TAL-183: Detección defensiva de red para encolado offline
+  const networkContext = useContext(NetworkStatusContext);
+  const isOnline = networkContext?.isOnline ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const isServerReachable = networkContext?.isServerReachable ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
 
   // Sincronizar si cambia el parámetro de búsqueda en URL
   const [prevAssetFromUrl, setPrevAssetFromUrl] = useState(assetFromUrl);
@@ -89,16 +132,26 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
         if (!val) return 'El título de la incidencia es obligatorio';
         if (val.length < 5) return 'El título debe tener al menos 5 caracteres';
         return '';
-      case 'idActivo':
-        if (!val) return 'Debes especificar el ID o número de serie del activo';
+
+      case 'idActivo': {
+        if (!val) return 'Debes especificar el código QR, ID o número de serie del activo';
+        const esUuidValido = UUID_V4_REGEX.test(val);
+        const esCodigoLegible = /^[A-Z0-9][A-Z0-9_-]{2,40}$/i.test(val);
+        if (!esUuidValido && !esCodigoLegible) {
+          return 'Ingresa un código QR válido (ej. UCT-PRJ-01) o un UUID válido';
+        }
         return '';
+      }
+
       case 'categoria':
         if (!val) return 'Selecciona una categoría de falla';
         return '';
+
       case 'descripcion':
         if (!val) return 'La descripción del problema es obligatoria';
         if (val.length < 15) return 'Por favor proporciona una descripción más detallada (mínimo 15 caracteres)';
         return '';
+
       default:
         return '';
     }
@@ -108,7 +161,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
   const validateForm = (values = { titulo, idActivo, categoria, descripcion }) => {
     const newErrors = {};
     const requiredFields = ['titulo', 'idActivo', 'categoria', 'descripcion'];
-    
+
     requiredFields.forEach((field) => {
       const errorMsg = validateField(field, values[field]);
       if (errorMsg) {
@@ -141,9 +194,9 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
     const currentValue =
       field === 'titulo' ? titulo :
-      field === 'idActivo' ? idActivo :
-      field === 'categoria' ? categoria :
-      field === 'descripcion' ? descripcion : '';
+        field === 'idActivo' ? idActivo :
+          field === 'categoria' ? categoria :
+            field === 'descripcion' ? descripcion : '';
     setErrors((prev) => ({
       ...prev,
       [field]: validateField(field, currentValue),
@@ -162,62 +215,69 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
   };
 
   /**
-   * TAL-134: Validador de tamaño de archivo (Max 5MB = 5,242,880 bytes) en cliente.
-   * Procesa el archivo una vez validado por <ImageUploader /> (o invocado directamente).
+   * Agrega hasta MAX_EVIDENCIAS (5) archivos válidos (<= 5MB c/u).
    */
-  const handleFileAccepted = (file) => {
-    if (!file) return;
+  const handleFilesAdded = (files) => {
+    if (!Array.isArray(files) || files.length === 0) return;
 
-    // Doble barrera de seguridad en el formulario: bloquear si supera 5,242,880 bytes (5MB)
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
+    const nuevosItems = [];
+    for (const file of files) {
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        showToast(MENSAJE_ERROR_LIMITE_5MB, 'error');
+        continue;
       }
-      showToast(MENSAJE_ERROR_LIMITE_5MB, 'error');
-      return;
+      const esImagen = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+      nuevosItems.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: esImagen ? URL.createObjectURL(file) : null,
+        name: file.name,
+        size: file.size,
+      });
     }
 
-    const esImagen = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+    if (nuevosItems.length === 0) return;
 
-    if (esImagen) {
-      if (imagenPreviewUrl && imagenPreviewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(imagenPreviewUrl);
+    setEvidenciasAdjuntas((prev) => {
+      const disponibles = Math.max(0, MAX_EVIDENCIAS - prev.length);
+      const aInsertar = nuevosItems.slice(0, disponibles);
+      const descartados = nuevosItems.slice(disponibles);
+      for (const desc of descartados) {
+        if (desc.previewUrl && desc.previewUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(desc.previewUrl);
+        }
       }
-      const preview = URL.createObjectURL(file);
-      setArchivoImagen(file);
-      setImagenPreviewUrl(preview);
-      setAdjuntoNombre(file.name);
-      showToast(`Imagen "${file.name}" cargada para previsualización`, 'info');
-    } else {
-      if (imagenPreviewUrl && imagenPreviewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(imagenPreviewUrl);
+      if (aInsertar.length === 1) {
+        showToast(`"${aInsertar[0].name}" agregada (${prev.length + 1}/${MAX_EVIDENCIAS})`, 'info');
+      } else if (aInsertar.length > 1) {
+        showToast(`${aInsertar.length} fotos agregadas (${prev.length + aInsertar.length}/${MAX_EVIDENCIAS})`, 'info');
       }
-      setArchivoImagen(file);
-      setImagenPreviewUrl(null);
-      setAdjuntoNombre(file.name);
-      showToast(`Archivo "${file.name}" adjuntado al reporte`, 'info');
-    }
+      return [...prev, ...aInsertar];
+    });
   };
 
-  /**
-   * TAL-133 - Criterio de Aceptación b:
-   * Posibilidad de limpiar la selección antes de enviar el POST final.
-   */
-  const handleLimpiarImagen = (options = {}) => {
-    if (imagenPreviewUrl && imagenPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(imagenPreviewUrl);
+  const handleRemoveFile = (idToRemove) => {
+    setEvidenciasAdjuntas((prev) => {
+      const target = prev.find((item) => item.id === idToRemove);
+      if (target?.previewUrl && target.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((item) => item.id !== idToRemove);
+    });
+    setEvidenciaPreviewModal((prev) => (prev?.id === idToRemove ? null : prev));
+  };
+
+  const handleLimpiarImagenes = (options = {}) => {
+    for (const item of evidenciasAdjuntas) {
+      if (item.previewUrl && item.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
     }
-    setArchivoImagen(null);
-    setImagenPreviewUrl(null);
-    setAdjuntoNombre('');
-    setIsImageModalOpen(false);
+    setEvidenciasAdjuntas([]);
+    setEvidenciaPreviewModal(null);
     if (!options?.silent) {
-      showToast('Selección de imagen eliminada', 'info');
+      showToast('Selección de imágenes eliminada', 'info');
     }
-  };
-
-  const handleCambiarImagen = () => {
-    handleLimpiarImagen();
   };
 
   const handleResetForm = () => {
@@ -229,13 +289,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
     setCategoria('');
     setDescripcion('');
     setUbicacion('');
-    if (imagenPreviewUrl && imagenPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(imagenPreviewUrl);
-    }
-    setArchivoImagen(null);
-    setImagenPreviewUrl(null);
-    setAdjuntoNombre('');
-    setIsImageModalOpen(false);
+    handleLimpiarImagenes({ silent: true });
     setErrors({});
     setTouched({});
   };
@@ -249,7 +303,6 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
     const formErrors = validateForm(currentValues);
     setErrors(formErrors);
 
-    // Marcar todos los campos obligatorios como tocados para desplegar advertencias en rojo
     setTouched({
       titulo: true,
       idActivo: true,
@@ -257,45 +310,103 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       descripcion: true,
     });
 
-    // Criterio 1: Prevenir envío y notificar si faltan campos obligatorios
     if (Object.keys(formErrors).length > 0) {
       showToast('Por favor completa todos los campos requeridos correctamente', 'error');
       return;
     }
 
-    // TAL-134 - Criterio de Aceptación a:
-    // El POST a Cloudinary/Backend nunca se ejecuta si el archivo es mayor a 5MB (5,242,880 bytes)
-    if (archivoImagen && archivoImagen.size > MAX_FILE_SIZE_BYTES) {
-      handleLimpiarImagen({ silent: true });
+    if (evidenciasAdjuntas.some((item) => item.file && item.file.size > MAX_FILE_SIZE_BYTES)) {
       showToast(MENSAJE_ERROR_LIMITE_5MB, 'error');
       return;
     }
 
-    // Criterio 2: Activar estado de envío / loading y deshabilitar botón
+    // TAL-183: Si el dispositivo está sin conexión o el Gateway no responde, advertir al usuario antes de encolar
+    const estaDesconectado = !isOnline || !isServerReachable || (typeof navigator !== 'undefined' && !navigator.onLine);
+    if (estaDesconectado) {
+      setIsOfflineModalOpen(true);
+      return;
+    }
+
+    await procesarGuardadoIncidencia(false);
+  };
+
+  const handleConfirmarOffline = async () => {
+    setIsOfflineModalOpen(false);
+    await procesarGuardadoIncidencia(true);
+  };
+
+  const handleCancelarOffline = () => {
+    setIsOfflineModalOpen(false);
+    setIsSubmitting(false);
+  };
+
+  const procesarGuardadoIncidencia = async (esOffline = false) => {
     setIsSubmitting(true);
 
-    // Se concatenan metadatos contextuales en la descripción
     const descripcionCompleta = `[Categoría: ${categoria}] [Ubicación: ${ubicacion}]\n${descripcion.trim()}`;
 
     // Resolver ID de activo si es código QR o identificador amigable
     let resolvedActivoId = idActivo.trim();
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(resolvedActivoId);
+    let isUuid = UUID_V4_REGEX.test(resolvedActivoId);
+
+    const mapaConocido = {
+      'ACT-2026-0001': 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
+      'ACT-2026-0002': '550e8400-e29b-41d4-a716-446655440000',
+      'ACT-2026-0003': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+      'SN-RC-1111-04': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+      'SN-RC-1111-042': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+      'SN-MPM2-2023-001': '550e8400-e29b-41d4-a716-446655440000',
+      'SW-CORE-01': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+      'SRV-BLADE-07': 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
+    };
 
     if (!isUuid) {
-      try {
-        const qrResp = await api.get(`/activos/validar-qr?codigoQr=${encodeURIComponent(resolvedActivoId)}`);
-        if (qrResp.data?.valido && qrResp.data?.activo?.id) {
-          resolvedActivoId = qrResp.data.activo.id;
+      // 1. Resolver contra el catálogo real ya cargado en memoria (ej. UCT-PRJ-01 -> UUID real de PostgreSQL)
+      const enCatalogo = catalogoActivos.find(
+        (a) =>
+          (a.codigoQr && a.codigoQr.toUpperCase() === resolvedActivoId.toUpperCase()) ||
+          (a.codigo_qr && a.codigo_qr.toUpperCase() === resolvedActivoId.toUpperCase()) ||
+          (a.numeroSerie && a.numeroSerie.toUpperCase() === resolvedActivoId.toUpperCase()) ||
+          a.id === resolvedActivoId
+      );
+      if (enCatalogo?.id && UUID_V4_REGEX.test(enCatalogo.id)) {
+        resolvedActivoId = enCatalogo.id;
+        isUuid = true;
+      } else if (!esOffline) {
+        // 2. Intentar resolver vía API de activos (código QR, número de serie o ID)
+        try {
+          const qrResp = await api.get(`/activos/validar-qr?codigoQr=${encodeURIComponent(resolvedActivoId)}`);
+          if (qrResp.data?.valido && qrResp.data?.activo?.id) {
+            const apiId = qrResp.data.activo.id;
+            if (UUID_V4_REGEX.test(apiId)) {
+              resolvedActivoId = apiId;
+              isUuid = true;
+            }
+          }
+        } catch {
+          // Si la API falla (microservicio ms-activos apagado o código mock), continuar al fallback
         }
-      } catch {
-        const mapaConocido = {
-          'ACT-2026-0001': 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-          'ACT-2026-0002': '550e8400-e29b-41d4-a716-446655440000',
-          'ACT-2026-0003': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-        };
-        if (mapaConocido[resolvedActivoId.toUpperCase()]) {
-          resolvedActivoId = mapaConocido[resolvedActivoId.toUpperCase()];
-        }
+      }
+
+      // 3. Fallback a mapa conocido de demostración
+      if (!isUuid && mapaConocido[resolvedActivoId.toUpperCase()]) {
+        resolvedActivoId = mapaConocido[resolvedActivoId.toUpperCase()];
+        isUuid = true;
+      }
+    }
+
+    // Si aún no es un UUID válido (no encontrado en BD ni en catálogo conocido)
+    if (!isUuid || !UUID_V4_REGEX.test(resolvedActivoId)) {
+      if (esOffline || !isOnline || !isServerReachable) {
+        resolvedActivoId = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
+        isUuid = true;
+      } else {
+        showToast(
+          `El ID "${idActivo}" no corresponde a ningún activo registrado. Verifícalo e inténtalo de nuevo.`,
+          'error'
+        );
+        setIsSubmitting(false);
+        return;
       }
     }
 
@@ -307,31 +418,79 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
 
     let idGenerado = null;
 
-    try {
-      const resp = await createIncidencia(payloadApi);
-      idGenerado = resp?.id_incidencia || resp?.id;
-    } catch {
-      // Fallback a almacenamiento persistente local
-      }
-
-    let urlEvidencia = null;
-
-    // Si el usuario adjuntó una imagen válida (<= 5MB) y no la limpió, subirla como evidencia asociada a la incidencia (TAL-14/TAL-133/TAL-134)
-    if (idGenerado && archivoImagen && archivoImagen.size <= MAX_FILE_SIZE_BYTES) {
+    if (!esOffline) {
       try {
-        const formData = new FormData();
-        formData.append('file', archivoImagen);
-        formData.append('id_tipo_evidencia', '1');
-        const uploadResp = await api.post(`/incidencias/${idGenerado}/evidencias/upload`, formData, {
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        });
-        urlEvidencia = uploadResp.data?.url_evidencia || uploadResp.data?.url_cloudinary;
-      } catch {
-        // Omisión controlada si backend de carga de evidencias no está disponible
+        const resp = await createIncidencia(payloadApi);
+        idGenerado = resp?.id_incidencia || resp?.id;
+      } catch (err) {
+        // Detección explícita de Kill Switch (HTTP 503 con header X-Kill-Switch)
+        const isKillSwitch =
+          err.response?.status === 503 &&
+          (err.response?.headers?.['x-kill-switch'] === 'true' || err.response?.data?.killSwitch);
+
+        if (isKillSwitch) {
+          const motivo = err.response?.data?.motivo || err.response?.data?.mensaje || 'Sistema en suspensión por mantenimiento de emergencia.';
+          showToast(`[MANTENIMIENTO] ${motivo}`, 'error');
+          setIsSubmitting(false);
+          return;
+        }
+
+        // Si fue un 400 u otro error de validación de backend, notificar adecuadamente
+        if (err.response?.status === 400) {
+          const mensajeError = Array.isArray(err.response?.data?.message)
+            ? err.response.data.message.join(', ')
+            : (err.response?.data?.mensaje || 'Los datos enviados son inválidos.');
+          showToast(`Error de validación: ${mensajeError}`, 'error');
+          setIsSubmitting(false);
+          return;
+        }
+
+        // TAL-183: Si el microservicio de incidencias está apagado o inaccesible (502/503/504/red),
+        // activar inmediatamente el modal para resguardar los datos en la cola local.
+        const esFalloConexionServidor =
+          !err.response ||
+          err.response?.status === 502 ||
+          err.response?.status === 503 ||
+          err.response?.status === 504 ||
+          err.code === 'ERR_NETWORK' ||
+          err.message === 'Network Error';
+
+        if (esFalloConexionServidor) {
+          setIsSubmitting(false);
+          setIsOfflineModalOpen(true);
+          return;
+        }
       }
     }
+
+    const urlsEvidencias = [];
+    let fallosSubida = 0;
+
+    if (!esOffline && idGenerado && evidenciasAdjuntas.length > 0) {
+      for (const item of evidenciasAdjuntas.slice(0, MAX_EVIDENCIAS)) {
+        if (!item.file || item.file.size > MAX_FILE_SIZE_BYTES) continue;
+        try {
+          const formData = new FormData();
+          formData.append('file', item.file);
+          formData.append('id_tipo_evidencia', '1');
+          const uploadResp = await api.post(`/incidencias/${idGenerado}/evidencias`, formData);
+          const urlSubida = uploadResp.data?.url_cloudinary || uploadResp.data?.url_evidencia;
+          if (urlSubida) urlsEvidencias.push(urlSubida);
+        } catch {
+          fallosSubida++;
+        }
+      }
+      if (fallosSubida > 0) {
+        showToast(
+          `Incidencia creada, pero ${fallosSubida} evidencia(s) fotográfica(s) no pudieron subirse.`,
+          'warning',
+        );
+      }
+    }
+
+    const previewsFallback = evidenciasAdjuntas
+      .map((item) => item.previewUrl)
+      .filter(Boolean);
 
     const nuevaIncidenciaLocal = {
       id: idGenerado || `INC-${Date.now().toString().slice(-4)}`,
@@ -342,24 +501,28 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       ubicacion,
       estado: 'Pendiente',
       fecha: new Date().toISOString(),
-      evidencias: urlEvidencia ? [urlEvidencia] : (imagenPreviewUrl ? [imagenPreviewUrl] : []),
-      imagenAdjuntaNombre: archivoImagen?.name || null,
+      evidencias: urlsEvidencias.length > 0 ? urlsEvidencias : previewsFallback,
+      imagenAdjuntaNombre: evidenciasAdjuntas[0]?.name || null,
+      esOffline,
     };
 
-    // Sincronizar almacenamiento local para compatibilidad
     saveIncidencia(nuevaIncidenciaLocal);
+    clearDrafts('incidencia'); // Envío exitoso: el borrador ya no es necesario
 
     setIsSubmitting(false);
-    showToast(`¡Incidencia ${nuevaIncidenciaLocal.id} registrada con éxito!`, 'success');
 
-    // Navegación tras registrar
+    if (esOffline) {
+      showToast(DEFAULT_OFFLINE_MESSAGE, 'info');
+    } else {
+      showToast(`¡Incidencia ${nuevaIncidenciaLocal.id} registrada con éxito!`, 'success');
+    }
+
     if (onCancel) {
       onCancel();
     } else {
       navigate('/incidencias');
     }
   };
-
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-8">
@@ -392,28 +555,27 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
                 onChange={(e) => handleFieldChange('titulo', e.target.value)}
                 onBlur={() => handleBlur('titulo')}
                 disabled={isSubmitting}
-                placeholder="Ej. Interrupción de servicio en base de datos PostgreSQL principal"
-                className={`w-full pl-11 pr-4 py-2.5 rounded-lg border text-sm transition-all outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring ${
-                  touched.titulo && errors.titulo
-                    ? 'border-red-400 focus:ring-2 focus:ring-red-300 focus:border-red-500 bg-red-50/20'
-                    : 'border-gray-300 focus:ring-2 focus:ring-primary/20 focus:border-primary bg-white'
-                } disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed`}
+                placeholder="Ej. Proyector de sala C101 enciende sin señal de video"
+                className={`w-full pl-11 pr-4 py-2.5 rounded-lg border text-sm transition-all outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring ${touched.titulo && errors.titulo
+                  ? 'border-red-400 focus:ring-2 focus:ring-red-300 focus:border-red-500 bg-red-50/20'
+                  : 'border-gray-300 focus:ring-2 focus:ring-primary/20 focus:border-primary bg-white'
+                  } disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed`}
                 required
               />
             </div>
             {touched.titulo && errors.titulo ? (
-              <p className="mt-1 text-xs text-red-600 flex items-center gap-1 font-medium">
-                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+              <p role="alert" className="mt-1 text-xs text-red-700 flex items-center gap-1 font-medium">
+                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
                 {errors.titulo}
               </p>
             ) : (
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="mt-1 text-xs text-gray-600">
                 Un resumen conciso y claro de la anomalía identificada.
               </p>
             )}
           </div>
 
-          {/* Campo: ID del Activo (con soporte para Pre-carga de URL) */}
+          {/* Campo: ID del Activo (con soporte para Pre-carga de URL y Validación de UUID) */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label htmlFor="incidencia-id-activo" className="block text-sm font-medium text-gray-700">
@@ -434,54 +596,74 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
               <input
                 id="incidencia-id-activo"
                 type="text"
+                list="catalogo-activos-uct"
                 value={idActivo}
-                onChange={(e) => handleFieldChange('idActivo', e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  handleFieldChange('idActivo', val);
+                  const match = catalogoActivos.find(
+                    (a) =>
+                      a.codigoQr?.toUpperCase() === val.trim().toUpperCase() ||
+                      a.id === val.trim()
+                  );
+                  if (match?.ubicacion) {
+                    setUbicacion(match.ubicacion);
+                  }
+                }}
                 onBlur={() => handleBlur('idActivo')}
                 disabled={isSubmitting}
-                placeholder="Ej. SN-MPM2-2023-001 o ACT-SRV-04"
-                className={`w-full pl-11 ${
-                  isUrlPreloaded ? 'pr-10 bg-primary-50/30' : 'pr-4 bg-white'
-                } py-2.5 rounded-lg border text-sm transition-all outline-none font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring ${
-                  touched.idActivo && errors.idActivo
+                placeholder="Ej. UCT-PRJ-01, UCT-PC-01 o selecciona del inventario"
+                className={`w-full pl-11 ${isUrlPreloaded ? 'pr-10 bg-primary-50/30' : 'pr-4 bg-white'
+                  } py-2.5 rounded-lg border text-sm transition-all outline-none font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring ${touched.idActivo && errors.idActivo
                     ? 'border-red-400 focus:ring-2 focus:ring-red-300 focus:border-red-500 bg-red-50/20'
                     : 'border-gray-300 focus:ring-2 focus:ring-primary/20 focus:border-primary'
-                } disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed`}
+                  } disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed`}
                 required
               />
+              {catalogoActivos.length > 0 && (
+                <datalist id="catalogo-activos-uct">
+                  {catalogoActivos.map((act) => (
+                    <option key={act.id} value={act.codigoQr || act.id}>
+                      {act.nombre} — {act.ubicacion || ''}
+                    </option>
+                  ))}
+                </datalist>
+              )}
               {isUrlPreloaded && (
                 <button
                   type="button"
                   onClick={handleClearPreloadedAsset}
                   disabled={isSubmitting}
-                  title="Limpiar ID pre-cargado" aria-label="Eliminar"
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 transition-colors disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring"
+                  title="Limpiar ID pre-cargado"
+                  aria-label="Limpiar ID de activo pre-cargado"
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-500 hover:text-gray-700 transition-colors disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded cursor-pointer"
                 >
-                  <FiX className="w-4 h-4" />
+                  <FiX className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
             </div>
 
             {touched.idActivo && errors.idActivo ? (
-              <p className="mt-1 text-xs text-red-600 flex items-center gap-1 font-medium">
-                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+              <p role="alert" className="mt-1 text-xs text-red-700 flex items-center gap-1 font-medium">
+                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
                 {errors.idActivo}
               </p>
             ) : isUrlPreloaded ? (
               <p className="mt-1 text-xs text-primary font-medium flex items-center gap-1">
-                <FiCheckCircle className="w-3.5 h-3.5" />
+                <FiCheckCircle className="w-3.5 h-3.5" aria-hidden="true" />
                 Identificador de equipo cargado automáticamente desde el enlace.
               </p>
             ) : (
-              <p className="mt-1 text-xs text-gray-500">
-                Código de inventario o número de serie del componente afectado.
+              <p className="mt-1 text-xs text-gray-600">
+                Identificador del activo a reportar.
               </p>
             )}
           </div>
 
-          {/* Campo: Ubicación Física / Sala (Opcional pero muy útil para soporte) */}
+          {/* Campo: Ubicación Física / Sala */}
           <div className="space-y-1.5">
             <label htmlFor="incidencia-ubicacion" className="block text-sm font-medium text-gray-700">
-              Ubicación o Entorno <span className="text-xs text-gray-400 font-normal">(Opcional)</span>
+              Ubicación o Entorno <span className="text-xs text-gray-600 font-normal">(Opcional)</span>
             </label>
             <div className="relative">
               <input
@@ -493,7 +675,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
                 className="w-full px-4 py-2.5 rounded-lg border border-gray-300 focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring outline-none text-sm transition-all"
               />
             </div>
-            <p className="mt-1 text-xs text-gray-500">
+            <p className="mt-1 text-xs text-gray-600">
               Lugar físico o entorno donde se encuentra el dispositivo.
             </p>
           </div>
@@ -525,11 +707,10 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
                 onChange={(e) => handleFieldChange('categoria', e.target.value)}
                 onBlur={() => handleBlur('categoria')}
                 disabled={isSubmitting}
-                className={`w-full px-4 py-2.5 rounded-lg border text-sm transition-all outline-none appearance-none bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring ${
-                  touched.categoria && errors.categoria
-                    ? 'border-red-400 focus:ring-2 focus:ring-red-300 focus:border-red-500 bg-red-50/20'
-                    : 'border-gray-300 focus:ring-2 focus:ring-primary/20 focus:border-primary'
-                } disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed`}
+                className={`w-full px-4 py-2.5 rounded-lg border text-sm transition-all outline-none appearance-none bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring ${touched.categoria && errors.categoria
+                  ? 'border-red-400 focus:ring-2 focus:ring-red-300 focus:border-red-500 bg-red-50/20'
+                  : 'border-gray-300 focus:ring-2 focus:ring-primary/20 focus:border-primary'
+                  } disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed`}
                 required
               >
                 <option value="" disabled>-- Selecciona el tipo de falla --</option>
@@ -547,14 +728,14 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
             </div>
 
             {touched.categoria && errors.categoria ? (
-              <p className="mt-1 text-xs text-red-600 flex items-center gap-1 font-medium">
-                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+              <p role="alert" className="mt-1 text-xs text-red-700 flex items-center gap-1 font-medium">
+                <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
                 {errors.categoria}
               </p>
             ) : (
-              <p className="mt-1 text-xs text-gray-500">
-                {categoria 
-                  ? CATEGORIAS_FALLA.find(c => c.id === categoria)?.desc 
+              <p className="mt-1 text-xs text-gray-600">
+                {categoria
+                  ? CATEGORIAS_FALLA.find(c => c.id === categoria)?.desc
                   : 'Ayuda a canalizar el ticket al equipo técnico idóneo.'}
               </p>
             )}
@@ -562,20 +743,19 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
         </div>
       </div>
 
-
       {/* SECCIÓN 3: DESCRIPCIÓN DETALLADA Y EVIDENCIA */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 space-y-6">
         <div className="border-b border-gray-100 pb-4 flex items-center justify-between">
           <div>
             <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-              <FiAlignLeft className="text-primary" />
+              <FiAlignLeft className="text-primary" aria-hidden="true" />
               Detalle y Diagnóstico
             </h3>
-            <p className="text-sm text-gray-500 mt-1">
+            <p className="text-sm text-gray-600 mt-1">
               Proporciona suficiente detalle para reproducir y diagnosticar el problema.
             </p>
           </div>
-          <span className="text-xs font-mono text-gray-400">
+          <span className="text-xs font-mono text-gray-600" aria-live="polite">
             {descripcion.length} / 1000 caracteres
           </span>
         </div>
@@ -583,7 +763,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
         {/* Campo: Descripción */}
         <div>
           <label htmlFor="incidencia-descripcion" className="block text-sm font-medium text-gray-700 mb-1">
-            Descripción de la Falla <span className="text-red-500">*</span>
+            Descripción de la Falla <span className="text-red-600" aria-hidden="true">*</span>
           </label>
           <textarea
             id="incidencia-descripcion"
@@ -593,40 +773,40 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
             onChange={(e) => handleFieldChange('descripcion', e.target.value)}
             onBlur={() => handleBlur('descripcion')}
             disabled={isSubmitting}
+            aria-invalid={Boolean(touched.descripcion && errors.descripcion)}
             placeholder="Describe qué ocurrió, cuáles fueron los síntomas observados, mensajes de error en pantalla o códigos emitidos, y si el incidente causó la detención de operaciones..."
-            className={`w-full p-4 rounded-lg border text-sm transition-all outline-none resize-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring ${
-              touched.descripcion && errors.descripcion
-                ? 'border-red-400 focus:ring-2 focus:ring-red-300 focus:border-red-500 bg-red-50/20'
-                : 'border-gray-300 focus:ring-2 focus:ring-primary/20 focus:border-primary bg-white'
-            } disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed`}
+            className={`w-full p-4 rounded-lg border text-sm transition-all outline-none resize-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring ${touched.descripcion && errors.descripcion
+              ? 'border-red-400 focus:ring-2 focus:ring-red-300 focus:border-red-500 bg-red-50/20'
+              : 'border-gray-300 focus:ring-2 focus:ring-primary/20 focus:border-primary bg-white'
+              } disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed`}
             required
           />
 
           {touched.descripcion && errors.descripcion ? (
-            <p className="mt-1 text-xs text-red-600 flex items-center gap-1 font-medium">
-              <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+            <p role="alert" className="mt-1 text-xs text-red-700 flex items-center gap-1 font-medium">
+              <FiAlertCircle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
               {errors.descripcion}
             </p>
           ) : (
-            <p className="mt-1 text-xs text-gray-500">
+            <p className="mt-1 text-xs text-gray-600">
               Sé lo más específico posible para agilizar el diagnóstico del equipo de soporte.
             </p>
           )}
         </div>
 
-        {/* Campo: Adjuntar Evidencias Fotográficas con Validador de Tamaño Max 5MB (TAL-134) y Previsualizador (TAL-133) */}
+        {/* Campo: Adjuntar Evidencias Fotográficas (hasta 5 fotos) */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">
-            Evidencia Fotográfica o Archivo de Registro <span className="text-xs text-gray-400 font-normal">(Opcional — Máx. 5MB)</span>
-          </label>
+          <span className="block text-sm font-medium text-gray-700 mb-1.5">
+            Evidencias Fotográficas o Archivos de Registro <span className="text-xs text-gray-600 font-normal">(Opcional — Máx. {MAX_EVIDENCIAS} fotos, 5MB c/u)</span>
+          </span>
 
           <ImageUploader
-            archivoImagen={archivoImagen}
-            imagenPreviewUrl={imagenPreviewUrl}
-            adjuntoNombre={adjuntoNombre}
-            onFileAccepted={handleFileAccepted}
-            onClearFile={handleLimpiarImagen}
-            onOpenModal={() => setIsImageModalOpen(true)}
+            archivos={evidenciasAdjuntas}
+            maxFiles={MAX_EVIDENCIAS}
+            onFilesAdded={handleFilesAdded}
+            onRemoveFile={handleRemoveFile}
+            onClearAll={handleLimpiarImagenes}
+            onOpenPreview={(item) => setEvidenciaPreviewModal(item)}
             disabled={isSubmitting}
             fileInputRef={fileInputRef}
           />
@@ -685,15 +865,27 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
         </div>
       </div>
 
-      {/* Modal Previsualizador de Imágenes Subidas a S3 (TAL-133) */}
+      {/* Modal Previsualizador de Imágenes Subidas */}
       <ModalPrevisualizadorImagen
-        isOpen={isImageModalOpen}
-        onClose={() => setIsImageModalOpen(false)}
-        imageUrl={imagenPreviewUrl}
-        imageName={adjuntoNombre}
-        imageSize={archivoImagen?.size}
-        onLimpiarImagen={handleLimpiarImagen}
-        onCambiarImagen={handleCambiarImagen}
+        isOpen={Boolean(evidenciaPreviewModal)}
+        onClose={() => setEvidenciaPreviewModal(null)}
+        imageUrl={evidenciaPreviewModal?.previewUrl || null}
+        imageName={evidenciaPreviewModal?.name || ''}
+        imageSize={evidenciaPreviewModal?.size}
+        onLimpiarImagen={() => {
+          if (evidenciaPreviewModal?.id) {
+            handleRemoveFile(evidenciaPreviewModal.id);
+          }
+        }}
+      />
+
+      {/* TAL-183: Modal Informativo y Alerta de Sincronización Diferida */}
+      <OfflineActionModal
+        isOpen={isOfflineModalOpen}
+        actionType={ACTION_TYPES.REPORTE}
+        onConfirm={handleConfirmarOffline}
+        onCancel={handleCancelarOffline}
+        isSubmitting={isSubmitting}
       />
     </form>
   );

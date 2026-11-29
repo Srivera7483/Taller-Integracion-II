@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Headers,
   Get,
   HttpCode,
@@ -21,9 +22,9 @@ import { AuthService } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
-import { RolesGuard } from './roles.guard.js';
-import { Roles } from './roles.decorator.js';
 import { RegisterDto } from './dto/register.dto.js';
+import { PermissionsGuard } from './permissions.guard.js';
+import { RequirePermissions } from './permissions.decorator.js';
 
 interface CookieResponse {
   header(name: string, value: string): unknown;
@@ -49,23 +50,28 @@ function getCookieValue(cookieHeader: string | undefined, name: string) {
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  @Post('login')
+  @Post(['login', 'inicio-sesion'])
   @HttpCode(HttpStatus.OK)
   @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
   async login(
     @Body() loginDto: LoginDto,
-    @Res({ passthrough: true }) response: CookieResponse,
+    @Res({ passthrough: true }) response: any,
+    @Headers('x-client-type') clientType?: string,
   ): Promise<any> {
     const result = await this.authService.login(loginDto);
     const secureAttribute = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-    
-    // Setea el refresh token en una cookie segura (TAL-125)
-    response.header(
-      'Set-Cookie',
-      `refresh_token=${result.refreshToken}; HttpOnly; SameSite=Strict; Path=/api/v1/auth; Max-Age=604800${secureAttribute}`,
-    );
+    const cookieValue = `refresh_token=${result.refreshToken}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${secureAttribute}`;
 
-    // Oculta el refresh token del JSON de respuesta
+    if (response.raw?.setHeader) {
+      response.raw.setHeader('Set-Cookie', cookieValue);
+    } else {
+      response.header('Set-Cookie', cookieValue);
+    }
+
+    if (typeof clientType === 'string' && clientType.trim().toLowerCase() === 'mobile') {
+      return result;
+    }
+
     const { refreshToken: _refreshToken, ...loginResponse } = result;
     return loginResponse;
   }
@@ -74,7 +80,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   async refresh(
     @Headers('cookie') cookieHeader?: string,
-    @Body() body?: { refreshToken?: string }
+    @Body() body?: { refreshToken?: string },
   ) {
     // Prioriza la cookie HttpOnly, con fallback al body para retrocompatibilidad
     const refreshToken = getCookieValue(cookieHeader, 'refresh_token') || body?.refreshToken;
@@ -83,13 +89,25 @@ export class AuthController {
       throw new UnauthorizedException('Refresh token requerido');
     }
 
-    // Nota: Asegúrate de que tu authService exponga este método como 'refresh'
     return this.authService.refresh(refreshToken);
   }
 
   @Post(['logout', 'cerrar-sesion'])
   @HttpCode(HttpStatus.OK)
-  async logout(): Promise<any> {
+  async logout(@Res({ passthrough: true }) response: any): Promise<any> {
+    const secureAttribute = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    const clearCookies = [
+      `refresh_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secureAttribute}`,
+      `refresh_token=; HttpOnly; SameSite=Strict; Path=/api/v1; Max-Age=0${secureAttribute}`,
+      `refresh_token=; HttpOnly; SameSite=Strict; Path=/api/v1/auth; Max-Age=0${secureAttribute}`,
+    ];
+
+    if (response.raw?.setHeader) {
+      response.raw.setHeader('Set-Cookie', clearCookies);
+    } else {
+      response.header('Set-Cookie', clearCookies[0]);
+    }
+
     return { message: 'Sesión cerrada exitosamente' };
   }
 
@@ -102,8 +120,8 @@ export class AuthController {
 
   @Patch('usuarios/:id/rol')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('ADMINISTRADOR')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('usuarios:gestionar')
   @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
   async updateUserRole(
     @Param('id') id: string,
@@ -112,16 +130,29 @@ export class AuthController {
     return await this.authService.updateUserRole(id, updateRoleDto);
   }
 
+  @Delete('usuarios/:id')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('usuarios:gestionar')
+  async deleteUser(
+    @Param('id') id: string,
+    @Req() request?: Request & { user?: any },
+  ) {
+    const requesterId = request?.user?.sub || request?.user?.userId;
+    return await this.authService.deleteUser(id, requesterId);
+  }
+
   @Get('usuarios')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('ADMINISTRADOR', 'SUPERVISOR')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('usuarios:ver')
   async listUsers(
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('rol') rol?: string,
   ) {
     const pageNum = Math.max(1, parseInt(page || '1', 10) || 1);
     const limitNum = Math.max(1, Math.min(50, parseInt(limit || '15', 10) || 15));
-    return await this.authService.listUsers(pageNum, limitNum);
+    return await this.authService.listUsers(pageNum, limitNum, rol);
   }
 
   @Post(['register', 'registro'])
@@ -131,4 +162,3 @@ export class AuthController {
   }
 
 }
-
