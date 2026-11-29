@@ -144,7 +144,6 @@ const DetalleOrden = () => {
       ...prev,
       estado: datosActualizados?.estado || 'Resuelta',
       resolucion: datosActualizados.resolucion,
-      horasInvertidas: datosActualizados.horasInvertidas,
       materialesUsados: datosActualizados.materialesUsados,
       fechaCierre: datosActualizados.fechaCierre,
       diagnostico_tecnico: datosActualizados.resolucion,
@@ -267,36 +266,26 @@ const DetalleOrden = () => {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-emerald-50/40 p-4 rounded-xl border border-emerald-100">
-              <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1 flex items-center gap-1">
-                <FiClock className="w-3.5 h-3.5" aria-hidden="true" /> Horas Invertidas
+          <div className="bg-emerald-50/40 p-4 rounded-xl border border-emerald-100">
+            <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1 flex items-center gap-1">
+              <FiLayers className="w-3.5 h-3.5" aria-hidden="true" /> Materiales e Insumos Usados
+            </span>
+            {orden.materialesUsados && orden.materialesUsados.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5 mt-1">
+                {orden.materialesUsados.map((m, idx) => (
+                  <span
+                    key={idx}
+                    className="px-2.5 py-1 rounded-md text-xs font-semibold bg-white border border-emerald-200 text-emerald-900 shadow-2xs"
+                  >
+                    {m.cantidad}x {m.nombre}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <span className="text-xs text-gray-600 italic mt-1 block">
+                Sin materiales adicionales consumidos.
               </span>
-              <span className="text-2xl font-black text-gray-900">{orden.horasInvertidas || 1.5}</span>
-              <span className="text-xs text-gray-600 ml-1">horas dedicadas</span>
-            </div>
-
-            <div className="bg-emerald-50/40 p-4 rounded-xl border border-emerald-100 md:col-span-2">
-              <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1 flex items-center gap-1">
-                <FiLayers className="w-3.5 h-3.5" aria-hidden="true" /> Materiales e Insumos Usados
-              </span>
-              {orden.materialesUsados && orden.materialesUsados.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 mt-1">
-                  {orden.materialesUsados.map((m, idx) => (
-                    <span
-                      key={idx}
-                      className="px-2.5 py-1 rounded-md text-xs font-semibold bg-white border border-emerald-200 text-emerald-900 shadow-2xs"
-                    >
-                      {m.cantidad}x {m.nombre}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <span className="text-xs text-gray-600 italic mt-1 block">
-                  Sin materiales adicionales consumidos (solo mano de obra).
-                </span>
-              )}
-            </div>
+            )}
           </div>
 
           <div className="space-y-1.5 pt-2">

@@ -21,6 +21,12 @@ import * as path from 'node:path';
 export class KillSwitchGuard implements CanActivate {
   private hotOverride: boolean | null = null;
   private hotMotivo: string | null = null;
+  private diskEnvCache: {
+    envPath: string;
+    mtimeMs: number;
+    size: number;
+    vars: Map<string, string>;
+  } | null = null;
 
   canActivate(context: ExecutionContext): boolean {
     const tipoContexto =
@@ -29,37 +35,37 @@ export class KillSwitchGuard implements CanActivate {
       return true;
     }
 
-    if (!this.isKillSwitchActive()) {
-      return true;
-    }
-
     const http = context.switchToHttp();
     const request = http.getRequest<Request>();
     const method = (request.method || '').toUpperCase();
     const mutatingMethods = ['POST', 'PUT', 'PATCH', 'DELETE'];
 
-    // Solo bloquea operaciones mutantes; permite lectura segura (GET, HEAD, OPTIONS)
-    if (mutatingMethods.includes(method)) {
-      const response = http.getResponse<Response>();
-      if (response && typeof response.setHeader === 'function') {
-        response.setHeader('X-Kill-Switch', 'true');
-      }
-
-      const motivo = this.getMotivo();
-
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.SERVICE_UNAVAILABLE,
-          error: 'Service Unavailable',
-          mensaje: motivo,
-          motivo,
-          killSwitch: true,
-        },
-        HttpStatus.SERVICE_UNAVAILABLE,
-      );
+    // Evitar lecturas de disco innecesarias en peticiones de lectura segura (GET, HEAD, OPTIONS)
+    if (!mutatingMethods.includes(method)) {
+      return true;
     }
 
-    return true;
+    if (!this.isKillSwitchActive()) {
+      return true;
+    }
+
+    const response = http.getResponse<Response>();
+    if (response && typeof response.setHeader === 'function') {
+      response.setHeader('X-Kill-Switch', 'true');
+    }
+
+    const motivo = this.getMotivo();
+
+    throw new HttpException(
+      {
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        error: 'Service Unavailable',
+        mensaje: motivo,
+        motivo,
+        killSwitch: true,
+      },
+      HttpStatus.SERVICE_UNAVAILABLE,
+    );
   }
 
   /**
@@ -127,14 +133,21 @@ export class KillSwitchGuard implements CanActivate {
   private readEnvVariableFromDisk(key: string): string | null {
     try {
       const envPath = process.env.ENV_FILE_PATH || path.resolve(process.cwd(), '.env');
-      if (!fs.existsSync(envPath)) {
-        return null;
+      const stat = fs.statSync(envPath);
+
+      if (
+        this.diskEnvCache &&
+        this.diskEnvCache.envPath === envPath &&
+        this.diskEnvCache.mtimeMs === stat.mtimeMs &&
+        this.diskEnvCache.size === stat.size
+      ) {
+        return this.diskEnvCache.vars.get(key) ?? null;
       }
 
       const content = fs.readFileSync(envPath, 'utf-8');
-      const lines = content.split(/\r?\n/);
+      const vars = new Map<string, string>();
 
-      for (const rawLine of lines) {
+      for (const rawLine of content.split(/\r?\n/)) {
         const line = rawLine.trim();
         if (!line || line.startsWith('#')) continue;
 
@@ -142,16 +155,23 @@ export class KillSwitchGuard implements CanActivate {
         if (eqIndex === -1) continue;
 
         const currentKey = line.slice(0, eqIndex).trim();
-        if (currentKey === key) {
-          return line
-            .slice(eqIndex + 1)
-            .trim()
-            .replace(/^["']|["']$/g, '');
-        }
+        const value = line
+          .slice(eqIndex + 1)
+          .trim()
+          .replace(/^["']|["']$/g, '');
+        vars.set(currentKey, value);
       }
 
-      return null;
+      this.diskEnvCache = {
+        envPath,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        vars,
+      };
+
+      return vars.get(key) ?? null;
     } catch {
+      this.diskEnvCache = null;
       return null;
     }
   }

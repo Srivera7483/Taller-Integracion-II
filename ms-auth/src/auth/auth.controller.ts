@@ -126,8 +126,12 @@ export class AuthController {
   async updateUserRole(
     @Param('id') id: string,
     @Body() updateRoleDto: UpdateRoleDto,
+    @Req() request?: Request & { user?: any },
   ) {
-    return await this.authService.updateUserRole(id, updateRoleDto);
+    const requesterId = request?.user?.sub || request?.user?.userId;
+    return requesterId
+      ? await this.authService.updateUserRole(id, updateRoleDto, requesterId)
+      : await this.authService.updateUserRole(id, updateRoleDto);
   }
 
   @Delete('usuarios/:id')
@@ -140,6 +144,19 @@ export class AuthController {
   ) {
     const requesterId = request?.user?.sub || request?.user?.userId;
     return await this.authService.deleteUser(id, requesterId);
+  }
+
+  @Get('usuarios/resumen')
+  @UseGuards(JwtAuthGuard)
+  async listUsersSummary(@Query('ids') idsParam?: string) {
+    const ids =
+      typeof idsParam === 'string' && idsParam.trim()
+        ? idsParam
+            .split(',')
+            .map((v) => v.trim())
+            .filter(Boolean)
+        : undefined;
+    return await this.authService.listUsersSummary(ids);
   }
 
   @Get('usuarios')
@@ -157,6 +174,7 @@ export class AuthController {
 
   @Post(['register', 'registro'])
   @HttpCode(HttpStatus.CREATED)
+  @UsePipes(new ValidationPipe({ whitelist: true }))
   async register(@Body() body: RegisterDto) {
     return await this.authService.register(body);
   }

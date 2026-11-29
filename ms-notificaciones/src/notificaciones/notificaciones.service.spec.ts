@@ -387,5 +387,38 @@ describe('NotificacionesService', () => {
       expect(res.transient).toBe(false);
       expect(res.error).toContain('destinatario de correo válido');
     });
+
+    it('debe enrutar los alias reales emitidos por ms-incidencias (ORDEN_TRABAJO_ASIGNADA e INCIDENCIA_CRITICA_REGISTRADA)', async () => {
+      const spyOrden = jest.spyOn(service, 'procesarOrdenAsignada');
+      const spyCritica = jest.spyOn(service, 'procesarIncidenciaCritica');
+
+      await service.procesarEventoNotificacion({
+        tipo: DtoTipoNotificacion.EMAIL,
+        prioridad: PrioridadNotificacion.ALTA,
+        asunto: 'Orden asignada',
+        cuerpo: 'Detalle',
+        destinatario: { usuarioId: 'tec-1', canal: 'email', direccion: 'tecnico@uct.cl' },
+        metadata: {
+          evento: 'ORDEN_TRABAJO_ASIGNADA',
+          id_orden: 'ord-55',
+          id_incidencia: 'inc-55',
+        },
+      });
+
+      await service.procesarEventoNotificacion({
+        tipo: DtoTipoNotificacion.EMAIL,
+        prioridad: PrioridadNotificacion.CRITICA,
+        asunto: 'Crítica',
+        cuerpo: 'Detalle',
+        destinatario: { usuarioId: 'sup-1', canal: 'email', direccion: 'supervisor@uct.cl' },
+        metadata: {
+          evento: 'INCIDENCIA_CRITICA_REGISTRADA',
+          id_incidencia: 'inc-56',
+        },
+      });
+
+      expect(spyOrden).toHaveBeenCalledTimes(1);
+      expect(spyCritica).toHaveBeenCalledTimes(1);
+    });
   });
 });

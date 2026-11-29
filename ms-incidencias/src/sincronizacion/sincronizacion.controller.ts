@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Headers,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -71,11 +72,15 @@ todas son exitosas, incluyendo siempre un reporte detallado por ítem.`,
   async sincronizarLote(
     @Body() dto: BatchSyncDto,
     @CurrentUser() usuario: JwtUser,
+    @Headers('authorization') authHeader?: string,
   ): Promise<BatchSyncResponseDto> {
-    const resultado = await this.sincronizacionService.procesarLote(
-      dto.acciones,
-      usuario,
-    );
+    const resultado = authHeader
+      ? await this.sincronizacionService.procesarLote(
+          dto.acciones,
+          usuario,
+          authHeader,
+        )
+      : await this.sincronizacionService.procesarLote(dto.acciones, usuario);
 
     return {
       statusCode: resultado.statusCode,

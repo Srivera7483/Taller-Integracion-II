@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { UnauthorizedException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { verify } from 'argon2';
@@ -19,8 +24,11 @@ describe('AuthService', () => {
   beforeEach(async () => {
     userRepositoryMock = {
       findByEmail: vi.fn(),
+      findByRut: vi.fn(),
       findById: vi.fn(),
       findMany: vi.fn(),
+      findBasicDirectory: vi.fn(),
+      createUser: vi.fn(),
       updateRole: vi.fn(),
       softDelete: vi.fn(),
     };
@@ -264,6 +272,67 @@ describe('AuthService', () => {
       const res = await service.deleteUser('u-target', 'u-admin');
       expect(userRepositoryMock.softDelete).toHaveBeenCalledWith('u-target');
       expect(res.id_usuario).toBe('u-target');
+    });
+  });
+
+  describe('Gestión de Usuarios: seguridad y validaciones', () => {
+    it('updateUserRole omite passwordHash en la respuesta y bloquea auto-modificación o usuarios inactivos', async () => {
+      await expect(
+        service.updateUserRole('u-admin', { rol: RoleEnum.TECNICO }, 'u-admin'),
+      ).rejects.toThrow(BadRequestException);
+
+      userRepositoryMock.findById.mockResolvedValue({
+        id: 'u-baja',
+        fechaEliminacion: new Date(),
+      });
+      await expect(
+        service.updateUserRole('u-baja', { rol: RoleEnum.TECNICO }, 'u-admin'),
+      ).rejects.toThrow(NotFoundException);
+
+      userRepositoryMock.findById.mockResolvedValue({
+        id: 'u-activo',
+        fechaEliminacion: null,
+      });
+      userRepositoryMock.updateRole.mockResolvedValue({
+        id: 'u-activo',
+        passwordHash: '$argon2id$secret',
+        role: { nombreRol: RoleEnum.TECNICO },
+      });
+
+      const res = await service.updateUserRole('u-activo', { rol: RoleEnum.TECNICO }, 'u-admin');
+      expect(res).not.toHaveProperty('passwordHash');
+      expect(res.id).toBe('u-activo');
+    });
+
+    it('register devuelve ConflictException (409) si el RUT ya está registrado', async () => {
+      userRepositoryMock.findByEmail.mockResolvedValue(null);
+      userRepositoryMock.findByRut.mockResolvedValue({ id: 'u-existente', rut_o_id: '19876543-2' });
+
+      await expect(
+        service.register({
+          rut_o_id: '19876543-2',
+          nombre: 'Camila',
+          apellido: 'Muñoz',
+          email: 'camila@uct.cl',
+          password: 'password123',
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('listUsersSummary retorna solo identidad básica sin correo ni RUT', async () => {
+      userRepositoryMock.findBasicDirectory.mockResolvedValue([
+        {
+          id: 'u-1',
+          nombre: 'Camila',
+          apellido: 'Muñoz',
+          role: { nombreRol: 'REPORTANTE' },
+        },
+      ]);
+
+      const res = await service.listUsersSummary(['u-1']);
+      expect(res.datos).toEqual([
+        { id_usuario: 'u-1', nombre: 'Camila', apellido: 'Muñoz', rol: 'REPORTANTE' },
+      ]);
     });
   });
 });

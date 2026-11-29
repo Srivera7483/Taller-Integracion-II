@@ -1,7 +1,13 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const test = require('node:test');
-const { buildGateway, DEFAULT_ALLOWED_ORIGINS, getAllowedOrigins } = require('./index');
+const {
+    buildGateway,
+    DEFAULT_ALLOWED_ORIGINS,
+    DEFAULT_PROXY_TIMEOUT_MS,
+    getAllowedOrigins,
+    resolveProxyTimeoutMs,
+} = require('./index');
 const RateLimitStore = require('./rate-limit-store');
 
 const unavailableServices = {
@@ -1700,4 +1706,311 @@ test('Rate Limit global aísla cuota por usuario autenticado (JWT sub), excluye 
         headers: { authorization: 'Bearer token-invalido-tercero' },
     });
     assert.equal(terceraForjadaBloqueada.statusCode, 429);
+});
+
+test('TAL-126 (Anti-bypass fuerza bruta): las 4 rutas cruzadas de login y barra final comparten una única cuota de 5 intentos por IP y exponen Retry-After', async (t) => {
+    const authTarget = await startTarget({ service: 'ms-auth' });
+    const app = buildGateway({
+        ...unavailableServices,
+        authUrl: authTarget.url,
+        trustProxy: '1',
+    });
+
+    t.after(async () => {
+        await app.close();
+        authTarget.server.close();
+    });
+
+    const ipAtacante = '203.0.113.77';
+    const rutasLogin = [
+        '/api/v1/auth/login',
+        '/api/v1/auth/inicio-sesion',
+        '/api/v1/autenticacion/login',
+        '/api/v1/autenticacion/inicio-sesion',
+        '/api/v1/auth/login/',
+    ];
+
+    for (const url of rutasLogin) {
+        const res = await app.inject({
+            method: 'POST',
+            url,
+            remoteAddress: '10.0.0.5',
+            headers: {
+                'x-forwarded-for': ipAtacante,
+                origin: 'http://localhost:5173',
+            },
+            payload: { email: 'admin@uct.cl', password: 'wrong' },
+        });
+        assert.equal(res.statusCode, 200, `El intento permitido en ${url} debe llegar a ms-auth`);
+    }
+
+    // El 6º intento en cualquiera de las rutas cruzadas o con barra final debe responder 429
+    const sextoBloqueado = await app.inject({
+        method: 'POST',
+        url: '/api/v1/autenticacion/login/',
+        remoteAddress: '10.0.0.5',
+        headers: {
+            'x-forwarded-for': ipAtacante,
+            origin: 'http://localhost:5173',
+        },
+        payload: { email: 'admin@uct.cl', password: 'wrong' },
+    });
+
+    assert.equal(sextoBloqueado.statusCode, 429);
+    assert.equal(sextoBloqueado.json().codigo, 'LIMITE_TASA_EXCEDIDO');
+    assert.ok(sextoBloqueado.headers['retry-after'], 'Debe incluir cabecera Retry-After');
+    assert.match(
+        String(sextoBloqueado.headers['access-control-expose-headers'] || ''),
+        /Retry-After/i,
+        'CORS debe exponer Retry-After para clientes web cross-origin',
+    );
+});
+
+test('Timeout del Gateway: configura 15s por defecto, permite respuestas dentro del límite y devuelve 504 si el upstream excede el timeout', async (t) => {
+    assert.equal(DEFAULT_PROXY_TIMEOUT_MS, 15_000);
+    assert.equal(resolveProxyTimeoutMs(undefined), 15_000);
+    assert.equal(resolveProxyTimeoutMs(''), 15_000);
+    assert.equal(resolveProxyTimeoutMs(-500), 15_000);
+    assert.equal(resolveProxyTimeoutMs('invalido'), 15_000);
+    assert.equal(resolveProxyTimeoutMs('15000'), 15_000);
+    assert.equal(resolveProxyTimeoutMs(2500), 2500);
+
+    const defaultApp = buildGateway(unavailableServices);
+    t.after(() => defaultApp.close());
+    assert.equal(defaultApp.proxyTimeoutMs, 15_000);
+
+    const activeTimers = new Set();
+    const slowUpstream = await new Promise((resolve) => {
+        const server = http.createServer((request, response) => {
+            // undici usa fastTimers con resolución ~500-1000ms: el caso excedido espera 2500ms para probar el corte real.
+            const delayMs = request.url.includes('lento-excedido') ? 2500 : 100;
+            const timer = setTimeout(() => {
+                activeTimers.delete(timer);
+                if (!response.writableEnded) {
+                    response.writeHead(200, { 'content-type': 'application/json' });
+                    response.end(JSON.stringify({ ok: true, path: request.url, delayMs }));
+                }
+            }, delayMs);
+            activeTimers.add(timer);
+            request.on('close', () => {
+                clearTimeout(timer);
+                activeTimers.delete(timer);
+            });
+        });
+        server.listen(0, '127.0.0.1', () => {
+            const { port } = server.address();
+            resolve({ server, url: `http://127.0.0.1:${port}` });
+        });
+    });
+
+    const timedApp = buildGateway({
+        ...unavailableServices,
+        activosUrl: slowUpstream.url,
+        incidenciasUrl: slowUpstream.url,
+        proxyTimeoutMs: 600,
+    });
+
+    t.after(async () => {
+        for (const timer of activeTimers) {
+            clearTimeout(timer);
+        }
+        await timedApp.close();
+        slowUpstream.server.close();
+    });
+
+    assert.equal(timedApp.proxyTimeoutMs, 600);
+
+    // 1. Respuesta lenta pero dentro del timeout configurado -> 200 OK
+    const withinTimeout = await timedApp.inject({
+        method: 'GET',
+        url: '/api/v1/activos/lento-ok',
+    });
+    assert.equal(withinTimeout.statusCode, 200);
+    assert.equal(withinTimeout.json().ok, true);
+
+    // 2. Respuesta que excede el timeout configurado -> 504 Gateway Timeout antes de que responda el upstream (2500ms)
+    const startNs = process.hrtime.bigint();
+    const exceededTimeout = await timedApp.inject({
+        method: 'GET',
+        url: '/api/v1/incidencias/lento-excedido',
+    });
+    const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+
+    assert.equal(exceededTimeout.statusCode, 504);
+    assert.equal(exceededTimeout.json().error, 'Gateway Timeout');
+    assert.match(exceededTimeout.json().message, /600ms/);
+    assert.ok(elapsedMs < 2200, `El Gateway debió abortar antes de 2500ms y tardó ${Math.round(elapsedMs)}ms`);
+
+    // 3. El Gateway sigue disponible y un upstream caído mantiene 502 Bad Gateway
+    const health = await timedApp.inject({ method: 'GET', url: '/health' });
+    assert.equal(health.statusCode, 200);
+
+    const unavailableAuth = await timedApp.inject({ method: 'GET', url: '/api/v1/usuarios' });
+    assert.equal(unavailableAuth.statusCode, 502);
+});
+
+test('Seguridad Producción: KillSwitchManager rechaza clave por defecto admin-killswitch-secret en NODE_ENV=production si ADMIN_API_KEY no está definida', async (t) => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevAdminKey = process.env.ADMIN_API_KEY;
+    process.env.NODE_ENV = 'production';
+    delete process.env.ADMIN_API_KEY;
+
+    const app = buildGateway({
+        ...unavailableServices,
+        jwtSecret: 'prod-secret-verificado-test',
+    });
+
+    t.after(async () => {
+        await app.close();
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+        if (prevAdminKey === undefined) delete process.env.ADMIN_API_KEY;
+        else process.env.ADMIN_API_KEY = prevAdminKey;
+    });
+
+    assert.equal(app.killSwitch.adminApiKey, '');
+
+    const resDefaultKey = await app.inject({
+        method: 'POST',
+        url: '/api/v1/kill-switch',
+        headers: { 'x-admin-key': 'admin-killswitch-secret' },
+        payload: { activo: true },
+    });
+    assert.equal(resDefaultKey.statusCode, 403);
+});
+
+test('WebSocket PBAC + Puente: reauth revoca salas y actualiza join_room, y leave_room de un cliente no saca al puente de coordinadores', async (t) => {
+    const http = require('node:http');
+    const { Server: IoServer } = require('socket.io');
+    const { io: ioClient } = require('socket.io-client');
+
+    // Simular ms-incidencias WebSocket con tracking de salas del puente
+    const upstreamHttp = http.createServer();
+    const upstreamIo = new IoServer(upstreamHttp);
+    const upstreamLeaveRooms = [];
+
+    upstreamIo.on('connection', (sock) => {
+        sock.join('incidencias');
+        sock.join('coordinadores');
+        sock.on('join_room', (data) => {
+            for (const r of data?.rooms || (data?.room ? [data.room] : [])) {
+                sock.join(r);
+            }
+        });
+        sock.on('leave_room', (data) => {
+            if (data?.room) {
+                upstreamLeaveRooms.push(data.room);
+                sock.leave(data.room);
+            }
+        });
+    });
+
+    await new Promise((resolve) => upstreamHttp.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = upstreamHttp.address().port;
+
+    const app = buildGateway({
+        ...unavailableServices,
+        incidenciasUrl: `http://127.0.0.1:${upstreamPort}`,
+        enableUpstreamSocket: true,
+        jwtSecret: TEST_WS_JWT_SECRET,
+    });
+
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const gwPort = app.server.address().port;
+
+    let supClient = null;
+    let repClient = null;
+    t.after(async () => {
+        supClient?.disconnect();
+        repClient?.disconnect();
+        await app.close();
+        await new Promise((resolve) => upstreamIo.close(() => resolve()));
+    });
+
+    const tokenSupervisor = signTestWsToken({
+        sub: 'sup-ws-1',
+        rol: 'SUPERVISOR',
+        permissions: ['incidencias:ver', 'ordenes:asignar', 'incidencias:clasificar_prioridad'],
+        tokenUse: 'access',
+    });
+    const tokenDegradado = signTestWsToken({
+        sub: 'sup-ws-1',
+        rol: 'REPORTANTE',
+        permissions: ['incidencias:ver'],
+        tokenUse: 'access',
+    });
+    const tokenReportante = signTestWsToken({
+        sub: 'rep-ws-2',
+        rol: 'REPORTANTE',
+        permissions: ['incidencias:ver'],
+        tokenUse: 'access',
+    });
+
+    const connectClient = (token) =>
+        new Promise((resolve, reject) => {
+            const c = ioClient(`http://127.0.0.1:${gwPort}`, {
+                transports: ['websocket'],
+                auth: { token },
+                reconnection: false,
+            });
+            c.once('connect', () => resolve(c));
+            c.once('connect_error', reject);
+        });
+
+    supClient = await connectClient(tokenSupervisor);
+    repClient = await connectClient(tokenReportante);
+
+    // Esperar a que el puente haya conectado a ms-incidencias
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    // 1. Reportante llama leave_room('coordinadores') (como NotificacionesDropdown):
+    //    el puente NO debe salir de 'coordinadores' en ms-incidencias
+    await new Promise((resolve) => repClient.emit('leave_room', { room: 'coordinadores' }, resolve));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.ok(
+        !upstreamLeaveRooms.includes('coordinadores'),
+        'El puente del API Gateway nunca debe abandonar coordinadores por un leave_room de un cliente'
+    );
+
+    // 2. Cambios consecutivos de prioridad (alta -> critica) en <1s llegan ambos sin ser descartados
+    const recibidosPrioridad = [];
+    supClient.on('incidencia_actualizada', (p) => recibidosPrioridad.push(p));
+
+    upstreamIo.to('coordinadores').emit('incidencia_actualizada', {
+        id_incidencia: 'inc-bridge-1',
+        accion: 'CAMBIO_PRIORIDAD',
+        cambio_prioridad: true,
+        prioridad: 'alta',
+        nuevo_estado: 'Reportada',
+    });
+    upstreamIo.to('coordinadores').emit('incidencia_actualizada', {
+        id_incidencia: 'inc-bridge-1',
+        accion: 'CAMBIO_PRIORIDAD',
+        cambio_prioridad: true,
+        prioridad: 'critica',
+        nuevo_estado: 'Reportada',
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.deepEqual(
+        recibidosPrioridad.map((e) => e.prioridad),
+        ['alta', 'critica']
+    );
+
+    // 3. reauth degradado de SUPERVISOR -> REPORTANTE expulsa de coordinadores y actualiza join_room
+    const reauthAck = await new Promise((resolve) =>
+        supClient.emit('reauth', { token: tokenDegradado }, resolve)
+    );
+    assert.equal(reauthAck.ok, true);
+
+    const serverSupSocket = app.io.sockets.sockets.get(supClient.id);
+    assert.ok(!serverSupSocket.rooms.has('coordinadores'), 'Debe expulsar al socket de coordinadores tras reauth');
+    assert.ok(!serverSupSocket.rooms.has('rol_SUPERVISOR'), 'Debe expulsar al socket de rol_SUPERVISOR tras reauth');
+    assert.ok(serverSupSocket.rooms.has('rol_REPORTANTE'), 'Debe unir al socket a rol_REPORTANTE tras reauth');
+
+    const joinTrasDegradar = await new Promise((resolve) =>
+        supClient.emit('join_room', { room: 'coordinadores' }, resolve)
+    );
+    assert.deepEqual(joinTrasDegradar.rooms, []);
+    assert.deepEqual(joinTrasDegradar.denied, ['coordinadores']);
 });

@@ -12,6 +12,40 @@ const { io: createIoClient } = require('socket.io-client');
 const { attachRedisAdapter } = require('./redis-adapter');
 const jwt = require('jsonwebtoken');
 
+const DEFAULT_PROXY_TIMEOUT_MS = 15_000;
+
+const PROXY_TIMEOUT_ERROR_CODES = new Set([
+    'FST_REPLY_FROM_TIMEOUT',
+    'FST_REPLY_FROM_GATEWAY_TIMEOUT',
+    'FST_REPLY_FROM_HTTP_REQUEST_TIMEOUT',
+    'FST_REPLY_FROM_HTTP2_REQUEST_TIMEOUT',
+    'FST_REPLY_FROM_HTTP2_SESSION_TIMEOUT',
+    'UND_ERR_CONNECT_TIMEOUT',
+    'UND_ERR_HEADERS_TIMEOUT',
+    'UND_ERR_BODY_TIMEOUT',
+    'ETIMEDOUT',
+]);
+
+const resolveProxyTimeoutMs = (value) => {
+    if (value === undefined || value === null || value === '') {
+        return DEFAULT_PROXY_TIMEOUT_MS;
+    }
+    const parsed = Number(value);
+    const integerMs = Math.floor(parsed);
+    return Number.isFinite(parsed) && integerMs > 0 ? integerMs : DEFAULT_PROXY_TIMEOUT_MS;
+};
+
+const isProxyTimeoutError = (rawError) => {
+    const err = rawError?.error || rawError;
+    const cause = err?.cause;
+    return Boolean(
+        err?.statusCode === 504 ||
+            cause?.statusCode === 504 ||
+            PROXY_TIMEOUT_ERROR_CODES.has(err?.code) ||
+            PROXY_TIMEOUT_ERROR_CODES.has(cause?.code)
+    );
+};
+
 const DEFAULT_ALLOWED_ORIGINS = [
     'http://localhost:5173',
     'http://localhost:4173',
@@ -43,7 +77,18 @@ const getTrustProxy = (value) => {
         return value ?? false;
     }
 
-    const trustedProxies = value
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'false') {
+        return false;
+    }
+    if (trimmed.toLowerCase() === 'true') {
+        return true;
+    }
+    if (/^\d+$/.test(trimmed)) {
+        return Number.parseInt(trimmed, 10);
+    }
+
+    const trustedProxies = trimmed
         .split(',')
         .map((proxyAddress) => proxyAddress.trim())
         .filter(Boolean);
@@ -161,6 +206,7 @@ const esUsuarioCoordinador = (user) => {
         return (
             perms.includes('COORDINADOR') ||
             perms.includes('ordenes:asignar') ||
+            perms.includes('incidencias:clasificar_prioridad') ||
             perms.includes('usuarios:gestionar')
         );
     }
@@ -433,7 +479,27 @@ const buildGateway = (options = {}) => {
         });
     });
 
+    const proxyTimeoutMs = resolveProxyTimeoutMs(
+        options.proxyTimeoutMs ?? process.env.GATEWAY_PROXY_TIMEOUT_MS
+    );
+    fastify.proxyTimeoutMs = proxyTimeoutMs;
+
+    const formatTimeoutLabel = (ms) => (ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`);
+
     const handleProxyError = (reply, error) => {
+        if (isProxyTimeoutError(error)) {
+            fastify.log.warn(
+                { err: error?.error || error, timeoutMs: proxyTimeoutMs },
+                'Tiempo de espera agotado al esperar respuesta del microservicio de destino'
+            );
+            reply.code(504).send({
+                statusCode: 504,
+                error: 'Gateway Timeout',
+                message: `El microservicio de destino excedió el tiempo máximo de respuesta (${formatTimeoutLabel(proxyTimeoutMs)}).`,
+            });
+            return;
+        }
+
         fastify.log.error(error, 'Fallo al conectar con el microservicio de destino');
         reply.code(502).send({
             error: 'Bad Gateway',
@@ -441,71 +507,87 @@ const buildGateway = (options = {}) => {
         });
     };
 
+    const registerServiceProxy = (proxyConfig) =>
+        fastify.register(proxy, {
+            undici: {
+                connectTimeout: proxyTimeoutMs,
+                headersTimeout: proxyTimeoutMs,
+                bodyTimeout: proxyTimeoutMs,
+            },
+            destroyAgent: true,
+            ...proxyConfig,
+            replyOptions: {
+                timeout: proxyTimeoutMs,
+                onError: handleProxyError,
+                ...(proxyConfig.replyOptions || {}),
+            },
+        });
+
     fastify.register(fastifyCors, {
         origin: true,
         credentials: true,
         maxAge: 600,
-        exposedHeaders: ['Content-Disposition', 'X-Kill-Switch'],
+        exposedHeaders: [
+            'Content-Disposition',
+            'X-Kill-Switch',
+            'Retry-After',
+            'X-RateLimit-Limit',
+            'X-RateLimit-Remaining',
+            'X-RateLimit-Reset',
+        ],
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.activosUrl || process.env.MS_ACTIVOS_URL || 'http://localhost:3003',
         prefix: '/api/v1/activos',
         rewritePrefix: '/api/v1/activos',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.activosUrl || process.env.MS_ACTIVOS_URL || 'http://localhost:3003',
         prefix: '/api/v1/mantenimientos',
         rewritePrefix: '/api/v1/mantenimientos',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/incidencias',
         rewritePrefix: '/api/v1/incidencias',
-        replyOptions: { onError: handleProxyError }
     });
 
     // TAL-128: Proxy transparente para estadísticas de incidencias (MTTR e indicadores)
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/estadisticas',
         rewritePrefix: '/api/v1/estadisticas',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/ordenes-trabajo',
         rewritePrefix: '/api/v1/ordenes-trabajo',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/estados-incidencia',
         rewritePrefix: '/api/v1/estados-incidencia',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/tipos-evidencia',
         rewritePrefix: '/api/v1/tipos-evidencia',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002',
         prefix: '/api/v1/sincronizacion',
         rewritePrefix: '/api/v1/sincronizacion',
-        replyOptions: { onError: handleProxyError }
     });
 
     const authUrl = options.authUrl || process.env.MS_AUTH_URL || 'http://localhost:3001';
+    const loginRoutes = ['/login', '/login/', '/inicio-sesion', '/inicio-sesion/'];
     const loginRateLimitConfig = {
         max: 5,
         timeWindow: 15 * 60 * 1000,
@@ -514,56 +596,50 @@ const buildGateway = (options = {}) => {
         errorResponseBuilder: buildRateLimitErrorResponse,
     };
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/auth',
-        routes: ['/login'],
+        routes: loginRoutes,
         httpMethods: ['POST'],
         rewritePrefix: '/auth',
         config: {
             rateLimit: loginRateLimitConfig,
         },
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/auth',
         rewritePrefix: '/auth',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/autenticacion',
-        routes: ['/inicio-sesion'],
+        routes: loginRoutes,
         httpMethods: ['POST'],
         rewritePrefix: '/autenticacion',
         config: {
             rateLimit: loginRateLimitConfig,
         },
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/autenticacion',
         rewritePrefix: '/autenticacion',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: authUrl,
         prefix: '/api/v1/usuarios',
         rewritePrefix: '/auth/usuarios',
-        replyOptions: { onError: handleProxyError }
     });
 
-    fastify.register(proxy, {
+    registerServiceProxy({
         upstream: options.notificacionesUrl || process.env.MS_NOTIFICACIONES_URL || 'http://127.0.0.1:3004',
         prefix: '/api/v1/notificaciones',
         rewritePrefix: '/notificar',
-        replyOptions: { onError: handleProxyError }
     });
 
     // TAL-2: Configuración de Socket.io sobre el servidor HTTP nativo de Fastify
@@ -663,6 +739,23 @@ const buildGateway = (options = {}) => {
             },
         });
 
+        // Al conectar o reconectar el puente con ms-incidencias, garantiza la suscripción base y re-sincroniza salas dinámicas activas.
+        upstreamSocket.on('connect', () => {
+            const salasPuente = new Set(['incidencias', 'coordinadores']);
+            const roomsMap = io.sockets?.adapter?.rooms;
+            if (roomsMap && typeof roomsMap.keys === 'function') {
+                for (const roomName of roomsMap.keys()) {
+                    if (
+                        typeof roomName === 'string' &&
+                        (roomName.startsWith('incidencia_') || roomName.startsWith('edificio_'))
+                    ) {
+                        salasPuente.add(roomName);
+                    }
+                }
+            }
+            upstreamSocket.emit('join_room', { rooms: Array.from(salasPuente) });
+        });
+
         // Renueva el JWT del puente antes de los 15 minutos sin interrumpir la conexión hacia ms-incidencias.
         bridgeReauthTimer = setInterval(() => {
             if (upstreamSocket?.connected) {
@@ -677,21 +770,34 @@ const buildGateway = (options = {}) => {
         const eventosActualizadasRecientes = new Set();
         const emitirIncidenciaActualizadaBridge = (payload) => {
             const id = payload?.id_incidencia || payload?.id;
-            const subTipo =
-                payload?.accion ||
-                payload?.tipo_cambio ||
-                (payload?.cambio_prioridad ? `prio_${payload?.prioridad}` : null) ||
-                payload?.nuevo_estado ||
-                payload?.estado ||
-                payload?.prioridad ||
-                '';
+            const esCambioPrioridad = Boolean(
+                payload?.cambio_prioridad === true ||
+                    payload?.accion === 'CAMBIO_PRIORIDAD' ||
+                    payload?.tipo_cambio === 'CAMBIO_PRIORIDAD'
+            );
+            const esAsignacionOrden = Boolean(
+                payload?.tipo_evento === 'ASIGNACION_ORDEN' ||
+                    payload?.accion === 'ASIGNACION' ||
+                    payload?.accion === 'REASIGNACION' ||
+                    payload?.id_orden
+            );
+            const subTipo = esCambioPrioridad
+                ? `prio_${String(payload?.prioridad || '').trim().toLowerCase()}`
+                : esAsignacionOrden
+                  ? `orden_${payload?.es_reasignacion || payload?.accion === 'REASIGNACION' ? 'reasig' : 'asig'}_${payload?.id_orden || ''}_${payload?.id_tecnico || payload?.usuario_responsable || ''}`
+                  : payload?.accion ||
+                    payload?.tipo_cambio ||
+                    payload?.nuevo_estado ||
+                    payload?.estado ||
+                    payload?.prioridad ||
+                    '';
             const clave = id ? `act:${id}:${subTipo}` : null;
             if (clave) {
                 if (eventosActualizadasRecientes.has(clave)) {
                     return;
                 }
                 eventosActualizadasRecientes.add(clave);
-                setTimeout(() => eventosActualizadasRecientes.delete(clave), 3000);
+                setTimeout(() => eventosActualizadasRecientes.delete(clave), 3000).unref();
             }
 
             let emisores = io.to('incidencias').to('coordinadores');
@@ -715,11 +821,15 @@ const buildGateway = (options = {}) => {
                     return;
                 }
                 eventosNuevasRecientes.add(clave);
-                setTimeout(() => eventosNuevasRecientes.delete(clave), 3000);
+                setTimeout(() => eventosNuevasRecientes.delete(clave), 3000).unref();
             }
 
-            io.to('incidencias').to('coordinadores').emit('nueva_incidencia', payload);
-            io.to('incidencias').to('coordinadores').emit('nueva-incidencia', payload);
+            let emisoresNueva = io.to('incidencias').to('coordinadores');
+            if (payload?.id_edificio) {
+                emisoresNueva = emisoresNueva.to(`edificio_${payload.id_edificio}`);
+            }
+            emisoresNueva.emit('nueva_incidencia', payload);
+            emisoresNueva.emit('nueva-incidencia', payload);
         };
 
         upstreamSocket.on('nueva-incidencia', emitirNuevaIncidenciaBridge);
@@ -800,11 +910,12 @@ const buildGateway = (options = {}) => {
                 }
             }
 
+            const activeUser = socket.data.user || user;
             const salasUnidas = [];
             const salasDenegadas = [];
 
             for (const candidate of solicitadas) {
-                if (esSalaAutorizadaPBAC(candidate, user)) {
+                if (esSalaAutorizadaPBAC(candidate, activeUser)) {
                     socket.join(candidate);
                     salasUnidas.push(candidate);
                 } else {
@@ -812,8 +923,11 @@ const buildGateway = (options = {}) => {
                 }
             }
 
-            if (salasUnidas.length > 0) {
-                upstreamSocket?.emit('join_room', { rooms: salasUnidas });
+            const salasDinamicasBridge = salasUnidas.filter(
+                (roomName) => roomName.startsWith('incidencia_') || roomName.startsWith('edificio_')
+            );
+            if (salasDinamicasBridge.length > 0) {
+                upstreamSocket?.emit('join_room', { rooms: salasDinamicasBridge });
             }
 
             const response = {
@@ -831,7 +945,12 @@ const buildGateway = (options = {}) => {
             const room = typeof data === 'string' ? data.trim() : String(data?.room || data?.sala || '').trim();
             if (room) {
                 socket.leave(room);
-                upstreamSocket?.emit('leave_room', { room });
+                // El puente jamás abandona salas base (coordinadores/incidencias/rol_*) ni salas dinámicas con otros clientes activos.
+                const esSalaDinamica = room.startsWith('incidencia_') || room.startsWith('edificio_');
+                const clientesRestantes = io.sockets?.adapter?.rooms?.get(room)?.size ?? 0;
+                if (esSalaDinamica && clientesRestantes === 0) {
+                    upstreamSocket?.emit('leave_room', { room });
+                }
                 const response = { status: 'left', room };
                 if (typeof ack === 'function') {
                     ack(response);
@@ -930,6 +1049,22 @@ const buildGateway = (options = {}) => {
                     iat: newPayload.iat,
                 };
                 socket.data.user = updatedUser;
+                // Reevaluar salas activas tras reauth para expulsar de inmediato salas revocadas (PBAC)
+                for (const activeRoom of Array.from(socket.rooms || [])) {
+                    if (activeRoom === socket.id) continue;
+                    if (!esSalaAutorizadaPBAC(activeRoom, updatedUser)) {
+                        socket.leave(activeRoom);
+                    }
+                }
+                if (tieneAccesoLecturaIncidencias(updatedUser)) {
+                    socket.join('incidencias');
+                }
+                if (esUsuarioCoordinador(updatedUser)) {
+                    socket.join('coordinadores');
+                }
+                if (updatedUser.rol) {
+                    socket.join(`rol_${updatedUser.rol}`);
+                }
                 programarTimersExpiracion(updatedUser);
                 if (typeof ack === 'function') {
                     ack({ ok: true, exp: updatedUser.exp });
@@ -1022,4 +1157,11 @@ if (require.main === module) {
     start();
 }
 
-module.exports = { buildGateway, start, getAllowedOrigins, DEFAULT_ALLOWED_ORIGINS };
+module.exports = {
+    buildGateway,
+    start,
+    getAllowedOrigins,
+    DEFAULT_ALLOWED_ORIGINS,
+    DEFAULT_PROXY_TIMEOUT_MS,
+    resolveProxyTimeoutMs,
+};
