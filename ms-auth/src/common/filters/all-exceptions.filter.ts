@@ -46,12 +46,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
       );
     }
 
-    // JSON estandarizado para la respuesta del cliente (TAL-35)
+    const mensajeNormalizado = Array.isArray(errorMessage)
+      ? errorMessage.join('; ')
+      : String(errorMessage);
+
+    // JSON estandarizado conforme al esquema Error de openapi.yaml (TAL-35 / TAL-199)
     const responseBody = {
       statusCode: httpStatus,
+      mensaje: mensajeNormalizado,
+      message: errorMessage,
       timestamp: new Date().toISOString(),
       path: httpAdapter.getRequestUrl(ctx.getRequest()),
-      message: errorMessage,
     };
 
     httpAdapter.reply(ctx.getResponse(), responseBody, httpStatus);

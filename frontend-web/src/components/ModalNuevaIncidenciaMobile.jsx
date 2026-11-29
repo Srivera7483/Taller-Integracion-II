@@ -18,7 +18,8 @@ import {
   FiFileText
 } from 'react-icons/fi';
 import { useToast } from '../context/ToastContext';
-import { createIncidencia, saveIncidencia } from '../services/incidenciasService';
+import { createIncidencia } from '../services/incidenciasService';
+import { getUsuarioActual } from '../services/authService';
 import api from '../services/api';
 import { isKillSwitchError } from '../services/killSwitchService';
 import { useDraftState, clearDrafts } from '../hooks/useDraftState';
@@ -37,26 +38,17 @@ const CATEGORIAS_RAPIDAS = [
   { id: 'otro', nombre: 'Otro', icon: FiHelpCircle, desc: 'Otra anomalía' },
 ];
 
-// Activos sugeridos institucionales UCT para selección con 1 tap
-const ACTIVOS_FRECUENTES_BASE = [
-  { id: 'UCT-PRJ-01', etiqueta: 'Proyector Epson' },
-  { id: 'UCT-PC-01', etiqueta: 'Dell OptiPlex' },
-  { id: 'UCT-SW-01', etiqueta: 'Switch Cisco' },
-  { id: 'UCT-PRJ-03', etiqueta: 'ViewSonic Auditorio' },
-  { id: 'UCT-PC-06', etiqueta: 'HP ProDesk' },
-];
-
-/**
- * Modal con Formulario Simplificado de "Nueva Incidencia" adaptado para Celulares.
- * - Flujo ergonómico con controles táctiles grandes (chips).
- * - Selección rápida de activos y categorías sin teclear en exceso.
- * - Captura o carga de foto con previsualización inmediata y validación de 5MB.
- * - Enlace directo para abrir la vista completa de creación si se requiere.
- */
 const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const fileInputRef = useRef(null);
+  const usuarioSesion = getUsuarioActual();
+  const esRolTecnico =
+    String(usuarioSesion?.rol || usuarioSesion?.role || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase() === 'TECNICO';
 
   // Estados del formulario simplificado (TAL-188: borradores locales)
   const [titulo, setTitulo] = useDraftState('incidencia-mobile', 'titulo', '');
@@ -74,7 +66,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errores, setErrores] = useState({});
   const [tocado, setTocado] = useState({});
-  const [activosFrecuentes, setActivosFrecuentes] = useState(ACTIVOS_FRECUENTES_BASE);
+  const [activosFrecuentes, setActivosFrecuentes] = useState([]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -270,26 +262,30 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
       ubicacion.trim() ? ` [Ubicación: ${ubicacion.trim()}]` : ''
     }\n${descripcion.trim()}`;
 
-    // Resolver ID si es un código conocido
+    // Resolver UUID real del activo contra ms-activos
     let resolvedActivoId = idActivo.trim();
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(resolvedActivoId);
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    let isUuid = uuidRegex.test(resolvedActivoId);
 
     if (!isUuid) {
       try {
         const qrResp = await api.get(`/activos/validar-qr?codigoQr=${encodeURIComponent(resolvedActivoId)}`);
-        if (qrResp.data?.valido && qrResp.data?.activo?.id) {
+        if (qrResp.data?.valido && qrResp.data?.activo?.id && uuidRegex.test(qrResp.data.activo.id)) {
           resolvedActivoId = qrResp.data.activo.id;
+          isUuid = true;
         }
       } catch {
-        const mapaConocido = {
-          'ACT-2026-0001': 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-          'ACT-2026-0002': '550e8400-e29b-41d4-a716-446655440000',
-          'ACT-2026-0003': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-        };
-        if (mapaConocido[resolvedActivoId.toUpperCase()]) {
-          resolvedActivoId = mapaConocido[resolvedActivoId.toUpperCase()];
-        }
+        // Manejado a continuación al verificar UUID real
       }
+    }
+
+    if (!isUuid) {
+      showToast(
+        `El ID "${idActivo}" no corresponde a ningún activo registrado. Verifícalo e inténtalo de nuevo.`,
+        'error'
+      );
+      setIsSubmitting(false);
+      return;
     }
 
     const payloadApi = {
@@ -299,62 +295,59 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
     };
 
     let idGenerado = null;
-    const urlsEvidencias = [];
 
     try {
       const resp = await createIncidencia(payloadApi);
-      idGenerado = resp?.id_incidencia || resp?.id;
+      idGenerado = resp?.id_incidencia || resp?.id || null;
+      if (!idGenerado) {
+        throw new Error('El servidor no devolvió el identificador de la incidencia creada.');
+      }
     } catch (err) {
       // TAL-188: con Kill Switch activo se conserva el borrador y no se guarda nada local
       if (isKillSwitchError(err)) {
         setIsSubmitting(false);
         return;
       }
-      // Continuar con fallback local
+      const mensajeError = Array.isArray(err.response?.data?.message)
+        ? err.response.data.message.join(', ')
+        : err.response?.data?.mensaje ||
+          err.response?.data?.message ||
+          err.message ||
+          'No fue posible registrar la incidencia en el servidor.';
+      showToast(mensajeError, 'error');
+      setIsSubmitting(false);
+      return;
     }
 
-    // Subir todas las evidencias adjuntas (máx. 5)
-    if (idGenerado && evidenciasAdjuntas.length > 0) {
+    // Subir evidencias adjuntas reales (máx. 5) solo si el usuario no es técnico
+    let fallosSubida = 0;
+    if (!esRolTecnico && idGenerado && evidenciasAdjuntas.length > 0) {
       for (const item of evidenciasAdjuntas.slice(0, MAX_EVIDENCIAS)) {
         if (!item.file || item.file.size > MAX_FILE_SIZE_BYTES) continue;
         try {
           const formData = new FormData();
           formData.append('file', item.file);
           formData.append('id_tipo_evidencia', '1');
-          const uploadResp = await api.post(`/incidencias/${idGenerado}/evidencias/upload`, formData, {
+          await api.post(`/incidencias/${idGenerado}/evidencias/upload`, formData, {
             headers: { 'Content-Type': 'multipart/form-data' },
           });
-          const urlSubida = uploadResp.data?.url_evidencia || uploadResp.data?.url_cloudinary;
-          if (urlSubida) urlsEvidencias.push(urlSubida);
         } catch {
-          // Fallback controlado
+          fallosSubida++;
         }
+      }
+      if (fallosSubida > 0) {
+        showToast(
+          `Incidencia creada, pero ${fallosSubida} evidencia(s) fotográfica(s) no pudieron subirse.`,
+          'warning'
+        );
       }
     }
 
-    const nuevaIncidenciaLocal = {
-      id: idGenerado || `INC-${Date.now().toString().slice(-4)}`,
-      titulo: titulo.trim(),
-      id_activo: resolvedActivoId,
-      descripcion: descripcionCompleta,
-      categoria,
-      ubicacion: ubicacion.trim(),
-      estado: 'Pendiente',
-      fecha: new Date().toISOString(),
-      evidencias:
-        urlsEvidencias.length > 0
-          ? urlsEvidencias
-          : evidenciasAdjuntas.map((item) => item.previewUrl).filter(Boolean),
-      imagenAdjuntaNombre: evidenciasAdjuntas[0]?.name || null,
-    };
-
-    // Guardar en cookies / almacenamiento local y emitir evento
-    saveIncidencia(nuevaIncidenciaLocal);
     clearDrafts('incidencia-mobile'); // Envío exitoso: el borrador ya no es necesario
     window.dispatchEvent(new Event('incidencia-creada'));
 
     setIsSubmitting(false);
-    showToast(`¡Incidencia ${nuevaIncidenciaLocal.id} registrada con éxito!`, 'success');
+    showToast(`¡Incidencia ${idGenerado} registrada con éxito!`, 'success');
     onClose();
   };
 
@@ -421,7 +414,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
               Título de la Falla <span className="text-red-500">*</span>
             </label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-600">
                 <FiFileText className="w-4 h-4" />
               </div>
               <input
@@ -454,7 +447,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
               Activo Afectado <span className="text-red-500">*</span>
             </label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-600">
                 <FiBox className="w-4 h-4" />
               </div>
               <input
@@ -595,72 +588,82 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="block text-xs font-bold text-gray-700 uppercase tracking-wider">
-                Fotos o Evidencias <span className="text-gray-600 text-[10px] lowercase">(máx. {MAX_EVIDENCIAS}, 5MB c/u)</span>
+                Evidencias Fotográficas <span className="text-gray-600 text-[10px] lowercase">(máx. {MAX_EVIDENCIAS}, 5MB c/u)</span>
               </span>
-              <span className="text-[11px] font-semibold text-gray-600 font-mono">
-                {evidenciasAdjuntas.length}/{MAX_EVIDENCIAS}
-              </span>
+              {!esRolTecnico && (
+                <span className="text-[11px] font-semibold text-gray-600 font-mono">
+                  {evidenciasAdjuntas.length}/{MAX_EVIDENCIAS}
+                </span>
+              )}
             </div>
 
-            {evidenciasAdjuntas.length > 0 && (
-              <div className="space-y-2">
-                {evidenciasAdjuntas.map((item) => (
-                  <div
-                    key={item.id}
-                    className="relative rounded-lg border border-gray-200 p-2 flex items-center gap-3 bg-gray-50"
-                  >
-                    <img
-                      src={item.previewUrl}
-                      alt={item.name}
-                      className="w-12 h-12 object-cover rounded-md border border-gray-300 flex-shrink-0"
+            {esRolTecnico ? (
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                Como técnico, solo puedes añadir evidencias a incidencias que estén asignadas a tu usuario.
+              </p>
+            ) : (
+              <>
+                {evidenciasAdjuntas.length > 0 && (
+                  <div className="space-y-2">
+                    {evidenciasAdjuntas.map((item) => (
+                      <div
+                        key={item.id}
+                        className="relative rounded-lg border border-gray-200 p-2 flex items-center gap-3 bg-gray-50"
+                      >
+                        <img
+                          src={item.previewUrl}
+                          alt={item.name}
+                          className="w-12 h-12 object-cover rounded-md border border-gray-300 flex-shrink-0"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-medium text-gray-800 truncate">{item.name}</p>
+                          <p className="text-[11px] text-gray-600">
+                            {item.size ? `${(item.size / (1024 * 1024)).toFixed(2)} MB` : 'Listo para enviar'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleEliminarFoto(item.id)}
+                          className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                          title="Eliminar foto"
+                          aria-label={`Eliminar ${item.name}`}
+                        >
+                          <FiTrash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* El botón para agregar fotos se oculta automáticamente al llegar a 5 */}
+                {evidenciasAdjuntas.length < MAX_EVIDENCIAS && (
+                  <div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      id="mobile-file-input"
+                      accept="image/*"
+                      multiple
+                      onChange={handleFileChange}
+                      disabled={isSubmitting}
+                      className="hidden"
                     />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-gray-800 truncate">{item.name}</p>
-                      <p className="text-[11px] text-gray-400">
-                        {item.size ? `${(item.size / (1024 * 1024)).toFixed(2)} MB` : 'Listo para enviar'}
-                      </p>
-                    </div>
                     <button
                       type="button"
-                      onClick={() => handleEliminarFoto(item.id)}
-                      className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                      title="Eliminar foto"
-                      aria-label={`Eliminar ${item.name}`}
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isSubmitting}
+                      className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-dashed border-gray-300 hover:border-primary bg-gray-50/50 hover:bg-primary-50/40 text-gray-600 hover:text-primary transition-all cursor-pointer min-h-[44px]"
                     >
-                      <FiTrash2 className="w-4 h-4" />
+                      <FiCamera className="w-4 h-4" />
+                      <span className="text-xs font-semibold">
+                        {evidenciasAdjuntas.length === 0
+                          ? 'Tomar foto o subir capturas'
+                          : `Agregar otra foto (${MAX_EVIDENCIAS - evidenciasAdjuntas.length} disp.)`}
+                      </span>
                     </button>
                   </div>
-                ))}
-              </div>
-            )}
-
-            {/* El botón para agregar fotos se oculta automáticamente al llegar a 5 */}
-            {evidenciasAdjuntas.length < MAX_EVIDENCIAS && (
-              <div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  id="mobile-file-input"
-                  accept="image/*"
-                  multiple
-                  onChange={handleFileChange}
-                  disabled={isSubmitting}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isSubmitting}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-dashed border-gray-300 hover:border-primary bg-gray-50/50 hover:bg-primary-50/40 text-gray-600 hover:text-primary transition-all cursor-pointer min-h-[44px]"
-                >
-                  <FiCamera className="w-4 h-4" />
-                  <span className="text-xs font-semibold">
-                    {evidenciasAdjuntas.length === 0
-                      ? 'Tomar foto o subir capturas'
-                      : `Agregar otra foto (${MAX_EVIDENCIAS - evidenciasAdjuntas.length} disp.)`}
-                  </span>
-                </button>
-              </div>
+                )}
+              </>
             )}
           </div>
 

@@ -7,6 +7,9 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     incidencias: { findUnique: jest.fn() },
     estadoIncidencia: { findUnique: jest.fn() },
     historialEstados: { findFirst: jest.fn(), create: jest.fn() },
+    ordenTrabajo: { findFirst: jest.fn() },
+    tipoEvidencia: { findUnique: jest.fn() },
+    evidencia: { create: jest.fn() },
   };
 
   const prismaMock = {
@@ -85,5 +88,74 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     expect(resultado.statusCode).toBe(200);
     expect(resultado.resumen).toEqual({ total: 1, exitosos: 1, errores: 0 });
     expect(txMock.historialEstados.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('impide que un tecnico suba evidencias via sincronizacion en lote a incidencias no asignadas a el', async () => {
+    txMock.ordenTrabajo.findFirst.mockResolvedValue({
+      id_orden: 'ord-otro',
+      id_tecnico: 'tec-otro',
+    });
+
+    const resultado = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-ev-1',
+          tipo: 'subir_evidencia',
+          payload: {
+            id_incidencia: 'inc-1',
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/foto.jpg',
+          },
+          timestamp_local: '2026-11-25T15:00:00.000Z',
+        },
+      ],
+      {
+        sub: 'tec-1',
+        rol: 'TECNICO',
+        permissions: ['evidencias:subir'],
+      },
+    );
+
+    expect(resultado.statusCode).toBe(207);
+    expect(resultado.resumen).toEqual({ total: 1, exitosos: 0, errores: 1 });
+    expect(resultado.detalle[0].estado).toBe('ERROR');
+    expect(resultado.detalle[0].motivo).toContain('no está asignada a tu usuario');
+    expect(txMock.evidencia.create).not.toHaveBeenCalled();
+  });
+
+  it('permite que el tecnico asignado suba evidencias via sincronizacion en lote', async () => {
+    txMock.ordenTrabajo.findFirst.mockResolvedValue({
+      id_orden: 'ord-propia',
+      id_tecnico: 'tec-1',
+    });
+    txMock.tipoEvidencia.findUnique.mockResolvedValue({
+      id_tipo_evidencia: 1,
+      nombre_tipo: 'Imagen',
+    });
+    txMock.evidencia.create.mockResolvedValue({ id_evidencia: 'ev-100' });
+
+    const resultado = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-ev-2',
+          tipo: 'subir_evidencia',
+          payload: {
+            id_incidencia: 'inc-1',
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/foto.jpg',
+          },
+          timestamp_local: '2026-11-25T15:00:00.000Z',
+        },
+      ],
+      {
+        sub: 'tec-1',
+        rol: 'TECNICO',
+        permissions: ['evidencias:subir'],
+      },
+    );
+
+    expect(resultado.statusCode).toBe(200);
+    expect(resultado.resumen).toEqual({ total: 1, exitosos: 1, errores: 0 });
+    expect(resultado.detalle[0].recurso_id).toBe('ev-100');
   });
 });

@@ -17,6 +17,7 @@ import {
   FiUserCheck
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
+import SkeletonCard from '../components/SkeletonCard';
 import api from '../services/api';
 import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
 import ModalPrevisualizadorImagen from '../components/ModalPrevisualizadorImagen';
@@ -82,7 +83,7 @@ const TarjetaEvidenciaCloudinary = ({ url, nombre, onAmpliar }) => {
                 Procesando...
               </span>
               <p className="text-[11px] text-slate-300">
-                Cargando imagen desde Cloudinary
+                Cargando evidencia fotográfica
               </p>
             </div>
             <div className="w-3/4 bg-slate-800 rounded-full h-1.5 overflow-hidden">
@@ -108,7 +109,7 @@ const TarjetaEvidenciaCloudinary = ({ url, nombre, onAmpliar }) => {
         ) : (
           <div className="p-4 text-center text-xs text-red-400 flex flex-col items-center gap-1.5">
             <FiAlertCircle className="w-5 h-5 text-red-400" />
-            <span>No se pudo cargar la imagen de Cloudinary</span>
+            <span>No se pudo cargar la evidencia fotográfica</span>
           </div>
         )}
 
@@ -128,11 +129,8 @@ const TarjetaEvidenciaCloudinary = ({ url, nombre, onAmpliar }) => {
       <div className="flex-1 space-y-2 text-center md:text-left min-w-0">
         <div className="flex items-center justify-center md:justify-start gap-2 flex-wrap">
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-primary-50 text-primary border border-primary-200">
-            <FiImage className="w-3.5 h-3.5" />
+            <FiImage className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Evidencia Fotográfica</span>
-          </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold bg-secondary-50 text-secondary-900 border border-secondary-200">
-            <FiUploadCloud className="w-3 h-3" /> Cloudinary CDN
           </span>
           <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
             Activo Verificado
@@ -175,6 +173,12 @@ const DetalleIncidencia = () => {
   const [imagenModal, setImagenModal] = useState({ url: null, nombre: null });
 
   const usuarioSesion = getUsuarioActual();
+  const rolUsuarioNorm = String(usuarioSesion?.rol || usuarioSesion?.role || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  const esRolTecnico = rolUsuarioNorm === 'TECNICO';
   const nombreSesionCompleto =
     `${usuarioSesion?.nombre || ''} ${usuarioSesion?.apellido || ''}`.trim() ||
     usuarioSesion?.nombre ||
@@ -420,6 +424,29 @@ const DetalleIncidencia = () => {
   const MAX_EVIDENCIAS = 5;
 
   const handleEvidenciaSubidaDesdeDetalle = async (evidenciaPayload) => {
+    const idUsuarioActual =
+      usuarioSesion?.id_usuario || usuarioSesion?.id || usuarioSesion?.userId || null;
+    const idTecnicoActualIncidencia =
+      incidencia?.id_tecnico_asignado ||
+      incidencia?.id_tecnico ||
+      incidencia?.orden_trabajo?.id_tecnico ||
+      incidencia?.ordenes_trabajo?.[0]?.id_tecnico ||
+      null;
+    const asignadaAlTecnicoActual = Boolean(
+      idUsuarioActual &&
+        idTecnicoActualIncidencia &&
+        String(idTecnicoActualIncidencia).toLowerCase() === String(idUsuarioActual).toLowerCase()
+    );
+
+    if (esRolTecnico && !asignadaAlTecnicoActual) {
+      showToast(
+        'Acceso denegado: Solo puedes añadir evidencias a incidencias que estén asignadas a tu usuario.',
+        'error'
+      );
+      setMostrarSubidorNuevo(false);
+      return;
+    }
+
     const cantidadActual = Array.isArray(incidencia?.evidencias) ? incidencia.evidencias.length : 0;
     if (cantidadActual >= MAX_EVIDENCIAS) {
       showToast(`Esta incidencia ya alcanzó el máximo de ${MAX_EVIDENCIAS} evidencias.`, 'warning');
@@ -442,34 +469,34 @@ const DetalleIncidencia = () => {
         const urlParam =
           typeof evidenciaPayload === 'string'
             ? evidenciaPayload
-            : (evidenciaPayload?.previewUrl || evidenciaPayload?.cloudinaryResult?.url);
+            : evidenciaPayload?.cloudinaryResult?.url || null;
 
         if (urlParam) {
           const uploadResp = await api.post(`/incidencias/${idIncidencia}/evidencias`, {
             id_tipo_evidencia: 1,
             url_evidencia: urlParam,
           });
-          urlSubida = uploadResp.data?.url_cloudinary || uploadResp.data?.url_evidencia || urlParam;
+          urlSubida = uploadResp.data?.url_cloudinary || uploadResp.data?.url_evidencia;
         }
       }
 
-      const urlFinal =
-        urlSubida ||
-        (typeof evidenciaPayload === 'string' ? evidenciaPayload : evidenciaPayload?.previewUrl);
-
-      if (urlFinal) {
-        setIncidencia((prev) => ({
-          ...prev,
-          evidencias: [...(prev.evidencias || []), urlFinal],
-        }));
-        showToast('Evidencia fotográfica guardada en Cloudinary exitosamente', 'success');
+      if (!urlSubida) {
+        throw new Error('El servidor no devolvió una URL persistida para la evidencia.');
       }
+
+      setIncidencia((prev) => ({
+        ...prev,
+        evidencias: [...(prev.evidencias || []), urlSubida],
+      }));
+      showToast('Evidencia fotográfica guardada exitosamente', 'success');
     } catch (err) {
       const msg =
         err.response?.data?.mensaje ||
         err.response?.data?.message ||
+        err.message ||
         'Error al guardar la evidencia fotográfica.';
       showToast(msg, 'error');
+      throw err;
     } finally {
       setMostrarSubidorNuevo(false);
     }
@@ -481,22 +508,10 @@ const DetalleIncidencia = () => {
 
   if (loading) {
     return (
-      <div role="status" aria-label="Cargando detalles de la incidencia..." className="max-w-4xl mx-auto space-y-6">
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 space-y-4">
-          <div className="flex justify-between items-start gap-4">
-            <div className="space-y-2 flex-1">
-              <div className="h-6 w-2/5 rounded bg-gray-200 skeleton-shimmer animate-pulse" />
-              <div className="h-4 w-1/4 rounded bg-gray-200/80 skeleton-shimmer animate-pulse" />
-            </div>
-            <div className="h-7 w-28 rounded-full bg-gray-200 skeleton-shimmer animate-pulse" />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-gray-100">
-            <div className="h-16 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
-            <div className="h-16 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
-            <div className="h-16 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
-          </div>
-        </div>
-      </div>
+      <SkeletonCard
+        tipo="detalle"
+        etiquetaCarga="Cargando detalles de la incidencia..."
+      />
     );
   }
 
@@ -536,8 +551,12 @@ const DetalleIncidencia = () => {
       nombreAsignado.includes(nombreUsuarioSesion) ||
       nombreUsuarioSesion.includes(nombreAsignado));
 
-  const esTecnicoAsignado = coincidePorIdTecnico || coincidePorNombreSesion;
+  const esTecnicoAsignado = Boolean(
+    idTecnicoVigente && (idUsuarioSesion ? coincidePorIdTecnico : coincidePorNombreSesion)
+  );
   const puedeOperarResolucion = puedeResolver && esTecnicoAsignado;
+  const puedeSubirEvidenciaEnIncidencia =
+    puedeSubirEvidencia && (!esRolTecnico || esTecnicoAsignado);
 
   const evidencias = Array.isArray(incidencia.evidencias) ? incidencia.evidencias : [];
   const historialAsignaciones = Array.isArray(incidencia.historial_asignaciones)
@@ -545,7 +564,7 @@ const DetalleIncidencia = () => {
     : [];
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
       {/* Navegación */}
       <nav aria-label="Ruta de navegación" className="flex items-center gap-2 text-sm text-gray-600">
         <Link to="/dashboard" className="hover:text-blue-700 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Inicio</Link>
@@ -741,7 +760,7 @@ const DetalleIncidencia = () => {
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-gray-100 pb-4">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-bold text-lg text-gray-900">Evidencia Fotográfica (Cloudinary)</h2>
+              <h2 className="font-bold text-lg text-gray-900">Evidencia Fotográfica</h2>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-gray-100 text-gray-700 border border-gray-200 font-mono">
                 {evidencias.length}/{MAX_EVIDENCIAS} fotos
               </span>
@@ -750,8 +769,8 @@ const DetalleIncidencia = () => {
               Imágenes adjuntadas para respaldo del fallo (máximo {MAX_EVIDENCIAS} fotos por incidencia).
             </p>
           </div>
-          {/* El botón de agregar foto se oculta automáticamente al alcanzar 5 evidencias */}
-          {puedeSubirEvidencia && evidencias.length < MAX_EVIDENCIAS && !mostrarSubidorNuevo && (
+          {/* El botón de agregar foto se oculta si no corresponde o al alcanzar 5 evidencias */}
+          {puedeSubirEvidenciaEnIncidencia && evidencias.length < MAX_EVIDENCIAS && !mostrarSubidorNuevo && (
             <button
               type="button"
               onClick={() => setMostrarSubidorNuevo(true)}
@@ -763,7 +782,13 @@ const DetalleIncidencia = () => {
           )}
         </div>
 
-        {puedeSubirEvidencia && evidencias.length < MAX_EVIDENCIAS && mostrarSubidorNuevo && (
+        {puedeSubirEvidencia && esRolTecnico && !esTecnicoAsignado && (
+          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            Solo el técnico asignado a esta incidencia puede añadir evidencias fotográficas.
+          </p>
+        )}
+
+        {puedeSubirEvidenciaEnIncidencia && evidencias.length < MAX_EVIDENCIAS && mostrarSubidorNuevo && (
           <div className="bg-slate-50 border border-primary-200 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-primary">Subir nueva evidencia para esta incidencia:</span>
@@ -809,16 +834,18 @@ const DetalleIncidencia = () => {
             <FiImage className="w-10 h-10 text-gray-300 mx-auto" />
             <p className="text-sm font-medium text-gray-700">Sin evidencias fotográficas adjuntas</p>
             <p className="text-xs text-gray-500 max-w-sm mx-auto">
-              Esta incidencia no incluyó fotos al momento de ser creada. Puedes adjuntar una prueba ahora.
+              {puedeSubirEvidenciaEnIncidencia
+                ? 'Esta incidencia no incluyó fotos al momento de ser creada. Puedes adjuntar una prueba ahora.'
+                : 'Esta incidencia no cuenta con evidencias fotográficas adjuntas.'}
             </p>
-            {puedeSubirEvidencia && (
+            {puedeSubirEvidenciaEnIncidencia && (
               <button
                 type="button"
                 onClick={() => setMostrarSubidorNuevo(true)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 mt-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
               >
                 <FiUploadCloud className="w-4 h-4" aria-hidden="true" />
-                <span>Subir Evidencia a Cloudinary</span>
+                <span>Subir Evidencia</span>
               </button>
             )}
           </div>
@@ -907,7 +934,7 @@ const DetalleIncidencia = () => {
                   type="button"
                   disabled={resolviendo}
                   onClick={() => void handleResolverDirecto()}
-                  className="w-full sm:w-auto px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                  className="btn-hover-primary w-full sm:w-auto px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                 >
                   <FiCheckCircle className="w-4 h-4" aria-hidden="true" />
                   <span>{resolviendo ? 'Resolviendo...' : 'Marcar como Resuelta'}</span>
@@ -915,7 +942,7 @@ const DetalleIncidencia = () => {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(true)}
-                  className="w-full sm:w-auto px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                  className="btn-hover-emerald w-full sm:w-auto px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                 >
                   <FiFileText className="w-4 h-4" aria-hidden="true" />
                   <span>Diagnóstico y Cierre</span>

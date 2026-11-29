@@ -9,6 +9,11 @@ import {
   calcularRetrasoReconexion,
   despacharEventoTipado,
   normalizarSolicitudSala,
+  aplicarTokenEnSocket,
+  renovarTokenCompartidoWs,
+  procesarTokenExpiradoWs,
+  procesarErrorConexionWs,
+  procesarCambioSesionWs,
   WS_EVENTS,
   WS_DEFAULT_BASE_DELAY_MS,
   WS_DEFAULT_MAX_DELAY_MS,
@@ -201,10 +206,215 @@ describe('TAL-186: Hook Personalizado useWebSocket y Gestión de Salas en React'
     assert.ok(hookSource.includes('ultimosEventos'));
   });
 
-  test('TAL-184 (CA-3): Escucha el aviso proactivo token_expirado, renueva el token y reconecta limpiamente', () => {
+  test('TAL-184 (CA-3): Coordina refresh único concurrente con fallback /auth/refresh y ejecuta reauth en caliente sin cortar socket', async () => {
     assert.equal(WS_EVENTS.TOKEN_EXPIRADO, 'token_expirado');
-    assert.ok(hookSource.includes('sock.on(WS_EVENTS.TOKEN_EXPIRADO'));
-    assert.ok(hookSource.includes('/api/v1/autenticacion/renovar-token'));
-    assert.ok(hookSource.includes('/api/v1/auth/refresh'));
+
+    const storageMap = new Map([['refreshToken', 'refresh-token-valido']]);
+    const mockStorage = {
+      getItem: (clave) => storageMap.get(clave) ?? null,
+      setItem: (clave, valor) => storageMap.set(clave, valor),
+    };
+    const eventosVentana = [];
+    const mockWindow = {
+      dispatchEvent: (evento) => eventosVentana.push(evento.type),
+    };
+
+    const llamadasFetch = [];
+    const mockFetch = async (urlSolicitada) => {
+      llamadasFetch.push(urlSolicitada);
+      if (urlSolicitada.endsWith('/api/v1/autenticacion/renovar-token')) {
+        return { ok: false, status: 404 };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          accessToken: 'jwt-nuevo-123',
+          refreshToken: 'refresh-nuevo-456',
+        }),
+      };
+    };
+
+    const estadoCompartido = { promise: null };
+    const [tokenInstanciaUno, tokenInstanciaDos] = await Promise.all([
+      renovarTokenCompartidoWs({
+        wsUrl: 'http://localhost:3000',
+        fetchFn: mockFetch,
+        storage: mockStorage,
+        windowObj: mockWindow,
+        sharedState: estadoCompartido,
+      }),
+      renovarTokenCompartidoWs({
+        wsUrl: 'http://localhost:3000',
+        fetchFn: mockFetch,
+        storage: mockStorage,
+        windowObj: mockWindow,
+        sharedState: estadoCompartido,
+      }),
+    ]);
+
+    assert.equal(tokenInstanciaUno, 'jwt-nuevo-123');
+    assert.equal(tokenInstanciaDos, 'jwt-nuevo-123');
+    assert.equal(
+      llamadasFetch.length,
+      2,
+      'Dos instancias simultáneas deben ejecutar una sola secuencia primaria + fallback sin duplicar peticiones',
+    );
+    assert.equal(storageMap.get('token'), 'jwt-nuevo-123');
+    assert.equal(storageMap.get('refreshToken'), 'refresh-nuevo-456');
+    assert.deepEqual(eventosVentana, ['tecnico-cambiado']);
+
+    // reauth en caliente sobre socket abierto: no desconecta si ack.ok === true
+    let desconexiones = 0;
+    let reconexiones = 0;
+    const emisiones = [];
+    const socketActivo = {
+      connected: true,
+      auth: { token: 'jwt-antiguo' },
+      io: { opts: { query: { token: 'jwt-antiguo' }, extraHeaders: {} } },
+      emit: (evento, payload, ack) => {
+        emisiones.push({ evento, payload });
+        ack?.({ ok: true });
+      },
+      disconnect: () => {
+        desconexiones += 1;
+      },
+      connect: () => {
+        reconexiones += 1;
+      },
+    };
+
+    const resultadoReauth = await procesarTokenExpiradoWs({
+      socket: socketActivo,
+      renovarToken: async () => 'jwt-nuevo-123',
+    });
+
+    assert.equal(resultadoReauth.mode, 'reauth');
+    assert.equal(desconexiones, 0);
+    assert.equal(reconexiones, 0);
+    assert.equal(socketActivo.auth.token, 'jwt-nuevo-123');
+    assert.equal(socketActivo.io.opts.query.token, 'jwt-nuevo-123');
+    assert.equal(socketActivo.io.opts.extraHeaders.Authorization, 'Bearer jwt-nuevo-123');
+    assert.deepEqual(emisiones, [{ evento: 'reauth', payload: { token: 'jwt-nuevo-123' } }]);
+
+    // Si reauth responde ok: false, debe ejecutar fallback disconnect + connect
+    const socketFallback = {
+      connected: true,
+      auth: { token: 'jwt-antiguo' },
+      io: { opts: { query: {}, extraHeaders: {} } },
+      emit: (_evento, _payload, ack) => ack?.({ ok: false }),
+      disconnect: () => {
+        desconexiones += 1;
+      },
+      connect: () => {
+        reconexiones += 1;
+      },
+    };
+    await procesarTokenExpiradoWs({
+      socket: socketFallback,
+      renovarToken: async () => 'jwt-nuevo-999',
+    });
+    assert.equal(desconexiones, 1);
+    assert.equal(reconexiones, 1);
+  });
+
+  test('TAL-184 (CA-3): Ante connect_error 4401 renueva antes de reintentar y ante cierre de sesión desconecta el socket', async () => {
+    let reintentosProgramados = 0;
+    const socketRechazado = {
+      connected: false,
+      auth: { token: 'jwt-expirado' },
+      io: { opts: { query: { token: 'jwt-expirado' }, extraHeaders: {} } },
+    };
+
+    const resultadoConRefresh = await procesarErrorConexionWs({
+      error: { data: { code: 4401 } },
+      socket: socketRechazado,
+      renovarToken: async () => 'jwt-renovado-4401',
+      programarReintento: () => {
+        reintentosProgramados += 1;
+      },
+    });
+    assert.equal(resultadoConRefresh.refreshed, true);
+    assert.equal(resultadoConRefresh.retried, true);
+    assert.equal(reintentosProgramados, 1);
+    assert.equal(socketRechazado.auth.token, 'jwt-renovado-4401');
+
+    // Si el refresh falla ante 4401, no debe reintentar en bucle con el token vencido
+    const resultadoFallido = await procesarErrorConexionWs({
+      error: { data: { code: 4401 } },
+      socket: socketRechazado,
+      renovarToken: async () => null,
+      programarReintento: () => {
+        reintentosProgramados += 1;
+      },
+    });
+    assert.equal(resultadoFallido.retried, false);
+    assert.equal(reintentosProgramados, 1);
+
+    // Cambio de sesión a logout (sin token) corta inmediatamente la conexión
+    let desconectadoPorLogout = false;
+    let timerLimpiado = false;
+    const socketSesion = {
+      connected: true,
+      auth: { token: 'jwt-activo' },
+      disconnect: () => {
+        desconectadoPorLogout = true;
+      },
+    };
+    aplicarTokenEnSocket(socketSesion, 'jwt-activo');
+    const accionLogout = procesarCambioSesionWs({
+      socket: socketSesion,
+      storage: { getItem: () => null },
+      limpiarTimerReconexion: () => {
+        timerLimpiado = true;
+      },
+    });
+    assert.equal(accionLogout, 'disconnected');
+    assert.equal(desconectadoPorLogout, true);
+    assert.equal(timerLimpiado, true);
+    assert.deepEqual(socketSesion.auth, {});
+
+    // Si el refresh WS responde 401/403, limpia sesión y redirige a /login; si falla la red, preserva la sesión offline
+    const almacenamientoExpirado = new Map([
+      ['token', 'jwt-vencido'],
+      ['refreshToken', 'refresh-vencido'],
+      ['usuario', JSON.stringify({ id: 'usr-1' })],
+    ]);
+    const mockStorageExpirado = {
+      getItem: (clave) => almacenamientoExpirado.get(clave) ?? null,
+      setItem: (clave, valor) => almacenamientoExpirado.set(clave, valor),
+      removeItem: (clave) => almacenamientoExpirado.delete(clave),
+    };
+    const eventosExpirado = [];
+    const mockWindowExpirado = {
+      location: { pathname: '/dashboard', href: '/dashboard' },
+      dispatchEvent: (evento) => eventosExpirado.push(evento.type),
+    };
+
+    const tokenFallidoRed = await renovarTokenCompartidoWs({
+      wsUrl: 'http://localhost:3000',
+      fetchFn: async () => {
+        throw new Error('Network offline');
+      },
+      storage: mockStorageExpirado,
+      windowObj: mockWindowExpirado,
+      sharedState: { promise: null },
+    });
+    assert.equal(tokenFallidoRed, null);
+    assert.equal(almacenamientoExpirado.get('token'), 'jwt-vencido', 'Fallo de red no debe borrar sesión offline');
+    assert.equal(mockWindowExpirado.location.href, '/dashboard');
+
+    const tokenRevocado = await renovarTokenCompartidoWs({
+      wsUrl: 'http://localhost:3000',
+      fetchFn: async () => ({ ok: false, status: 401 }),
+      storage: mockStorageExpirado,
+      windowObj: mockWindowExpirado,
+      sharedState: { promise: null },
+    });
+    assert.equal(tokenRevocado, null);
+    assert.equal(almacenamientoExpirado.has('token'), false);
+    assert.equal(almacenamientoExpirado.has('usuario'), false);
+    assert.equal(mockWindowExpirado.location.href, '/login?expirado=true');
+    assert.ok(eventosExpirado.includes('tecnico-cambiado'));
   });
 });

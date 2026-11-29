@@ -187,7 +187,7 @@ const ModoMantenimiento = () => {
         </div>
       </main>
 
-      <footer className="max-w-5xl mx-auto w-full text-center py-4 text-xs text-gray-400">
+      <footer className="max-w-5xl mx-auto w-full text-center py-4 text-xs text-gray-600">
         Sistema de Gestión de Mantenimiento e Incidencias TI &copy; {new Date().getFullYear()} Universidad Católica de Temuco.
       </footer>
     </div>

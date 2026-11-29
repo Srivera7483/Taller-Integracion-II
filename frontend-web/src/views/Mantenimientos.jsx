@@ -186,7 +186,7 @@ const Mantenimientos = () => {
           {puedeCrearMantenimientos && (
             <Link
               to="/mantenimientos/planificar"
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-primary hover:bg-primary-hover rounded-lg shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              className="btn-hover-primary inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-primary hover:bg-primary-hover rounded-lg shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
             >
               <FiPlus className="w-4 h-4" aria-hidden="true" />
               <span>Planificar Mantenimiento</span>
@@ -198,7 +198,7 @@ const Mantenimientos = () => {
       {/* Tarjetas de métricas basadas en fecha_programada */}
       {cargando && mantenimientos.length === 0 ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          <SkeletonCard cantidad={4} tipo="metrica" />
+          <SkeletonCard cantidad={4} tipo="metrica" claseAdicional="!p-4" />
         </div>
       ) : (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6 animate-fade-in">
@@ -297,10 +297,15 @@ const Mantenimientos = () => {
           </div>
         </div>
 
-        {/* Estado de carga */}
-        {cargando ? (
+        {/* Estado de carga inicial sin borrar la tabla existente en filtros/refrescos */}
+        {cargando && mantenimientos.length === 0 ? (
           <div className="p-4">
-            <SkeletonTable filas={5} columnas={5} mostrarCabecera={false} />
+            <div className="md:hidden">
+              <SkeletonTable modo="tarjetas" filas={4} />
+            </div>
+            <div className="hidden md:block">
+              <SkeletonTable filas={5} columnas={5} mostrarCabecera={false} />
+            </div>
           </div>
         ) : mantenimientosFiltrados.length > 0 ? (
           <>
@@ -375,7 +380,7 @@ const Mantenimientos = () => {
                 <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                   <tr>
                     <th scope="col" className="px-6 py-3.5">ID Mantenimiento</th>
-                    <th scope="col" className="px-6 py-3.5">Activo (id_activo)</th>
+                    <th scope="col" className="px-6 py-3.5">Activo</th>
                     <th scope="col" className="px-6 py-3.5">Fecha Programada</th>
                     <th scope="col" className="px-6 py-3.5">Fecha de Creación</th>
                     <th scope="col" className="px-6 py-3.5">Vigencia</th>

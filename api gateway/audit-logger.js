@@ -4,7 +4,7 @@ const jwt = require('jsonwebtoken');
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 const SENSITIVE_QUERY_KEY_REGEX =
-    /^(token|access_token|refresh_token|password|contrasena|pass|pwd|secret|key|api_key|apikey|auth|authorization|cookie|credential|code)$/i;
+    /^(token|access_token|accesstoken|refresh_token|refreshtoken|id_token|idtoken|jwt|bearer|password|contrasena|contrasenia|clave|pass|pwd|secret|secret_key|secretkey|client_secret|clientsecret|key|api_key|apikey|auth|authorization|cookie|credential|code)$/i;
 
 const UUID_OR_ID_SEGMENT_REGEX =
     /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+|UCT-[A-Z0-9-]+)$/i;
@@ -67,7 +67,8 @@ const classifyTransactionTarget = (method, sanitizedUrl) => {
         normalizedPath.startsWith('/api/v1/mantenimientos') ||
         normalizedPath.startsWith('/api/v1/edificios') ||
         normalizedPath.startsWith('/api/v1/ubicaciones') ||
-        normalizedPath.startsWith('/api/v1/categorias')
+        normalizedPath.startsWith('/api/v1/categorias') ||
+        normalizedPath.startsWith('/api/v1/estados-activo')
     ) {
         servicioDestino = 'ms-activos';
     } else if (
@@ -106,6 +107,8 @@ const classifyTransactionTarget = (method, sanitizedUrl) => {
         accion = 'LOGIN';
     } else if (lowerPath.endsWith('/logout') || lowerPath.endsWith('/cerrar-sesion')) {
         accion = 'LOGOUT';
+    } else if (lowerPath.endsWith('/refresh') || lowerPath.endsWith('/renovar-token')) {
+        accion = 'EVENTO_SISTEMA';
     } else if (lowerPath.includes('kill-switch')) {
         accion = 'EVENTO_SISTEMA';
     } else if (
@@ -139,8 +142,8 @@ const classifyTransactionTarget = (method, sanitizedUrl) => {
  */
 const extractRequestJwt = (request) => {
     const authHeader = request?.headers?.authorization;
-    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-        const bearer = authHeader.slice(7).trim();
+    if (typeof authHeader === 'string' && /^Bearer\s+/i.test(authHeader)) {
+        const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
         if (bearer) return bearer;
     }
 
@@ -201,6 +204,12 @@ class AuditLogger {
         const rawDispatchTimeout = Number(options.auditDispatchTimeoutMs ?? 1500);
         this.auditDispatchTimeoutMs =
             Number.isFinite(rawDispatchTimeout) && rawDispatchTimeout > 0 ? rawDispatchTimeout : 1500;
+
+        const rawHealthCacheTtl = Number(options.healthCacheTtlMs ?? process.env.AUDIT_HEALTH_CACHE_TTL_MS ?? 3000);
+        this.healthCacheTtlMs =
+            Number.isFinite(rawHealthCacheTtl) && rawHealthCacheTtl >= 0 ? rawHealthCacheTtl : 3000;
+        this.cachedHealth = null;
+        this.cachedHealthExpiresAt = 0;
 
         this.customDispatcher =
             typeof options.dispatchAuditEvent === 'function' ? options.dispatchAuditEvent : null;
@@ -444,7 +453,7 @@ class AuditLogger {
             };
         }
 
-        if (payload?.tokenUse && payload.tokenUse !== 'access') {
+        if (payload?.tokenUse !== 'access') {
             return {
                 authorized: false,
                 statusCode: 401,
@@ -576,15 +585,14 @@ class AuditLogger {
 
         const total = filtered.length;
         const totalPages = Math.max(1, Math.ceil(total / limit));
-        const safePage = Math.min(page, totalPages);
-        const offset = (safePage - 1) * limit;
-        const data = filtered.slice(offset, offset + limit);
+        const offset = (page - 1) * limit;
+        const data = page > totalPages ? [] : filtered.slice(offset, offset + limit);
 
         return {
             data,
             paginacion: {
                 total,
-                page: safePage,
+                page,
                 limit,
                 total_paginas: totalPages,
                 capacidad_buffer: this.maxEntries,
@@ -595,10 +603,16 @@ class AuditLogger {
     }
 
     /**
-     * Verifica de forma concurrente y acotada la disponibilidad HTTP de los 4 microservicios
-     * usando exclusivamente las variables de entorno configuradas (sin localhost ni puertos fijos).
+     * Verifica de forma concurrente y acotada la disponibilidad HTTP real de los 4 microservicios
+     * usando exclusivamente las variables de entorno configuradas (sin localhost ni puertos fijos),
+     * consultando primero /health (con fallback a / si /health retorna 404) y aplicando caché breve.
      */
-    async checkMicroservicesHealth() {
+    async checkMicroservicesHealth({ forceRefresh = false } = {}) {
+        const nowMs = Date.now();
+        if (!forceRefresh && this.cachedHealth && this.cachedHealthExpiresAt > nowMs) {
+            return this.cachedHealth;
+        }
+
         const targets = [
             { nombre: 'ms-auth', url: this.serviceUrls['ms-auth'] },
             { nombre: 'ms-incidencias', url: this.serviceUrls['ms-incidencias'] },
@@ -622,19 +636,50 @@ class AuditLogger {
 
                 const startNs = process.hrtime.bigint();
                 try {
-                    const response = await fetch(`${cleanBase}/`, {
+                    let response = await fetch(`${cleanBase}/health`, {
                         method: 'GET',
                         signal: AbortSignal.timeout(this.healthCheckTimeoutMs),
                     });
+
+                    if (response.status === 404) {
+                        response = await fetch(`${cleanBase}/`, {
+                            method: 'GET',
+                            signal: AbortSignal.timeout(this.healthCheckTimeoutMs),
+                        });
+                    }
+
                     const latenciaMs =
                         Math.round((Number(process.hrtime.bigint() - startNs) / 1e6) * 100) / 100;
-                    const operativo = response.status < 500;
+
+                    let bodyStatus = null;
+                    try {
+                        const contentType = response.headers?.get?.('content-type') || '';
+                        if (contentType.includes('application/json')) {
+                            const body = await response.json();
+                            bodyStatus = String(body?.status || body?.estado || '').toUpperCase();
+                        }
+                    } catch {
+                        // Cuerpo no JSON (ej. texto plano en GET /)
+                    }
+
+                    const esExitoso2xx = response.status >= 200 && response.status < 300;
+                    const reportaFalloInterno = bodyStatus === 'DOWN' || bodyStatus === 'DEGRADED';
+                    const operativo = esExitoso2xx && !reportaFalloInterno;
+                    const estado = operativo
+                        ? 'UP'
+                        : bodyStatus === 'DOWN'
+                          ? 'DOWN'
+                          : 'DEGRADED';
+
                     return {
                         nombre,
-                        estado: operativo ? 'UP' : 'DEGRADED',
+                        estado,
                         operativo,
                         codigo_http: response.status,
                         latencia_ms: latenciaMs,
+                        ...(!operativo
+                            ? { detalle: `Respuesta de salud no óptima (HTTP ${response.status})` }
+                            : {}),
                     };
                 } catch {
                     const latenciaMs =
@@ -659,7 +704,7 @@ class AuditLogger {
             estadoGeneral = 'DEGRADED';
         }
 
-        return {
+        const result = {
             estado_general: estadoGeneral,
             timestamp: new Date().toISOString(),
             gateway: {
@@ -670,6 +715,13 @@ class AuditLogger {
             },
             microservicios: checks,
         };
+
+        if (this.healthCacheTtlMs > 0) {
+            this.cachedHealth = result;
+            this.cachedHealthExpiresAt = Date.now() + this.healthCacheTtlMs;
+        }
+
+        return result;
     }
 }
 

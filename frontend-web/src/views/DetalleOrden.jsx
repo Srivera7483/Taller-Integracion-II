@@ -12,6 +12,7 @@ import {
   FiFileText
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
+import SkeletonCard from '../components/SkeletonCard';
 import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
 import { getUsuarioActual } from '../services/authService';
 import { useWebSocket } from '../hooks/useWebSocket';
@@ -151,21 +152,10 @@ const DetalleOrden = () => {
 
   if (loading) {
     return (
-      <div role="status" aria-label="Cargando detalles de la orden..." className="max-w-4xl mx-auto space-y-6">
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 space-y-4">
-          <div className="flex justify-between items-start gap-4">
-            <div className="space-y-2 flex-1">
-              <div className="h-6 w-2/5 rounded bg-gray-200 skeleton-shimmer animate-pulse" />
-              <div className="h-4 w-1/4 rounded bg-gray-200/80 skeleton-shimmer animate-pulse" />
-            </div>
-            <div className="h-7 w-28 rounded-full bg-gray-200 skeleton-shimmer animate-pulse" />
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-gray-100">
-            <div className="h-20 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
-            <div className="h-20 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
-          </div>
-        </div>
-      </div>
+      <SkeletonCard
+        tipo="detalle"
+        etiquetaCarga="Cargando detalles de la orden..."
+      />
     );
   }
 
@@ -174,14 +164,13 @@ const DetalleOrden = () => {
   }
 
   // Validación de Ownership: ¿Es el técnico asignado?
-  const nombreAsignado = (orden.tecnico_nombre || '').trim().toLowerCase();
-  const nombreActual = (tecnicoActual?.nombre || '').trim().toLowerCase();
-  const esTecnicoAsignado =
-    Boolean(nombreAsignado) &&
-    (nombreAsignado === nombreActual ||
-      nombreAsignado.includes(nombreActual) ||
-      nombreActual.includes(nombreAsignado) ||
-      orden.tecnico_id === tecnicoActual?.id);
+  const idUsuarioActual =
+    tecnicoActual?.id_usuario || tecnicoActual?.id || tecnicoActual?.userId || null;
+  const esTecnicoAsignado = Boolean(
+    orden.tecnico_id &&
+      idUsuarioActual &&
+      String(orden.tecnico_id).toLowerCase() === String(idUsuarioActual).toLowerCase()
+  );
 
   const estaCompletada =
     orden.estado?.toLowerCase() === 'completada' ||
@@ -189,7 +178,7 @@ const DetalleOrden = () => {
     orden.estado?.toLowerCase() === 'rechazada';
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
       {/* Navegación tipo Breadcrumbs */}
       <nav aria-label="Ruta de navegación" className="flex items-center gap-2 text-sm text-gray-600">
         <Link to="/dashboard" className="hover:text-blue-700 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Inicio</Link>
@@ -249,7 +238,7 @@ const DetalleOrden = () => {
               <span className="font-mono text-xs bg-gray-100 px-2 py-0.5 rounded text-gray-700">
                 {orden.nombre_activo
                   ? `${orden.nombre_activo}${orden.codigo_qr_activo ? ` (${orden.codigo_qr_activo})` : ''}`
-                  : (orden.id_activo ? (esUuid(orden.id_activo) ? `ID ${orden.id_activo.substring(0, 8)}` : orden.id_activo) : 'SRV-MAIL-01')}
+                  : (orden.id_activo ? (esUuid(orden.id_activo) ? `ID ${orden.id_activo.substring(0, 8)}` : orden.id_activo) : 'Sin activo asociado')}
               </span>
             </div>
           </div>
@@ -359,7 +348,7 @@ const DetalleOrden = () => {
                 type="button"
                 id="btn-abrir-modal-cierre"
                 onClick={() => setIsModalOpen(true)}
-                className="w-full sm:w-auto px-6 py-3.5 bg-emerald-700 hover:bg-emerald-800 active:scale-98 text-white rounded-lg font-bold text-sm shadow-md hover:shadow-lg shadow-emerald-700/25 flex items-center justify-center gap-2 transition-all cursor-pointer min-h-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                className="btn-hover-emerald w-full sm:w-auto px-6 py-3.5 bg-emerald-700 hover:bg-emerald-800 active:scale-98 text-white rounded-lg font-bold text-sm shadow-md shadow-emerald-700/25 flex items-center justify-center gap-2 cursor-pointer min-h-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
               >
                 <FiCheckCircle className="w-5 h-5" aria-hidden="true" />
                 <span>Confirmar y Cerrar Mantenimiento</span>

@@ -52,6 +52,7 @@ test('TAL-204 (WCAG 2.1 AA): useFocusTrap implementa trampa de foco Tab/Shift+Ta
     'components/ModalCierreMantenimiento.jsx',
     'components/ModalPrevisualizadorImagen.jsx',
     'components/ModalNuevaIncidenciaMobile.jsx',
+    'components/UserTourGuide.jsx',
     'views/Inventario.jsx',
     'views/Usuarios.jsx',
   ];
@@ -61,6 +62,14 @@ test('TAL-204 (WCAG 2.1 AA): useFocusTrap implementa trampa de foco Tab/Shift+Ta
     assert.match(src, /role="dialog"/, `${rel} debe declarar role="dialog"`);
     assert.match(src, /aria-modal="true"/, `${rel} debe declarar aria-modal="true"`);
   }
+
+  const offlineModal = readSrc('components/OfflineActionModal.jsx');
+  assert.match(offlineModal, /useFocusTrap/, 'OfflineActionModal debe integrar useFocusTrap');
+  assert.match(offlineModal, /role="alertdialog"/, 'OfflineActionModal debe declarar role="alertdialog"');
+  assert.match(offlineModal, /aria-modal="true"/, 'OfflineActionModal debe declarar aria-modal="true"');
+
+  const layoutSrc = readSrc('components/Layout.jsx');
+  assert.match(layoutSrc, /useFocusTrap/, 'Layout debe trasladar/atrapar el foco en el menú lateral móvil');
 });
 
 test('TAL-204 (WCAG 2.1 AA): Las vistas activas respetan jerarquía de encabezados, ARIA y contraste >= 4.5:1', () => {

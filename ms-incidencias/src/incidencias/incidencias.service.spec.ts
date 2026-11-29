@@ -839,4 +839,136 @@ const transaction = {
       ).rejects.toThrow('estado terminal Rechazada');
     });
   });
+
+  describe('Restricción de evidencias para técnicos y eliminación de mock Cloudinary', () => {
+    const prismaEvidencias = {
+      incidencias: { findUnique: jest.fn() },
+      ordenTrabajo: { findFirst: jest.fn() },
+      evidencia: { count: jest.fn(), create: jest.fn() },
+      tipoEvidencia: { findUnique: jest.fn() },
+    };
+    const cloudinaryReal = new (require('./cloudinary.service').CloudinaryService)();
+    const serviceEvidencias = new IncidenciasService(
+      prismaEvidencias as unknown as PrismaService,
+      httpService,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      cloudinaryReal,
+    );
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      prismaEvidencias.incidencias.findUnique.mockResolvedValue({ id_incidencia: 'inc-1' });
+      prismaEvidencias.evidencia.count.mockResolvedValue(0);
+      prismaEvidencias.tipoEvidencia.findUnique.mockResolvedValue({
+        id_tipo_evidencia: 1,
+        nombre_tipo: 'Imagen',
+      });
+      prismaEvidencias.evidencia.create.mockResolvedValue({
+        id_evidencia: 'ev-1',
+        id_incidencia: 'inc-1',
+        id_tipo_evidencia: 1,
+        url_cloudinary: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg',
+        fecha_creacion: new Date(),
+        tipo_evidencia: { id_tipo_evidencia: 1, nombre_tipo: 'Imagen' },
+      });
+    });
+
+    it('rechaza con ForbiddenException si un TECNICO intenta subir evidencia a una incidencia asignada a otro técnico', async () => {
+      prismaEvidencias.ordenTrabajo.findFirst.mockResolvedValue({
+        id_orden: 'ord-otra',
+        id_tecnico: 'tec-otro',
+      });
+
+      await expect(
+        serviceEvidencias.crearEvidencia(
+          'inc-1',
+          {
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg',
+          },
+          undefined,
+          { sub: 'tec-1', rol: 'TECNICO' },
+        ),
+      ).rejects.toThrow('no está asignada a tu usuario');
+      expect(prismaEvidencias.evidencia.create).not.toHaveBeenCalled();
+    });
+
+    it('rechaza con ForbiddenException si un TECNICO intenta subir evidencia a una incidencia sin asignar', async () => {
+      prismaEvidencias.ordenTrabajo.findFirst.mockResolvedValue(null);
+
+      await expect(
+        serviceEvidencias.crearEvidencia(
+          'inc-1',
+          {
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg',
+          },
+          undefined,
+          { sub: 'tec-1', rol: 'TECNICO' },
+        ),
+      ).rejects.toThrow('no está asignada a tu usuario');
+      expect(prismaEvidencias.evidencia.create).not.toHaveBeenCalled();
+    });
+
+    it('permite que el TECNICO asignado suba evidencia correctamente', async () => {
+      prismaEvidencias.ordenTrabajo.findFirst.mockResolvedValue({
+        id_orden: 'ord-1',
+        id_tecnico: 'tec-1',
+      });
+
+      const res = await serviceEvidencias.crearEvidencia(
+        'inc-1',
+        {
+          id_tipo_evidencia: 1,
+          url_evidencia: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg',
+        },
+        undefined,
+        { sub: 'tec-1', rol: 'TECNICO' },
+      );
+
+      expect(res.id_evidencia).toBe('ev-1');
+      expect(prismaEvidencias.evidencia.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('permite que un SUPERVISOR o REPORTANTE suba evidencia sin exigir orden asignada', async () => {
+      prismaEvidencias.ordenTrabajo.findFirst.mockResolvedValue(null);
+
+      const res = await serviceEvidencias.crearEvidencia(
+        'inc-1',
+        {
+          id_tipo_evidencia: 1,
+          url_evidencia: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg',
+        },
+        undefined,
+        { sub: 'sup-1', rol: 'SUPERVISOR' },
+      );
+
+      expect(res.id_evidencia).toBe('ev-1');
+    });
+
+    it('CloudinaryService lanza BadGatewayException sin generar URLs ficticias cuando faltan credenciales', async () => {
+      const prevCloud = process.env.CLOUDINARY_CLOUD_NAME;
+      const prevPreset = process.env.CLOUDINARY_UPLOAD_PRESET;
+      process.env.CLOUDINARY_CLOUD_NAME = 'tu_cloud_name';
+      process.env.CLOUDINARY_UPLOAD_PRESET = 'tu_preset';
+
+      try {
+        await expect(
+          cloudinaryReal.subirImagen({
+            buffer: Buffer.from([0xff, 0xd8, 0xff]),
+            originalname: 'test.jpg',
+            mimetype: 'image/jpeg',
+          }),
+        ).rejects.toThrow('Cloudinary) no configurado');
+      } finally {
+        if (prevCloud !== undefined) process.env.CLOUDINARY_CLOUD_NAME = prevCloud;
+        else delete process.env.CLOUDINARY_CLOUD_NAME;
+        if (prevPreset !== undefined) process.env.CLOUDINARY_UPLOAD_PRESET = prevPreset;
+        else delete process.env.CLOUDINARY_UPLOAD_PRESET;
+      }
+    });
+  });
 });

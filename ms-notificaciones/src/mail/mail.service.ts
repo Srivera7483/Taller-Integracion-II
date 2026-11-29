@@ -81,9 +81,6 @@ export class MailService implements OnModuleInit {
     const configuredFrom = this.configService.get<string>('MAIL_FROM');
     const rawEnv = this.configService.get<string>('NODE_ENV') ?? process.env.NODE_ENV ?? 'development';
     this.currentEnv = rawEnv.toLowerCase();
-    const allowFallbackExplicit =
-      this.currentEnv !== 'production' &&
-      this.configService.get<string>('ALLOW_SMTP_FALLBACK') === 'true';
 
     if (configuredFrom) {
       this.defaultFrom = configuredFrom;
@@ -104,24 +101,11 @@ export class MailService implements OnModuleInit {
         `Transporte SMTP configurado hacia ${host}:${port} (${user}) [Entorno: ${this.currentEnv}]`,
       );
     } else {
-      // El modo fallback simulado SOLO se permite en entornos de desarrollo y pruebas
-      const isDevOrTest = this.currentEnv === 'development' || this.currentEnv === 'test';
-      if (isDevOrTest || allowFallbackExplicit) {
-        this.transporter = nodemailer.createTransport({
-          jsonTransport: true,
-        });
-        this.isFallbackMode = true;
-        this.logger.warn(
-          `Transporte SMTP no configurado. Operando en modo FALLBACK SEGURO (jsonTransport simulado en memoria) [Entorno: ${this.currentEnv}].`,
-        );
-      } else {
-        // En producción u otros entornos, NO se permite fallback silencioso
-        this.transporter = null;
-        this.isFallbackMode = false;
-        this.logger.error(
-          `Transporte SMTP no configurado en entorno '${this.currentEnv}'. El fallback simulado está estrictamente deshabilitado fuera de desarrollo.`,
-        );
-      }
+      this.transporter = null;
+      this.isFallbackMode = false;
+      this.logger.error(
+        `Transporte SMTP no configurado en entorno '${this.currentEnv}'. Se requiere configuración SMTP real; no se permite envío simulado.`,
+      );
     }
   }
 
@@ -153,20 +137,14 @@ export class MailService implements OnModuleInit {
         text: options.text || this.stripHtml(options.html),
       });
 
-      if (this.isFallbackMode) {
-        this.logger.log(
-          `[FALLBACK SMTP - SIMULADO] Correo simulado a: ${options.to} | Asunto: ${options.subject}`,
-        );
-      } else {
-        this.logger.log(
-          `[SMTP REAL] Correo enviado a: ${options.to} | ID: ${info.messageId}`,
-        );
-      }
+      this.logger.log(
+        `[SMTP REAL] Correo enviado a: ${options.to} | ID: ${info.messageId}`,
+      );
 
       return {
         success: true,
-        messageId: info.messageId ?? 'mock-message-id',
-        isFallback: this.isFallbackMode,
+        messageId: info.messageId,
+        isFallback: false,
       };
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
@@ -176,7 +154,7 @@ export class MailService implements OnModuleInit {
       return {
         success: false,
         error: errorMsg,
-        isFallback: this.isFallbackMode,
+        isFallback: false,
       };
     }
   }

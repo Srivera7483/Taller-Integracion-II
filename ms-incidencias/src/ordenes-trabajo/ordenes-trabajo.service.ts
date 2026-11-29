@@ -103,9 +103,12 @@ export class OrdenesTrabajoService {
       );
 
     let usuarios: any[] | null = null;
+    let tecnico: any = null;
 
     for (const baseUrl of baseUrls) {
       const endpoints = [
+        `${baseUrl}/auth/usuarios?rol=TECNICO&limit=50`,
+        `${baseUrl}/usuarios?rol=TECNICO&limit=50`,
         `${baseUrl}/auth/usuarios?limit=50`,
         `${baseUrl}/auth/usuarios`,
         `${baseUrl}/usuarios?limit=50`,
@@ -126,6 +129,30 @@ export class OrdenesTrabajoService {
           const lista = json?.datos || json?.data || json?.usuarios || json;
           if (Array.isArray(lista)) {
             usuarios = lista;
+            tecnico = lista.find((u) => (u.id_usuario || u.id) === idTecnico) || null;
+            const totalPages = Number(json?.totalPages) || 1;
+            if (!tecnico && totalPages > 1 && url.includes('limit=50')) {
+              for (let pagina = 2; pagina <= Math.min(totalPages, 20); pagina += 1) {
+                const pageUrl = `${url}&page=${pagina}`;
+                const pageRes = await fetch(pageUrl, {
+                  signal: AbortSignal.timeout(2000),
+                  headers: {
+                    Accept: 'application/json',
+                    ...(authHeader ? { Authorization: authHeader } : {}),
+                  },
+                });
+                if (!pageRes.ok) break;
+                const pageJson = await pageRes.json();
+                const pageLista =
+                  pageJson?.datos || pageJson?.data || pageJson?.usuarios || pageJson;
+                if (Array.isArray(pageLista)) {
+                  usuarios = [...usuarios, ...pageLista];
+                  tecnico =
+                    pageLista.find((u) => (u.id_usuario || u.id) === idTecnico) || null;
+                  if (tecnico) break;
+                }
+              }
+            }
             break;
           }
         } catch {
@@ -142,7 +169,9 @@ export class OrdenesTrabajoService {
       );
     }
 
-    const tecnico = usuarios.find((u) => (u.id_usuario || u.id) === idTecnico);
+    if (!tecnico) {
+      tecnico = usuarios.find((u) => (u.id_usuario || u.id) === idTecnico);
+    }
     if (!tecnico) {
       throw new NotFoundException(
         'El técnico seleccionado no existe en la base de datos.',
@@ -356,9 +385,36 @@ export class OrdenesTrabajoService {
     const skip = (page - 1) * limit;
     const orden = filtros?.orden?.toLowerCase() === 'asc' ? 'asc' : 'desc';
 
+    const where: {
+      id_incidencia?: string;
+      id_tecnico?: string;
+      fecha_creacion?: { gte?: Date; lte?: Date };
+    } = {};
+
+    if (filtros?.id_incidencia) {
+      where.id_incidencia = filtros.id_incidencia;
+    }
+    if (filtros?.id_tecnico) {
+      where.id_tecnico = filtros.id_tecnico;
+    }
+    if (filtros?.fechaDesde || filtros?.fechaHasta) {
+      where.fecha_creacion = {};
+      if (filtros.fechaDesde) {
+        where.fecha_creacion.gte = new Date(filtros.fechaDesde);
+      }
+      if (filtros.fechaHasta) {
+        where.fecha_creacion.lte = new Date(filtros.fechaHasta);
+      }
+    }
+
+    const tieneFiltros = Object.keys(where).length > 0;
+
     const [total, ordenes] = await Promise.all([
-      this.prisma.ordenTrabajo.count(),
+      tieneFiltros
+        ? this.prisma.ordenTrabajo.count({ where })
+        : this.prisma.ordenTrabajo.count(),
       this.prisma.ordenTrabajo.findMany({
+        ...(tieneFiltros ? { where } : {}),
         include: {
           incidencia: {
             include: {
@@ -387,6 +443,7 @@ export class OrdenesTrabajoService {
       limit,
       totalPages: Math.ceil(total / limit) || 1,
       data: ordenes,
+      datos: ordenes,
     };
   }
 

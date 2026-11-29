@@ -32,7 +32,7 @@ model Activo {
   numeroSerie   String?         @map("numero_serie")
   ubicacion     String
   estado        EstadoActivo    @default(OPERATIVO)
-  fechaRegistro DateTime        @default(now()) @map("fecha_registro")
+  fechaRegistro DateTime        @default(now()) @map("fecha_registro") @db.Timestamptz(3)
 
   mantenimientos Mantenimiento[]
 

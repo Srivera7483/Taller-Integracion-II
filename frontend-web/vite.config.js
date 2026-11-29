@@ -71,16 +71,16 @@ export default defineConfig({
         ],
       },
       injectManifest: {
-        // TAL-203: Precaché enfocado en App Shell e íconos PWA; los chunks lazy se cachean bajo demanda en sw.js
+        // TAL-203: Precaché completo y sin duplicados del App Shell y módulos diferidos (excluyendo .map).
+        // manifest.json y los íconos declarados en manifest.icons los añade automáticamente vite-plugin-pwa.
         globPatterns: [
           'index.html',
-          'manifest.json',
+          'robots.txt',
           'favicon.svg',
           'apple-touch-icon.png',
-          'pwa-*.png',
-          'assets/index-*.{js,css}',
-          'assets/vendor-*.js',
+          'assets/*.{js,css}',
         ],
+        globIgnores: ['**/*.map', '**/sw.js'],
       },
       devOptions: {
         enabled: true,

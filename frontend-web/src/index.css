@@ -235,8 +235,29 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .skeleton-shimmer::after,
+  .animate-pulse,
+  .animate-spin,
+  .animate-ping,
   .animate-fade-in,
-  .animate-timeline-ring {
+  .animate-timeline-ring,
+  .fade-in-up,
+  .animate-indeterminate,
+  .animate-pulse-glow,
+  .animate-notif-badge,
+  .animate-notif-dropdown {
     animation: none !important;
+  }
+
+  .btn-hover-primary,
+  .btn-hover-emerald,
+  .btn-hover-subtle,
+  .transition-smooth {
+    transition: none !important;
+  }
+
+  .btn-hover-primary:hover:not(:disabled),
+  .btn-hover-emerald:hover:not(:disabled),
+  .btn-hover-subtle:hover:not(:disabled) {
+    transform: none !important;
   }
 }

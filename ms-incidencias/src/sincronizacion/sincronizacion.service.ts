@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -88,6 +89,7 @@ export class SincronizacionService {
             const recurso_id = await this.ejecutarSubirEvidencia(
               accion,
               idUsuario,
+              usuario.rol || usuario.role,
             );
             resultadoItem.recurso_id = recurso_id;
             break;
@@ -182,14 +184,23 @@ export class SincronizacionService {
     return creada.id_incidencia;
   }
 
+  private normalizarRol(rol?: string): string {
+    return (rol || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase();
+  }
+
   private async ejecutarSubirEvidencia(
     accion: SyncActionDto,
     idUsuario: string,
+    rolUsuario?: string,
   ): Promise<string> {
     const payload = accion.payload ?? {};
     const idIncidencia = payload.id_incidencia;
     const idTipoEvidencia = payload.id_tipo_evidencia;
-    const urlEvidencia = payload.url_evidencia;
+    const urlEvidencia = payload.url_evidencia ?? payload.url_cloudinary;
 
     if (!idIncidencia || typeof idIncidencia !== 'string') {
       throw new BadRequestException(
@@ -207,12 +218,26 @@ export class SincronizacionService {
       );
     }
 
+    const esRolTecnico = this.normalizarRol(rolUsuario) === 'TECNICO';
+
     const evidencia = await this.prisma.$transaction(async (tx) => {
       const incidencia = await tx.incidencias.findUnique({
         where: { id_incidencia: idIncidencia },
       });
       if (!incidencia) {
         throw new NotFoundException('La incidencia referenciada no existe');
+      }
+
+      if (esRolTecnico) {
+        const ultimaOrden = await tx.ordenTrabajo.findFirst({
+          where: { id_incidencia: idIncidencia },
+          orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
+        });
+        if (!ultimaOrden || ultimaOrden.id_tecnico !== idUsuario) {
+          throw new ForbiddenException(
+            'Acceso denegado: Esta incidencia no está asignada a tu usuario o fue reasignada a otro técnico.',
+          );
+        }
       }
 
       const tipoEvidencia = await tx.tipoEvidencia.findUnique({

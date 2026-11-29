@@ -14,6 +14,7 @@ import {
   FiRepeat
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
+import SkeletonCard from '../components/SkeletonCard';
 import { useToast } from '../context/ToastContext';
 import api from '../services/api';
 import { isKillSwitchError } from '../services/killSwitchService';
@@ -58,20 +59,32 @@ const AsignarTecnico = () => {
       // 2. Obtener Usuarios reales desde ms-auth vía API Gateway
       let dataUsuarios = [];
       let ultimoError = null;
-      const endpointsAProbar = ['/usuarios?limit=100', '/usuarios', '/auth/usuarios?limit=100', '/auth/usuarios'];
+      const endpointsAProbar = [
+        '/usuarios?rol=TECNICO&limit=50',
+        '/usuarios?limit=100',
+        '/usuarios',
+        '/auth/usuarios?limit=100',
+        '/auth/usuarios',
+      ];
 
       for (const endpoint of endpointsAProbar) {
         try {
-          const res = await api.get(endpoint);
-          const extraidos = res.data?.datos || res.data?.data || res.data?.usuarios || res.data || [];
+          const respuesta = await api.get(endpoint);
+          const extraidos =
+            respuesta.data?.datos || respuesta.data?.data || respuesta.data?.usuarios || respuesta.data || [];
           if (Array.isArray(extraidos) && extraidos.length > 0) {
             dataUsuarios = extraidos;
             break;
           }
-        } catch (errEp) {
-          ultimoError = errEp.response
-            ? `HTTP ${errEp.response.status}: ${errEp.response.data?.message || errEp.response.statusText}`
-            : errEp.message;
+        } catch (errorEndpoint) {
+          const codigoEstado = errorEndpoint.response?.status;
+          ultimoError = errorEndpoint.response
+            ? `HTTP ${codigoEstado}: ${errorEndpoint.response.data?.mensaje || errorEndpoint.response.data?.message || errorEndpoint.response.statusText}`
+            : errorEndpoint.message;
+          // No insistir contra rutas alternativas ante bloqueo/autorización para evitar amplificar 429.
+          if (codigoEstado === 429 || codigoEstado === 401 || codigoEstado === 403) {
+            break;
+          }
         }
       }
 
@@ -316,10 +329,11 @@ const AsignarTecnico = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         <div className="lg:col-span-2 bg-white rounded-xl shadow-sm border border-gray-200 p-6">
           {loadingDatos ? (
-            <div role="status" aria-live="polite" className="py-12 text-center text-gray-600">
-              <div className="animate-spin rounded-full h-8 w-8 border-2 border-primary border-t-transparent mx-auto mb-3" aria-hidden="true" />
-              <p className="text-sm font-medium">Consultando incidencias y técnicos en la base de datos...</p>
-            </div>
+            <SkeletonCard
+              cantidad={2}
+              tipo="item-movil"
+              etiquetaCarga="Consultando incidencias y técnicos disponibles..."
+            />
           ) : (
             <form onSubmit={handleSubmit} className="space-y-6">
               <div>

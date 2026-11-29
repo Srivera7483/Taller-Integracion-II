@@ -109,11 +109,11 @@ function App() {
                 <Route path="*" element={<NotFound />} />
               </Routes>
               </Suspense>
-            </ErrorBoundary>
 
-            {/* Componente global para notificaciones y PWA */}
-            <Toast />
-            <PWAInstallPrompt />
+              {/* Componente global para notificaciones y PWA resguardados bajo ErrorBoundary */}
+              <Toast />
+              <PWAInstallPrompt />
+            </ErrorBoundary>
           </AxiosInterceptor>
         </ToastProvider>
       </NetworkStatusProvider>

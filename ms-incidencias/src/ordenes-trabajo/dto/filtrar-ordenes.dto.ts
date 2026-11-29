@@ -1,7 +1,15 @@
 import { Transform, Type } from 'class-transformer';
-import { IsDateString, IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsDateString, IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 
 export class FiltrarOrdenesDto {
+  @IsOptional()
+  @IsUUID(undefined, { message: 'id_incidencia debe ser un UUID válido' })
+  id_incidencia?: string;
+
+  @IsOptional()
+  @IsUUID(undefined, { message: 'id_tecnico debe ser un UUID válido' })
+  id_tecnico?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'page debe ser un número entero' })

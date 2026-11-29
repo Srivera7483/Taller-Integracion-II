@@ -1,12 +1,14 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Inject,
   Logger,
   Optional,
   Post,
+  ServiceUnavailableException,
   forwardRef,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -43,6 +45,27 @@ export class NotificacionesController {
     this.queueCriticas =
       this.configService?.get<string>('RABBITMQ_QUEUE_CRITICAS') ??
       'incidencias_criticas';
+  }
+
+  @Get('health')
+  @HttpCode(HttpStatus.OK)
+  obtenerSalud() {
+    const canalActivo =
+      typeof this.rabbitmqPublisherService?.tieneCanalActivo === 'function'
+        ? this.rabbitmqPublisherService.tieneCanalActivo()
+        : true;
+    if (!canalActivo) {
+      throw new ServiceUnavailableException({
+        status: 'DEGRADED',
+        rabbitmq: 'DOWN',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return {
+      status: 'UP',
+      rabbitmq: 'UP',
+      timestamp: new Date().toISOString(),
+    };
   }
 
   @Post('notificar')

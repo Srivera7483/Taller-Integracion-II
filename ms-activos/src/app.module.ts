@@ -9,6 +9,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { HttpModule } from '@nestjs/axios';
 import { JwtModule } from '@nestjs/jwt';
 import { PermissionsGuard } from './permissions.guard';
+import { HealthController } from './health.controller';
 
 export function resolveJwtSecret(): string {
   const secret = process.env.JWT_SECRET?.trim();
@@ -31,7 +32,7 @@ export function resolveJwtSecret(): string {
       secret: resolveJwtSecret(),
     }),
   ],
-  controllers: [ActivosController, MantenimientosController],
+  controllers: [ActivosController, MantenimientosController, HealthController],
   providers: [ActivosService, PrismaService, MantenimientosCron, PermissionsGuard],
 })
 export class AppModule {}

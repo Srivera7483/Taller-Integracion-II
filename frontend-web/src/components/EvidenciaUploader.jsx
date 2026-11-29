@@ -28,8 +28,9 @@ const EvidenciaUploader = ({
   onClear,
   onOpenPreview,
   disabled = false,
-  label = 'Evidencia Fotográfica (Cloudinary)',
-  helperText = 'Formatos recomendados: PNG, JPG, WEBP (hasta 10MB)',
+  directCloudinaryUpload = false,
+  label = 'Evidencia Fotográfica',
+  helperText = 'Formatos recomendados: PNG, JPG, WEBP (hasta 5MB)',
   className = '',
 }) => {
   const [isUploading, setIsUploading] = useState(false);
@@ -64,24 +65,34 @@ const EvidenciaUploader = ({
     setUploadProgress(15);
 
     try {
-      // Subida con tiempo de latencia / Cloudinary API
-      const result = await uploadImageToCloudinary(file, {
-        onProgress: (percent) => setUploadProgress(percent),
-        latencyMs: 1600,
-      });
+      let cloudinaryResult = null;
+      if (directCloudinaryUpload) {
+        cloudinaryResult = await uploadImageToCloudinary(file, {
+          onProgress: (percent) => setUploadProgress(percent),
+        });
+      } else {
+        setUploadProgress(50);
+      }
 
-      setUploadSuccess(true);
       if (onFileLoaded) {
-        onFileLoaded({
+        await onFileLoaded({
           file,
-          previewUrl: result.url,
+          previewUrl: cloudinaryResult?.url || null,
           name: file.name,
           size: file.size,
-          cloudinaryResult: result,
+          cloudinaryResult,
         });
       }
-    } catch {
-      setErrorMessage('Error al subir imagen a Cloudinary. Intenta nuevamente.');
+
+      setUploadProgress(100);
+      setUploadSuccess(true);
+    } catch (err) {
+      setErrorMessage(
+        err?.response?.data?.mensaje ||
+          err?.response?.data?.message ||
+          err?.message ||
+          'Error al subir la evidencia fotográfica. Intenta nuevamente.'
+      );
     } finally {
       setIsUploading(false);
       setUploadProgress(0);
@@ -135,7 +146,7 @@ const EvidenciaUploader = ({
     <div className={`space-y-2 ${className}`}>
       {label && (
         <label className="block text-sm font-medium text-gray-700">
-          {label} <span className="text-xs text-gray-400 font-normal">(Opcional)</span>
+          {label} <span className="text-xs text-gray-600 font-normal">(Opcional)</span>
         </label>
       )}
 
@@ -201,7 +212,7 @@ const EvidenciaUploader = ({
                     Procesando...
                   </span>
                   <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-primary-50 text-primary border border-primary-200">
-                    Cloudinary CDN
+                    Almacenamiento seguro
                   </span>
                 </div>
                 <p className="text-xs text-primary/90 font-medium">
@@ -273,7 +284,7 @@ const EvidenciaUploader = ({
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1.5">
                     <FiCheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Subido a Cloudinary</span>
+                    <span>Evidencia cargada</span>
                   </span>
                   {archivo?.size && (
                     <span className="text-xs text-gray-500 font-mono">
@@ -382,7 +393,7 @@ const EvidenciaUploader = ({
                   </span>
                   <span>o arrastra y suelta tu foto aquí</span>
                 </div>
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-gray-600">
                   {helperText}
                 </p>
               </div>

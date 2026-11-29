@@ -1,6 +1,7 @@
 /* oxlint-disable react/only-export-components */
 import React, { useEffect, useRef } from 'react';
 import { FiWifiOff, FiClock, FiCheck, FiX, FiInfo } from 'react-icons/fi';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 /**
  * Constantes y Enums del componente (Reglas SonarQube: Evitar Magic Strings y Números Mágicos)
@@ -54,6 +55,7 @@ const ModalHeader = ({ config, onClose, isSubmitting }) => (
   <div className="p-5 pb-4 flex items-start gap-4 border-b border-gray-100 dark:border-slate-800">
     <div
       className="w-11 h-11 rounded-xl bg-amber-500/15 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center flex-shrink-0 border border-amber-500/30"
+      role="img"
       aria-label={config.iconDescription}
     >
       <FiWifiOff className="w-5 h-5 animate-pulse" aria-hidden="true" />
@@ -79,7 +81,7 @@ const ModalHeader = ({ config, onClose, isSubmitting }) => (
       disabled={isSubmitting}
       data-testid="offline-modal-close-icon-btn"
       aria-label="Cerrar modal de advertencia"
-      className="text-gray-400 hover:text-gray-600 dark:hover:text-slate-200 p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      className="text-gray-600 hover:text-gray-800 dark:text-slate-400 dark:hover:text-slate-200 p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
     >
       <FiX className="w-5 h-5" aria-hidden="true" />
     </button>
@@ -151,6 +153,10 @@ const OfflineActionModal = ({
 }) => {
   const confirmButtonRef = useRef(null);
 
+  // TAL-204 (WCAG 2.1 AA): trampa de foco Tab/Shift+Tab y restauración de foco al cerrar.
+  // El cierre con Escape se mantiene en el listener global de más abajo (se evita doble manejo).
+  const dialogRef = useFocusTrap(Boolean(isOpen), { closeOnEscape: false });
+
   // Criterio 2: Cierre accesible mediante teclado (Escape)
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -199,6 +205,8 @@ const OfflineActionModal = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       data-testid="offline-action-modal-backdrop"
       className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-200"
       onClick={handleBackdropClick}
@@ -233,7 +241,7 @@ const OfflineActionModal = ({
           </div>
 
           {/* Criterio 3 / Consistencia: Mensaje institucional literal de sincronización */}
-          <div className="text-[11px] text-gray-400 dark:text-slate-500 italic">
+          <div className="text-[11px] text-gray-600 dark:text-slate-400 italic">
             {DEFAULT_OFFLINE_MESSAGE}
           </div>
         </div>

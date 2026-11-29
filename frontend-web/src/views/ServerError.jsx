@@ -80,7 +80,7 @@ const ServerError = () => {
         {/* Detalle técnico colapsable o legible */}
         <div className="mt-5 max-w-lg mx-auto bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs text-left">
           <div className="flex items-start gap-2.5">
-            <FiTerminal className="w-4 h-4 text-gray-400 mt-0.5 shrink-0" />
+            <FiTerminal className="w-4 h-4 text-gray-600 mt-0.5 shrink-0" />
             <div className="flex-1 text-xs">
               <p className="font-semibold text-gray-700">Diagnóstico sugerido:</p>
               <p className="text-gray-500 mt-0.5 text-[11px]">
@@ -119,7 +119,7 @@ const ServerError = () => {
 
         {/* Lista de comprobación rápida */}
         <div className="mt-12 pt-8 border-t border-gray-200 text-left max-w-xl mx-auto">
-          <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3 text-center sm:text-left">
+          <p className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-3 text-center sm:text-left">
             Pasos para la resolución del problema
           </p>
           <ul className="space-y-2 text-xs text-gray-600">
@@ -140,7 +140,7 @@ const ServerError = () => {
       </main>
 
       {/* Pie institucional */}
-      <footer className="max-w-5xl mx-auto w-full text-center py-4 text-xs text-gray-400">
+      <footer className="max-w-5xl mx-auto w-full text-center py-4 text-xs text-gray-600">
         Sistema de Gestión de Mantenimiento e Incidencias TI &copy; {new Date().getFullYear()} Universidad Católica de Temuco.
       </footer>
     </div>

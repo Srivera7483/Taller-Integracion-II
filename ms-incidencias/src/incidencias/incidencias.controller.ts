@@ -94,10 +94,13 @@ export class IncidenciasController {
   crear(
     @Body() body: CrearIncidenciaDto,
     @CurrentUser() usuario: JwtUser,
+    @Headers('authorization') authHeader?: string,
   ) {
     const idUsuario = usuario.sub || usuario.userId;
     if (!idUsuario) throw new UnauthorizedException('Usuario autenticado inválido');
-    return this.incidenciasService.crear(body, idUsuario, usuario.email);
+    return authHeader
+      ? this.incidenciasService.crear(body, idUsuario, usuario.email, authHeader)
+      : this.incidenciasService.crear(body, idUsuario, usuario.email);
   }
 
   @Get(':id_incidencia/prioridad-dinamica')
@@ -134,20 +137,20 @@ export class IncidenciasController {
 
     return authHeader
       ? this.incidenciasService.actualizarEstado(
-          incidenciaId,
-          body.id_estado,
-          idUsuario,
-          rolUsuario,
-          usuario.email,
-          authHeader,
-        )
+        incidenciaId,
+        body.id_estado,
+        idUsuario,
+        rolUsuario,
+        usuario.email,
+        authHeader,
+      )
       : this.incidenciasService.actualizarEstado(
-          incidenciaId,
-          body.id_estado,
-          idUsuario,
-          rolUsuario,
-          usuario.email,
-        );
+        incidenciaId,
+        body.id_estado,
+        idUsuario,
+        rolUsuario,
+        usuario.email,
+      );
   }
 
   @Patch(':id_incidencia/prioridad')
@@ -155,11 +158,18 @@ export class IncidenciasController {
   async clasificarPrioridad(
     @Param('id_incidencia', ParseUUIDPipe) idIncidencia: string,
     @Body() body: ClasificarPrioridadDto,
+    @Headers('authorization') authHeader?: string,
   ) {
-    return this.incidenciasService.clasificarPrioridad(
-      idIncidencia,
-      body.prioridad,
-    );
+    return authHeader
+      ? this.incidenciasService.clasificarPrioridad(
+        idIncidencia,
+        body.prioridad,
+        authHeader,
+      )
+      : this.incidenciasService.clasificarPrioridad(
+        idIncidencia,
+        body.prioridad,
+      );
   }
 
   /**
@@ -172,11 +182,18 @@ export class IncidenciasController {
   async clasificarPrioridadAlias(
     @Param('id_incidencia', ParseUUIDPipe) idIncidencia: string,
     @Body() body: ClasificarPrioridadDto,
+    @Headers('authorization') authHeader?: string,
   ) {
-    return this.incidenciasService.clasificarPrioridad(
-      idIncidencia,
-      body.prioridad,
-    );
+    return authHeader
+      ? this.incidenciasService.clasificarPrioridad(
+        idIncidencia,
+        body.prioridad,
+        authHeader,
+      )
+      : this.incidenciasService.clasificarPrioridad(
+        idIncidencia,
+        body.prioridad,
+      );
   }
 
   @Patch(':id_incidencia/resolver')
@@ -194,18 +211,18 @@ export class IncidenciasController {
 
     return authHeader
       ? this.incidenciasService.resolverIncidencia(
-          idIncidencia,
-          idUsuario,
-          rolUsuario,
-          usuario.email,
-          authHeader,
-        )
+        idIncidencia,
+        idUsuario,
+        rolUsuario,
+        usuario.email,
+        authHeader,
+      )
       : this.incidenciasService.resolverIncidencia(
-          idIncidencia,
-          idUsuario,
-          rolUsuario,
-          usuario.email,
-        );
+        idIncidencia,
+        idUsuario,
+        rolUsuario,
+        usuario.email,
+      );
   }
 
   @Get(':id_incidencia/historial')
@@ -224,12 +241,13 @@ export class IncidenciasController {
   crearEvidencia(
     @Param('id_incidencia', ParseUUIDPipe) id: string,
     @Body() body: CrearEvidenciaDto,
+    @CurrentUser() usuario: JwtUser,
     @UploadedFile(new FileMimeValidationPipe({ required: false })) file?: any,
   ) {
     if (file) {
-      return this.incidenciasService.crearEvidencia(id, body, file);
+      return this.incidenciasService.crearEvidencia(id, body, file, usuario);
     }
-    return this.incidenciasService.crearEvidencia(id, body);
+    return this.incidenciasService.crearEvidencia(id, body, undefined, usuario);
   }
 
   @Post(':id_incidencia/evidencias/upload')
@@ -239,11 +257,13 @@ export class IncidenciasController {
     @Param('id_incidencia', ParseUUIDPipe) id: string,
     @Body('id_tipo_evidencia') id_tipo_evidencia: string,
     @UploadedFile(new FileMimeValidationPipe({ required: true })) file: any,
+    @CurrentUser() usuario: JwtUser,
   ) {
     return this.incidenciasService.procesarYGuardarEvidencia(
       id,
       Number(id_tipo_evidencia),
       file,
+      usuario,
     );
   }
 }
@@ -255,7 +275,7 @@ export class IncidenciasController {
 @Controller('estadisticas')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class EstadisticasController {
-  constructor(private readonly incidenciasService: IncidenciasService) {}
+  constructor(private readonly incidenciasService: IncidenciasService) { }
 
   @Get('tiempo-resolucion')
   @RequirePermissions('estadisticas:ver')
