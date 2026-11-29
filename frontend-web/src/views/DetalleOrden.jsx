@@ -175,6 +175,8 @@ const DetalleOrden = () => {
   const estaCompletada =
     orden.estado?.toLowerCase() === 'completada' ||
     orden.estado?.toLowerCase() === 'resuelta' ||
+    orden.estado?.toLowerCase() === 'verificada' ||
+    orden.estado?.toLowerCase() === 'cerrada' ||
     orden.estado?.toLowerCase() === 'rechazada';
 
   return (
@@ -262,7 +264,7 @@ const DetalleOrden = () => {
               </div>
             </div>
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-              {orden.estado === 'Rechazada' ? 'Rechazada' : 'Resuelta'}
+              {orden.estado || 'Resuelta'}
             </span>
           </div>
 

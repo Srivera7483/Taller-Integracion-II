@@ -157,6 +157,7 @@ async function main() {
 
   const tecnicosCreados = [];
   const reportantesCreados = [];
+  const supervisoresCreados = [];
 
   for (const u of usuariosConfig) {
     const rolNormalizado = String(u.rol || '').trim().toUpperCase();
@@ -210,6 +211,7 @@ async function main() {
 
     if (roleId === rolTecnico.id) tecnicosCreados.push(user.id || user.userId);
     if (roleId === rolReportante.id) reportantesCreados.push(user.id || user.userId);
+    if (roleId === rolSupervisor.id) supervisoresCreados.push(user.id || user.userId);
   }
 
   if (tecnicosCreados.length === 0 || reportantesCreados.length === 0) {
@@ -279,16 +281,20 @@ async function main() {
   // 3. ESTADOS E INCIDENCIAS (4 estados oficiales: Reportada, Asignada, Resuelta, Rechazada)
   // ==========================================
   const estadosBase = [
-    { id_estado: 1, nombre_estado: 'Reportada' },
-    { id_estado: 2, nombre_estado: 'Asignada' },
-    { id_estado: 3, nombre_estado: 'Resuelta' },
-    { id_estado: 5, nombre_estado: 'Rechazada' },
+    { id_estado: 1, nombre_estado: 'Pendiente de revisión' },
+    { id_estado: 2, nombre_estado: 'Clasificada' },
+    { id_estado: 3, nombre_estado: 'Asignada' },
+    { id_estado: 4, nombre_estado: 'En diagnóstico' },
+    { id_estado: 5, nombre_estado: 'En reparación' },
+    { id_estado: 6, nombre_estado: 'Resuelta' },
+    { id_estado: 7, nombre_estado: 'Verificada' },
+    { id_estado: 8, nombre_estado: 'Cerrada' },
   ];
-  for (const eb of estadosBase) {
+  for (const estadoBase of estadosBase) {
     await incidenciasPrisma.estadoIncidencia.upsert({
-      where: { id_estado: eb.id_estado },
-      update: { nombre_estado: eb.nombre_estado },
-      create: eb,
+      where: { id_estado: estadoBase.id_estado },
+      update: { nombre_estado: estadoBase.nombre_estado },
+      create: estadoBase,
     });
   }
 
@@ -296,9 +302,6 @@ async function main() {
   await incidenciasPrisma.ordenTrabajo.deleteMany();
   await incidenciasPrisma.historialEstados.deleteMany();
   await incidenciasPrisma.incidencias.deleteMany();
-  await incidenciasPrisma.estadoIncidencia.deleteMany({
-    where: { id_estado: { in: [4, 6] } },
-  });
 
   const problemasEscolares = [
     { t: 'Proyector con imagen amarillenta', d: 'La lámpara del proyector parece estar agotándose.', prio: 'media' },
@@ -307,28 +310,123 @@ async function main() {
     { t: 'Equipo extremadamente lento', d: 'Al abrir software pesado, el equipo se congela por completo.', prio: 'baja' },
   ];
 
-  const cicloEstadosDemo = [1, 2, 3, 3, 5];
+  // Distribución realista sobre los 8 estados oficiales (incluye cierre temprano 1->8 y cierre completo 7->8).
+  const escenariosEstadosDemo = [1, 2, 3, 4, 5, 6, 7, 8, 'descarte', 6];
 
-  for (let i = 0; i < 20; i++) {
-    const activo = activosCreados[i % activosCreados.length];
-    const problema = problemasEscolares[i % problemasEscolares.length];
-    const tecnicoResp = tecnicosCreados[i % tecnicosCreados.length];
-    const idReportanteAleatorio = reportantesCreados[i % reportantesCreados.length];
+  for (let indice = 0; indice < 20; indice++) {
+    const activo = activosCreados[indice % activosCreados.length];
+    const problema = problemasEscolares[indice % problemasEscolares.length];
+    const tecnicoResp = tecnicosCreados[indice % tecnicosCreados.length];
+    const idReportanteAleatorio = reportantesCreados[indice % reportantesCreados.length];
+    const supervisorResp =
+      supervisoresCreados.length > 0
+        ? supervisoresCreados[indice % supervisoresCreados.length]
+        : tecnicoResp;
 
-    const diasAtras = (i % 15) + 1;
+    const diasAtras = (indice % 15) + 1;
     const fechaCreacion = new Date(Date.now() - diasAtras * 24 * 60 * 60 * 1000);
-    // Distribuir entre los 4 estados oficiales (1: Reportada, 2: Asignada, 3: Resuelta, 5: Rechazada)
-    const estadoSimulado = cicloEstadosDemo[i % cicloEstadosDemo.length];
-    const fechaOrden = new Date(fechaCreacion.getTime() + 60 * 60 * 1000);
-    const fechaCierre = new Date(fechaCreacion.getTime() + 3 * 60 * 60 * 1000);
+    const escenario = escenariosEstadosDemo[indice % escenariosEstadosDemo.length];
+    const esDescarte = escenario === 'descarte';
+    const estadoObjetivo = esDescarte ? 8 : escenario;
 
-    const requiereOrden = estadoSimulado >= 2;
+    const horaMs = 60 * 60 * 1000;
+    const fechaClasificacion = new Date(fechaCreacion.getTime() + 0.5 * horaMs);
+    const fechaOrden = new Date(fechaCreacion.getTime() + 1 * horaMs);
+    const fechaDiagnostico = new Date(fechaCreacion.getTime() + 1.5 * horaMs);
+    const fechaReparacion = new Date(fechaCreacion.getTime() + 2 * horaMs);
+    const fechaResolucion = new Date(fechaCreacion.getTime() + 3 * horaMs);
+    const fechaVerificacion = new Date(fechaCreacion.getTime() + 3.5 * horaMs);
+    const fechaCierre = new Date(fechaCreacion.getTime() + 4 * horaMs);
+
+    const historialCrear = [
+      {
+        id_historial: crypto.randomUUID(),
+        id_estado: 1,
+        id_usuario_cambio: idReportanteAleatorio,
+        comentario: null,
+        fecha_creacion: fechaCreacion,
+      },
+    ];
+
+    if (esDescarte) {
+      historialCrear.push({
+        id_historial: crypto.randomUUID(),
+        id_estado: 8,
+        id_usuario_cambio: supervisorResp,
+        comentario: 'Reporte desestimado en revisión inicial: equipo operativo tras verificación remota.',
+        fecha_creacion: fechaClasificacion,
+      });
+    } else {
+      if (estadoObjetivo >= 2) {
+        historialCrear.push({
+          id_historial: crypto.randomUUID(),
+          id_estado: 2,
+          id_usuario_cambio: supervisorResp,
+          comentario: 'Prioridad evaluada y clasificada por supervisión.',
+          fecha_creacion: fechaClasificacion,
+        });
+      }
+      if (estadoObjetivo >= 3) {
+        historialCrear.push({
+          id_historial: crypto.randomUUID(),
+          id_estado: 3,
+          id_usuario_cambio: supervisorResp,
+          comentario: null,
+          fecha_creacion: fechaOrden,
+        });
+      }
+      if (estadoObjetivo >= 4) {
+        historialCrear.push({
+          id_historial: crypto.randomUUID(),
+          id_estado: 4,
+          id_usuario_cambio: tecnicoResp,
+          comentario: 'Diagnóstico en curso sobre el activo reportado.',
+          fecha_creacion: fechaDiagnostico,
+        });
+      }
+      if (estadoObjetivo >= 5) {
+        historialCrear.push({
+          id_historial: crypto.randomUUID(),
+          id_estado: 5,
+          id_usuario_cambio: tecnicoResp,
+          comentario: null,
+          fecha_creacion: fechaReparacion,
+        });
+      }
+      if (estadoObjetivo >= 6) {
+        historialCrear.push({
+          id_historial: crypto.randomUUID(),
+          id_estado: 6,
+          id_usuario_cambio: tecnicoResp,
+          comentario: 'Se realizó limpieza preventiva de contactos, ajuste de parámetros y pruebas satisfactorias.',
+          fecha_creacion: fechaResolucion,
+        });
+      }
+      if (estadoObjetivo >= 7) {
+        historialCrear.push({
+          id_historial: crypto.randomUUID(),
+          id_estado: 7,
+          id_usuario_cambio: supervisorResp,
+          comentario: 'Solución verificada conforme a estándares de operación.',
+          fecha_creacion: fechaVerificacion,
+        });
+      }
+      if (estadoObjetivo === 8) {
+        historialCrear.push({
+          id_historial: crypto.randomUUID(),
+          id_estado: 8,
+          id_usuario_cambio: supervisorResp,
+          comentario: null,
+          fecha_creacion: fechaCierre,
+        });
+      }
+    }
+
+    const requiereOrden = !esDescarte && estadoObjetivo >= 3;
     const diagnosticoSemilla =
-      estadoSimulado === 5
-        ? 'Incidencia desestimada tras inspección en terreno: el cable HDMI del docente estaba desconectado y el equipo UCT opera dentro de parámetros normales.'
-        : estadoSimulado === 3
-          ? 'Se realizó limpieza preventiva de contactos, ajuste de parámetros y pruebas de estrés satisfactorias.'
-          : null;
+      !esDescarte && estadoObjetivo >= 4
+        ? 'Se inspeccionó el componente afectado y se documentó el procedimiento técnico correctivo.'
+        : null;
 
     await incidenciasPrisma.incidencias.create({
       data: {
@@ -340,49 +438,22 @@ async function main() {
         prioridad: problema.prio,
         fecha_creacion: fechaCreacion,
         historial_estados: {
-          create: [
-            {
-              id_historial: crypto.randomUUID(),
-              id_estado: 1,
-              id_usuario_cambio: idReportanteAleatorio,
-              fecha_creacion: fechaCreacion,
-            },
-            ...(estadoSimulado >= 2
-              ? [
-                  {
-                    id_historial: crypto.randomUUID(),
-                    id_estado: 2,
-                    id_usuario_cambio: tecnicoResp,
-                    fecha_creacion: fechaOrden,
-                  },
-                ]
-              : []),
-            ...(estadoSimulado === 3 || estadoSimulado === 5
-              ? [
-                  {
-                    id_historial: crypto.randomUUID(),
-                    id_estado: estadoSimulado,
-                    id_usuario_cambio: tecnicoResp,
-                    fecha_creacion: fechaCierre,
-                  },
-                ]
-              : []),
-          ],
+          create: historialCrear,
         },
         ...(requiereOrden
           ? {
-              ordenes_trabajo: {
-                create: [
-                  {
-                    id_orden: crypto.randomUUID(),
-                    id_tecnico: tecnicoResp,
-                    diagnostico_tecnico: diagnosticoSemilla,
-                    fecha_creacion: fechaOrden,
-                    fecha_cierre: estadoSimulado === 3 || estadoSimulado === 5 ? fechaCierre : null,
-                  },
-                ],
-              },
-            }
+            ordenes_trabajo: {
+              create: [
+                {
+                  id_orden: crypto.randomUUID(),
+                  id_tecnico: tecnicoResp,
+                  diagnostico_tecnico: diagnosticoSemilla,
+                  fecha_creacion: fechaOrden,
+                  fecha_cierre: estadoObjetivo >= 6 ? fechaResolucion : null,
+                },
+              ],
+            },
+          }
           : {}),
       },
     });

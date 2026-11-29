@@ -21,14 +21,14 @@ export const STORE_NAMES = Object.freeze({
 });
 
 export const ESTADOS_CATALOGO_POR_DEFECTO = Object.freeze([
-  { id: 'est-inc-1', id_estado: 1, nombre_estado: 'Reportada', tipo: 'incidencia' },
-  { id: 'est-inc-2', id_estado: 2, nombre_estado: 'Pendiente', tipo: 'incidencia' },
-  { id: 'est-inc-3', id_estado: 3, nombre_estado: 'Asignada', tipo: 'incidencia' },
-  { id: 'est-inc-4', id_estado: 4, nombre_estado: 'En Progreso', tipo: 'incidencia' },
-  { id: 'est-inc-5', id_estado: 5, nombre_estado: 'Completada', tipo: 'incidencia' },
-  { id: 'est-inc-6', id_estado: 6, nombre_estado: 'Resuelta', tipo: 'incidencia' },
-  { id: 'est-inc-7', id_estado: 7, nombre_estado: 'Rechazado', tipo: 'incidencia' },
-  { id: 'est-inc-8', id_estado: 8, nombre_estado: 'Cerrada', tipo: 'incidencia' },
+  { id: 'est-inc-1', id_estado: 1, nombre_estado: 'Pendiente de revisión', orden: 1, es_final: false, tipo: 'incidencia' },
+  { id: 'est-inc-2', id_estado: 2, nombre_estado: 'Clasificada', orden: 2, es_final: false, tipo: 'incidencia' },
+  { id: 'est-inc-3', id_estado: 3, nombre_estado: 'Asignada', orden: 3, es_final: false, tipo: 'incidencia' },
+  { id: 'est-inc-4', id_estado: 4, nombre_estado: 'En diagnóstico', orden: 4, es_final: false, tipo: 'incidencia' },
+  { id: 'est-inc-5', id_estado: 5, nombre_estado: 'En reparación', orden: 5, es_final: false, tipo: 'incidencia' },
+  { id: 'est-inc-6', id_estado: 6, nombre_estado: 'Resuelta', orden: 6, es_final: false, tipo: 'incidencia' },
+  { id: 'est-inc-7', id_estado: 7, nombre_estado: 'Verificada', orden: 7, es_final: false, tipo: 'incidencia' },
+  { id: 'est-inc-8', id_estado: 8, nombre_estado: 'Cerrada', orden: 8, es_final: true, tipo: 'incidencia' },
   { id: 'est-act-1', id_estado_activo: 1, nombre_estado: 'Operativo', tipo: 'activo' },
   { id: 'est-act-2', id_estado_activo: 2, nombre_estado: 'En Mantenimiento', tipo: 'activo' },
   { id: 'est-act-3', id_estado_activo: 3, nombre_estado: 'En Revisión', tipo: 'activo' },

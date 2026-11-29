@@ -4,19 +4,13 @@ import {
   ReportePrioridadesDinamicas,
 } from './interfaces/prioridad-dinamica.interface';
 import { PrioridadDinamicaQueryDto } from './dto/prioridad-dinamica-query.dto';
+import { esEstadoSuspendidoPrioridadDinamica } from './estados-incidencia.config';
 
 @Injectable()
 export class PrioridadDinamicaService {
   private readonly logger = new Logger(PrioridadDinamicaService.name);
 
   private readonly ESCALA_PRIORIDADES: string[] = ['Baja', 'Media', 'Alta', 'Crítica'];
-
-  private readonly ESTADOS_TERMINALES: string[] = [
-    'RESUELTA',
-    'CERRADA',
-    'RECHAZADA',
-    'COMPLETADA',
-  ];
 
   /**
    * Normaliza la prioridad base a uno de los valores válidos del sistema.
@@ -37,12 +31,12 @@ export class PrioridadDinamicaService {
   }
 
   /**
-   * Determina si un estado es considerado inactivo/pendiente de atención.
+   * Determina si la prioridad dinámica debe seguir escalando (activa en estados 1-5,
+   * suspendida en 6-7, desactivada en 8 y reactivada al volver de 6 -> 5).
    */
   esEstadoInactivo(nombreEstado?: string | null): boolean {
     if (!nombreEstado) return true;
-    const norm = nombreEstado.trim().toUpperCase();
-    return !this.ESTADOS_TERMINALES.includes(norm);
+    return !esEstadoSuspendidoPrioridadDinamica(null, nombreEstado);
   }
 
   /**

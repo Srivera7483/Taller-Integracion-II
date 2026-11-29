@@ -23,15 +23,20 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/permissions.guard';
-import { RequirePermissions } from '../auth/permissions.decorator';
+import {
+  RequireAnyPermission,
+  RequirePermissions,
+} from '../auth/permissions.decorator';
 import type { JwtUser } from '../auth/auth.types';
 import { CrearEvidenciaDto } from './dto/crear-evidencia.dto';
 import { CrearIncidenciaDto } from './dto/crear-incidencia.dto';
 import { ActualizarEstadoDto } from './dto/actualizar-estado.dto';
 import { ClasificarPrioridadDto } from './dto/clasificar-prioridad.dto';
+import { ResolverIncidenciaDto } from './dto/resolver-incidencia.dto';
 import { ListarIncidenciasQueryDto } from './dto/listar-incidencias-query.dto';
 import { PrioridadDinamicaQueryDto } from './dto/prioridad-dinamica-query.dto';
 import { ExportarIncidenciasQueryDto } from './dto/exportar-incidencias-query.dto';
+import { PERMISOS_CAMBIO_ESTADO_PATCH } from './estados-incidencia.config';
 import { IncidenciasService } from './incidencias.service';
 import { FileMimeValidationPipe } from '../validators/file-mime.pipe';
 
@@ -122,7 +127,7 @@ export class IncidenciasController {
   }
 
   @Patch(':id_incidencia/estado')
-  @RequirePermissions('incidencias:resolver')
+  @RequireAnyPermission(...PERMISOS_CAMBIO_ESTADO_PATCH)
   async actualizarEstado(
     @Param('id_incidencia', ParseUUIDPipe) incidenciaId: string,
     @Body() body: ActualizarEstadoDto,
@@ -135,22 +140,18 @@ export class IncidenciasController {
       throw new UnauthorizedException('Usuario autenticado inválido');
     }
 
-    return authHeader
-      ? this.incidenciasService.actualizarEstado(
-        incidenciaId,
-        body.id_estado,
-        idUsuario,
-        rolUsuario,
-        usuario.email,
-        authHeader,
-      )
-      : this.incidenciasService.actualizarEstado(
-        incidenciaId,
-        body.id_estado,
-        idUsuario,
-        rolUsuario,
-        usuario.email,
-      );
+    const comentario = body.comentario ?? body.motivo_rechazo;
+
+    return this.incidenciasService.actualizarEstado(
+      incidenciaId,
+      body.id_estado,
+      idUsuario,
+      rolUsuario,
+      usuario.email,
+      authHeader,
+      comentario,
+      usuario.permissions,
+    );
   }
 
   @Patch(':id_incidencia/prioridad')
@@ -158,42 +159,40 @@ export class IncidenciasController {
   async clasificarPrioridad(
     @Param('id_incidencia', ParseUUIDPipe) idIncidencia: string,
     @Body() body: ClasificarPrioridadDto,
+    @CurrentUser() usuario?: JwtUser,
     @Headers('authorization') authHeader?: string,
   ) {
-    return authHeader
-      ? this.incidenciasService.clasificarPrioridad(
-        idIncidencia,
-        body.prioridad,
-        authHeader,
-      )
-      : this.incidenciasService.clasificarPrioridad(
-        idIncidencia,
-        body.prioridad,
-      );
+    const idUsuario = usuario?.sub || usuario?.userId;
+    return this.incidenciasService.clasificarPrioridad(
+      idIncidencia,
+      body.prioridad,
+      authHeader,
+      idUsuario,
+      body.comentario,
+    );
   }
 
   /**
-   * Alias opcional negociado con TI-IV: PATCH /incidencias/{id_incidencia}/clasificacion.
+   * Alias negociado con TI-IV: PATCH /incidencias/{id_incidencia}/clasificacion.
    * Equivalente a PATCH /incidencias/{id_incidencia}/prioridad, protegido con PBAC
-   * (incidencias:clasificar_prioridad).
+   * (incidencias:clasificar_prioridad) y con soporte de comentario opcional.
    */
   @Patch(':id_incidencia/clasificacion')
   @RequirePermissions('incidencias:clasificar_prioridad')
   async clasificarPrioridadAlias(
     @Param('id_incidencia', ParseUUIDPipe) idIncidencia: string,
     @Body() body: ClasificarPrioridadDto,
+    @CurrentUser() usuario?: JwtUser,
     @Headers('authorization') authHeader?: string,
   ) {
-    return authHeader
-      ? this.incidenciasService.clasificarPrioridad(
-        idIncidencia,
-        body.prioridad,
-        authHeader,
-      )
-      : this.incidenciasService.clasificarPrioridad(
-        idIncidencia,
-        body.prioridad,
-      );
+    const idUsuario = usuario?.sub || usuario?.userId;
+    return this.incidenciasService.clasificarPrioridad(
+      idIncidencia,
+      body.prioridad,
+      authHeader,
+      idUsuario,
+      body.comentario,
+    );
   }
 
   @Patch(':id_incidencia/resolver')
@@ -201,6 +200,7 @@ export class IncidenciasController {
   async resolverIncidencia(
     @Param('id_incidencia', ParseUUIDPipe) idIncidencia: string,
     @CurrentUser() usuario: JwtUser,
+    @Body() body?: ResolverIncidenciaDto,
     @Headers('authorization') authHeader?: string,
   ) {
     const idUsuario = usuario.sub || usuario.userId;
@@ -209,25 +209,23 @@ export class IncidenciasController {
       throw new UnauthorizedException('Usuario autenticado inválido');
     }
 
-    return authHeader
-      ? this.incidenciasService.resolverIncidencia(
-        idIncidencia,
-        idUsuario,
-        rolUsuario,
-        usuario.email,
-        authHeader,
-      )
-      : this.incidenciasService.resolverIncidencia(
-        idIncidencia,
-        idUsuario,
-        rolUsuario,
-        usuario.email,
-      );
+    return this.incidenciasService.resolverIncidencia(
+      idIncidencia,
+      idUsuario,
+      rolUsuario,
+      usuario.email,
+      authHeader,
+      body?.comentario,
+      usuario.permissions,
+    );
   }
 
   @Get(':id_incidencia/historial')
-  listarHistorial(@Param('id_incidencia', ParseUUIDPipe) id: string) {
-    return this.incidenciasService.listarHistorial(id);
+  listarHistorial(
+    @Param('id_incidencia', ParseUUIDPipe) id: string,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    return this.incidenciasService.listarHistorial(id, authHeader);
   }
 
   @Get(':id_incidencia/evidencias')

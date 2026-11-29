@@ -25,13 +25,19 @@ import {
   FiCheckCircle,
   FiLock,
   FiExternalLink,
-  FiAlertTriangle,
   FiX,
   FiFileText,
 } from 'react-icons/fi';
 import { useToast } from '../context/ToastContext';
 import api from '../services/api';
 import { guardarOrdenesOffline, obtenerOrdenesOffline } from '../services/storage/offlineDb';
+import {
+  CATALOGO_ESTADOS_INCIDENCIA,
+  ESTADOS_INCIDENCIA_ID,
+  esEstadoResueltoOCerrado,
+  obtenerIdEstadoIncidencia,
+  obtenerNombreEstadoCanonico,
+} from '../constants/estadosIncidencia.js';
 
 const Incidencias = () => {
   const { showToast } = useToast();
@@ -45,7 +51,8 @@ const Incidencias = () => {
   const [autocompletadoAbierto, setAutocompletadoAbierto] = useState(false);
   const [indiceSugerenciaActiva, setIndiceSugerenciaActiva] = useState(-1);
   const contenedorBuscadorRef = useRef(null);
-  const [filtroEstado, setFiltroEstado] = useState('Todas');
+  const [filtroAlcance, setFiltroAlcance] = useState('Todas');
+  const [filtroEstado, setFiltroEstado] = useState('Todos');
   const [filtroPrioridad, setFiltroPrioridad] = useState('Todas');
   
   // Estado para el modal de cierre / rechazo de mantenimiento
@@ -220,25 +227,16 @@ const Incidencias = () => {
     return () => window.removeEventListener('incidencia-creada', handleIncidenciaCreada);
   }, [cargarIncidenciasReales]);
 
-  // Función auxiliar para obtener el nombre canónico entre los 4 estados oficiales
-  const getNombreEstado = (estado) => {
-    const raw = !estado
-      ? 'Reportada'
-      : typeof estado === 'object'
-        ? estado.nombre_estado || estado.nombre || 'Reportada'
-        : String(estado);
-    const lower = raw.trim().toLowerCase();
-    if (lower === 'reportada' || lower === 'pendiente') return 'Reportada';
-    if (lower === 'asignada' || lower === 'en progreso' || lower === 'en proceso') return 'Asignada';
-    if (lower === 'resuelta' || lower === 'completada' || lower === 'cerrada') return 'Resuelta';
-    if (lower === 'rechazada' || lower === 'rechazado') return 'Rechazada';
-    return raw;
-  };
+  const getNombreEstado = (estado) => obtenerNombreEstadoCanonico(estado);
+
+  const conteosPorEstadoId = incidencias.reduce((acumulador, incidencia) => {
+    const idEstado = obtenerIdEstadoIncidencia(incidencia.estado);
+    acumulador[idEstado] = (acumulador[idEstado] || 0) + 1;
+    return acumulador;
+  }, {});
 
   const counts = incidencias.reduce(
     (acc, inc) => {
-      const estadoStr = getNombreEstado(inc.estado);
-      acc[estadoStr] = (acc[estadoStr] || 0) + 1;
       acc['Todas'] = (acc['Todas'] || 0) + 1;
 
       if (esIncidenciaReportadaPorMi(inc)) {
@@ -254,11 +252,7 @@ const Incidencias = () => {
       Todas: 0,
       'Mis Incidencias': 0,
       'Mis Asignadas': 0,
-      Reportada: 0,
-      Asignada: 0,
-      Resuelta: 0,
-      Rechazada: 0,
-    }
+    },
   );
 
   if (typeof totalGlobal === 'number' && totalGlobal > counts.Todas) {
@@ -350,18 +344,16 @@ const Incidencias = () => {
 
     const matchBusqueda = !texto || coincideTitulo || coincideActivo || coincideTecnico || coincideId;
 
-    const incEstado = getNombreEstado(inc.estado);
-    let matchEstado = true;
-
-    if (filtroEstado === 'Todas') {
-      matchEstado = true;
-    } else if (filtroEstado === 'Mis Incidencias') {
-      matchEstado = esIncidenciaReportadaPorMi(inc);
-    } else if (filtroEstado === 'Mis Asignadas') {
-      matchEstado = esIncidenciaAsignadaAMi(inc);
-    } else {
-      matchEstado = incEstado.toLowerCase() === filtroEstado.toLowerCase();
+    let matchAlcance = true;
+    if (filtroAlcance === 'Mis Incidencias') {
+      matchAlcance = esIncidenciaReportadaPorMi(inc);
+    } else if (filtroAlcance === 'Mis Asignadas') {
+      matchAlcance = esIncidenciaAsignadaAMi(inc);
     }
+
+    const idEstadoIncidencia = obtenerIdEstadoIncidencia(inc.estado);
+    const matchEstado =
+      filtroEstado === 'Todos' || idEstadoIncidencia === Number(filtroEstado);
 
     const prioEfectiva = (inc.prioridad || 'media')
       .toLowerCase()
@@ -370,7 +362,7 @@ const Incidencias = () => {
     const matchPrioridad =
       filtroPrioridad === 'Todas' || prioEfectiva === filtroPrioridad.toLowerCase();
 
-    return matchBusqueda && matchEstado && matchPrioridad;
+    return matchBusqueda && matchAlcance && matchEstado && matchPrioridad;
   });
 
   const getPriorityStyle = (prioridad) => {
@@ -556,39 +548,55 @@ const Incidencias = () => {
         )}
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="overflow-x-auto pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 flex-1">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="overflow-x-auto pb-2 -mx-4 px-4 sm:mx-0 sm:px-0">
           <StatusFilter
             options={[
               'Todas',
               ...(puedeCrearIncidencias ? ['Mis Incidencias'] : []),
               ...(puedeResolver ? ['Mis Asignadas'] : []),
-              'Reportada',
-              'Asignada',
-              'Resuelta',
-              'Rechazada',
             ]}
-            activeFilter={filtroEstado}
-            onFilterChange={setFiltroEstado}
+            activeFilter={filtroAlcance}
+            onFilterChange={setFiltroAlcance}
             counts={counts}
           />
         </div>
-        <div className="flex items-center gap-2 self-end sm:self-center">
-          <label htmlFor="filtro-prioridad-incidencias" className="text-xs font-semibold text-gray-600">
-            Prioridad:
-          </label>
-          <select
-            id="filtro-prioridad-incidencias"
-            value={filtroPrioridad}
-            onChange={(e) => setFiltroPrioridad(e.target.value)}
-            className="text-xs font-semibold bg-white border border-gray-300 rounded-lg px-2.5 py-2 text-gray-700 focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none cursor-pointer"
-          >
-            <option value="Todas">Todas</option>
-            <option value="critica">Crítica</option>
-            <option value="alta">Alta</option>
-            <option value="media">Media</option>
-            <option value="baja">Baja</option>
-          </select>
+        <div className="flex flex-wrap items-center gap-3 self-end lg:self-center">
+          <div className="flex items-center gap-2">
+            <label htmlFor="filtro-estado-incidencias" className="text-xs font-semibold text-gray-600">
+              Estado:
+            </label>
+            <select
+              id="filtro-estado-incidencias"
+              value={filtroEstado}
+              onChange={(evento) => setFiltroEstado(evento.target.value)}
+              className="text-xs font-semibold bg-white border border-gray-300 rounded-lg px-2.5 py-2 text-gray-700 focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none cursor-pointer"
+            >
+              <option value="Todos">Todos los estados ({incidencias.length})</option>
+              {CATALOGO_ESTADOS_INCIDENCIA.map((estadoItem) => (
+                <option key={estadoItem.id_estado} value={String(estadoItem.id_estado)}>
+                  {estadoItem.orden}. {estadoItem.nombre_estado} ({conteosPorEstadoId[estadoItem.id_estado] || 0})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="filtro-prioridad-incidencias" className="text-xs font-semibold text-gray-600">
+              Prioridad:
+            </label>
+            <select
+              id="filtro-prioridad-incidencias"
+              value={filtroPrioridad}
+              onChange={(e) => setFiltroPrioridad(e.target.value)}
+              className="text-xs font-semibold bg-white border border-gray-300 rounded-lg px-2.5 py-2 text-gray-700 focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none cursor-pointer"
+            >
+              <option value="Todas">Todas</option>
+              <option value="critica">Crítica</option>
+              <option value="alta">Alta</option>
+              <option value="media">Media</option>
+              <option value="baja">Baja</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -615,9 +623,10 @@ const Incidencias = () => {
               inc.codigo_qr_activo ||
               activoCat?.codigoQr ||
               (inc.id_activo ? inc.id_activo.substring(0, 8) : 'Sin activo');
+            const idEstadoInc = obtenerIdEstadoIncidencia(inc.estado);
             const esMio = esIncidenciaAsignadaAMi(inc);
-            const estaCompletada = ['completada', 'resuelta', 'cerrada'].includes(estadoTexto.toLowerCase());
-            const esRechazado = ['rechazado', 'rechazada'].includes(estadoTexto.toLowerCase());
+            const estaCompletada = esEstadoResueltoOCerrado(idEstadoInc);
+            const listaParaResolver = idEstadoInc === ESTADOS_INCIDENCIA_ID.EN_REPARACION;
 
             return (
               <div key={idTexto} className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 space-y-3">
@@ -667,14 +676,14 @@ const Incidencias = () => {
                           Orden
                         </Link>
                       )}
-                      {esRechazado ? (
-                        <Link to={`/incidencias/${idTexto}`} className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-200 rounded-lg font-semibold text-xs shadow-2xs flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                          <FiAlertTriangle className="w-3.5 h-3.5" aria-hidden="true" /> Rechazo
-                        </Link>
-                      ) : esMio && puedeResolver && !estaCompletada ? (
+                      {esMio && puedeResolver && listaParaResolver ? (
                         <button type="button" onClick={() => abrirModalParaIncidencia(inc)} className="px-3 py-1.5 bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                          <FiCheckCircle className="w-3.5 h-3.5" aria-hidden="true" /> Tarea
+                          <FiCheckCircle className="w-3.5 h-3.5" aria-hidden="true" /> Resolver
                         </button>
+                      ) : !estaCompletada && esMio && puedeResolver ? (
+                        <Link to={`/incidencias/${idTexto}`} className="px-3 py-1.5 bg-primary-50 text-primary border border-primary-200 rounded-lg font-semibold text-xs flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                          Gestionar
+                        </Link>
                       ) : null}
 
                       {puedeAsignar && !nombreTecnicoReal && !estaCompletada && (
@@ -725,9 +734,10 @@ const Incidencias = () => {
                     nombreActivoResuelto ||
                     qrActivoResuelto ||
                     (inc.id_activo ? inc.id_activo.substring(0, 8) : null);
+                  const idEstadoInc = obtenerIdEstadoIncidencia(inc.estado);
                   const esMio = esIncidenciaAsignadaAMi(inc);
-                  const estaCompletada = ['completada', 'resuelta', 'cerrada'].includes(estadoTexto.toLowerCase());
-                  const esRechazado = ['rechazado', 'rechazada'].includes(estadoTexto.toLowerCase());
+                  const estaCompletada = esEstadoResueltoOCerrado(idEstadoInc);
+                  const listaParaResolver = idEstadoInc === ESTADOS_INCIDENCIA_ID.EN_REPARACION;
 
                   const esDestacadaWs = Boolean(idTexto && filasRecientesWs[idTexto]);
 
@@ -795,18 +805,18 @@ const Incidencias = () => {
                               <span>Ver Orden</span>
                             </Link>
                           )}
-                          {esRechazado ? (
-                            <Link to={`/incidencias/${idTexto}`} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-50 text-red-700 border border-red-200 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                              <FiAlertTriangle className="w-3.5 h-3.5" aria-hidden="true" /> Ver Rechazo
-                            </Link>
-                          ) : estaCompletada ? (
+                          {estaCompletada ? (
                             <Link to={`/incidencias/${idTexto}`} className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                              <FiCheckCircle className="w-3.5 h-3.5" aria-hidden="true" /> Ver Cierre
+                              <FiCheckCircle className="w-3.5 h-3.5" aria-hidden="true" /> Ver Detalle
                             </Link>
-                          ) : esMio && puedeResolver ? (
+                          ) : esMio && puedeResolver && listaParaResolver ? (
                             <button type="button" onClick={() => abrirModalParaIncidencia(inc)} className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1">
                               <FiCheckCircle className="w-3.5 h-3.5" aria-hidden="true" /> Finalizar Tarea
                             </button>
+                          ) : esMio && puedeResolver ? (
+                            <Link to={`/incidencias/${idTexto}`} className="inline-flex items-center gap-1 px-3 py-1.5 bg-primary-50 hover:bg-primary-100 text-primary border border-primary-200 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                              Gestionar
+                            </Link>
                           ) : nombreTecnicoReal ? (
                             <span className="inline-flex items-center gap-1 text-[11px] text-gray-700 bg-gray-50 px-2.5 py-1.5 rounded-lg border border-gray-200">
                               <FiLock className="w-3 h-3" aria-hidden="true" /> De otro técnico

@@ -18,6 +18,12 @@ import {
   ResultadoLoteSincronizacion,
   TIPOS_ACCION_VALIDOS,
 } from './sincronizacion.types';
+import {
+  buscarTransicionEstado,
+  esEstadoTerminalIncidencia,
+  ESTADOS_PROHIBIDOS_EN_PATCH_ESTADO,
+  IDS_ESTADOS_OFICIALES,
+} from '../incidencias/estados-incidencia.config';
 
 /**
  * TAL-192: Servicio de sincronización masiva en lote para datos offline.
@@ -33,7 +39,7 @@ export class SincronizacionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly incidenciasService: IncidenciasService,
-  ) {}
+  ) { }
 
   async procesarLote(
     acciones: SyncActionDto[],
@@ -292,9 +298,15 @@ export class SincronizacionService {
       }
 
       const idEstadoNum = Number(idEstado);
-      if (idEstadoNum === 4 || idEstadoNum === 6) {
+      if (!IDS_ESTADOS_OFICIALES.includes(idEstadoNum)) {
         throw new BadRequestException(
-          'Estado retirado: solo se admiten Reportada (1), Asignada (2), Resuelta (3) y Rechazada (5).',
+          'Estado no válido: solo se admiten los estados oficiales del 1 al 8.',
+        );
+      }
+
+      if (ESTADOS_PROHIBIDOS_EN_PATCH_ESTADO.includes(idEstadoNum)) {
+        throw new ConflictException(
+          'Transición no permitida vía actualizar_estado: los estados 2 (Clasificada) y 3 (Asignada) deben registrarse desde sus flujos dedicados.',
         );
       }
 
@@ -307,12 +319,18 @@ export class SincronizacionService {
         );
       }
 
-      // TAL-193: Validar concurrencia optimista comparando timestamp_local contra HISTORIAL_ESTADOS
+      const comentarioRaw = payload.comentario ?? payload.motivo_rechazo;
+      const comentarioLimpio =
+        typeof comentarioRaw === 'string' && comentarioRaw.trim()
+          ? comentarioRaw.trim()
+          : null;
+
+      // TAL-193: Validar concurrencia optimista y máquina de 8 estados contra HISTORIAL_ESTADOS
       if (typeof tx.historialEstados?.findFirst === 'function') {
         const ultimoHistorial = await tx.historialEstados.findFirst({
           where: { id_incidencia: idIncidencia },
           orderBy: [{ fecha_creacion: 'desc' }, { id_historial: 'desc' }],
-          include: { estado: { select: { nombre_estado: true } } },
+          include: { estado: { select: { id_estado: true, nombre_estado: true } } },
         });
 
         if (ultimoHistorial?.fecha_creacion) {
@@ -325,24 +343,41 @@ export class SincronizacionService {
           }
         }
 
-        const estadoServidorNorm = (ultimoHistorial?.estado?.nombre_estado ?? '').trim().toLowerCase();
         if (
-          ultimoHistorial?.id_estado === 3 ||
-          ultimoHistorial?.id_estado === 5 ||
-          estadoServidorNorm === 'resuelta' ||
-          estadoServidorNorm === 'rechazada'
+          esEstadoTerminalIncidencia(
+            ultimoHistorial?.id_estado,
+            ultimoHistorial?.estado?.nombre_estado,
+          )
         ) {
           throw new ConflictException(
             `Conflicto de estado terminal (409): la incidencia ya se encuentra finalizada en '${ultimoHistorial?.estado?.nombre_estado ?? ultimoHistorial?.id_estado}'.`,
           );
+        }
+
+        if (ultimoHistorial?.id_estado) {
+          const transicion = buscarTransicionEstado(
+            ultimoHistorial.id_estado,
+            idEstadoNum,
+          );
+          if (!transicion || transicion.via !== 'estado') {
+            throw new ConflictException(
+              `Transición offline no permitida desde estado ${ultimoHistorial.id_estado} hacia ${idEstadoNum}.`,
+            );
+          }
+          if (transicion.requiere_comentario && !comentarioLimpio) {
+            throw new BadRequestException(
+              `La transición hacia '${estado.nombre_estado}' requiere un comentario obligatorio.`,
+            );
+          }
         }
       }
 
       await tx.historialEstados.create({
         data: {
           id_incidencia: idIncidencia,
-          id_estado: Number(idEstado),
+          id_estado: idEstadoNum,
           id_usuario_cambio: idUsuario,
+          comentario: comentarioLimpio,
         },
       });
     });

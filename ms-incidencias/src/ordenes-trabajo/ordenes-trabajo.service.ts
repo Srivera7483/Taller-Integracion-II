@@ -17,14 +17,10 @@ import {
   IncidenciaActualizadaPayload,
 } from '../websockets/incidencias.gateway';
 import { RabbitmqProducerService } from '../rabbitmq/rabbitmq-producer.service';
-
-const ESTADOS_CERRADOS = [
-  'completada',
-  'resuelta',
-  'rechazada',
-  'cerrada',
-  'cancelada',
-];
+import {
+  esEstadoSinAsignacionPermitida,
+  ESTADOS_INCIDENCIA_ID,
+} from '../incidencias/estados-incidencia.config';
 
 @Injectable()
 export class OrdenesTrabajoService {
@@ -86,21 +82,21 @@ export class OrdenesTrabajoService {
    * Valida contra ms-auth que el técnico exista en BD, esté activo y posea rol TECNICO.
    */
   private async validarTecnicoEnAuth(
-      idTecnico: string,
-      authHeader?: string,
-    ): Promise<{ email?: string; nombre?: string }> {
-      const baseUrls = Array.from(
-        new Set(
-          [
-            process.env.MS_AUTH_URL,
-            process.env.AUTH_SERVICE_URL,
-            'http://localhost:3001',
-            'http://ms-auth:3001',
-          ]
-            .filter((u): u is string => Boolean(u))
-            .map((u) => u.replace(/\/$/, '')),
-        ),
-      );
+    idTecnico: string,
+    authHeader?: string,
+  ): Promise<{ email?: string; nombre?: string }> {
+    const baseUrls = Array.from(
+      new Set(
+        [
+          process.env.MS_AUTH_URL,
+          process.env.AUTH_SERVICE_URL,
+          'http://localhost:3001',
+          'http://ms-auth:3001',
+        ]
+          .filter((u): u is string => Boolean(u))
+          .map((u) => u.replace(/\/$/, '')),
+      ),
+    );
 
     let usuarios: any[] | null = null;
     let tecnico: any = null;
@@ -258,13 +254,15 @@ export class OrdenesTrabajoService {
 
       const historialActual = incidencia.historial_estados?.[0] || null;
       const estadoActualObj = historialActual?.estado || null;
-      const nombreEstadoActual = (
-        estadoActualObj?.nombre_estado || 'Reportada'
-      )
-        .trim()
-        .toLowerCase();
+      const nombreEstadoActual =
+        estadoActualObj?.nombre_estado || 'Pendiente de revisión';
 
-      if (ESTADOS_CERRADOS.includes(nombreEstadoActual)) {
+      if (
+        esEstadoSinAsignacionPermitida(
+          estadoActualObj?.id_estado,
+          nombreEstadoActual,
+        )
+      ) {
         throw new BadRequestException(
           `No se puede asignar o reasignar una incidencia en estado "${estadoActualObj?.nombre_estado}".`,
         );
@@ -296,13 +294,17 @@ export class OrdenesTrabajoService {
         orderBy: { id_estado: 'asc' },
       });
       const estadoAsignada =
-        estadosCatalogo.find((e) => {
-          const norm = e.nombre_estado
+        estadosCatalogo.find((estadoCatalogo) => {
+          const nombreNormalizado = estadoCatalogo.nombre_estado
             .toLowerCase()
             .normalize('NFD')
             .replace(/[\u0300-\u036f]/g, '');
-          return norm === 'asignada';
-        }) || estadosCatalogo.find((e) => e.id_estado === 2);
+          return nombreNormalizado === 'asignada';
+        }) ||
+        estadosCatalogo.find(
+          (estadoCatalogo) =>
+            estadoCatalogo.id_estado === ESTADOS_INCIDENCIA_ID.ASIGNADA,
+        );
 
       const idEstadoDestino =
         estadoAsignada?.id_estado ?? historialActual?.id_estado;
@@ -608,9 +610,9 @@ export class OrdenesTrabajoService {
       ultima_actualizacion: ultimaActualizacion,
     };
 
-    const estaEnEstadoTerminal = Boolean(
-      estadoActual &&
-        ESTADOS_CERRADOS.includes(estadoActual.trim().toLowerCase()),
+    const estaEnEstadoTerminal = esEstadoSinAsignacionPermitida(
+      ultimoHistorial?.estado?.id_estado,
+      estadoActual,
     );
 
     if (orden.fecha_cierre || estaEnEstadoTerminal) {
@@ -641,10 +643,39 @@ export class OrdenesTrabajoService {
 
     const diagnosticoSanitizado = sanitizeStringXss(diagnostico_tecnico).trim();
 
-    return this.prisma.ordenTrabajo.update({
+    const ordenActualizada = await this.prisma.ordenTrabajo.update({
       where: { id_orden: idOrden },
       data: { diagnostico_tecnico: diagnosticoSanitizado },
     });
+
+    // Automatización 3 -> 4: al registrar diagnóstico desde estado Asignada (3), se registra En diagnóstico (4).
+    const estaEnEstadoAsignada =
+      ultimoHistorial?.estado?.id_estado === ESTADOS_INCIDENCIA_ID.ASIGNADA ||
+      (estadoActual ?? '').trim().toLowerCase() === 'asignada';
+
+    if (
+      estaEnEstadoAsignada &&
+      typeof this.prisma.estadoIncidencia?.findUnique === 'function' &&
+      typeof this.prisma.historialEstados?.create === 'function'
+    ) {
+      const estadoEnDiagnostico = await this.prisma.estadoIncidencia.findUnique(
+        {
+          where: { id_estado: ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO },
+        },
+      );
+      if (estadoEnDiagnostico) {
+        await this.prisma.historialEstados.create({
+          data: {
+            id_incidencia: orden.id_incidencia,
+            id_estado: estadoEnDiagnostico.id_estado,
+            id_usuario_cambio: idTecnicoPeticion,
+            comentario: diagnosticoSanitizado,
+          },
+        });
+      }
+    }
+
+    return ordenActualizada;
   }
 
   async registrarDiagnostico(

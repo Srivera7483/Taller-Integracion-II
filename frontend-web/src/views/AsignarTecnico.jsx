@@ -20,7 +20,7 @@ import api from '../services/api';
 import { isKillSwitchError } from '../services/killSwitchService';
 import { useDraftState } from '../hooks/useDraftState';
 
-const ESTADOS_CERRADOS = ['resuelta', 'completada', 'cerrada', 'rechazada', 'cancelada'];
+const ESTADOS_CERRADOS = ['resuelta', 'verificada', 'completada', 'cerrada', 'rechazada', 'cancelada'];
 
 const AsignarTecnico = () => {
   const [searchParams] = useSearchParams();

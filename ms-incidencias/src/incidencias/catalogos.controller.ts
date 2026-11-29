@@ -10,6 +10,11 @@ export class CatalogosController {
     return this.incidenciasService.listarEstados();
   }
 
+  @Get('estados-incidencia/transiciones')
+  listarTransicionesEstados() {
+    return this.incidenciasService.listarTransicionesEstados();
+  }
+
   @Get('tipos-evidencia')
   listarTiposEvidencia() {
     return this.incidenciasService.listarTiposEvidencia();

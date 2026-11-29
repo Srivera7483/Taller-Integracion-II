@@ -28,6 +28,7 @@ export interface IncidenciaActualizadaPayload {
   tecnico_anterior_id?: string | null;
   usuario_responsable: string | null;
   id_edificio?: string | null;
+  comentario?: string | null;
   timestamp: string;
   tipo_evento: 'CAMBIO_ESTADO' | 'ASIGNACION_ORDEN';
 }
@@ -40,7 +41,15 @@ export interface NuevaIncidenciaPayload {
   prioridad?: string;
   id_activo?: string;
   id_reportante?: string;
-  estado?: { id_estado?: number; nombre_estado: string } | string | null;
+  estado?:
+    | {
+        id_estado?: number;
+        nombre_estado: string;
+        es_final?: boolean;
+        orden?: number;
+      }
+    | string
+    | null;
   fecha_creacion?: string | Date;
   id_edificio?: string | null;
   timestamp: string;
