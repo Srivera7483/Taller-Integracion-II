@@ -4,7 +4,7 @@ name: TAL-213 - Build and Publish Docker Images
 on:
   push:
     branches:
-      - deploy/kubero
+      - main
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,7 @@ env:
 jobs:
   build-and-publish:
     name: Build ${{ matrix.service }}
-    if: github.ref == 'refs/heads/deploy/kubero'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -129,7 +129,7 @@ jobs:
   deploy-to-kubero:
     name: Deploy to Kubero
     needs: build-and-publish
-    if: github.ref == 'refs/heads/deploy/kubero'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
