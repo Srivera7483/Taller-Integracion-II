@@ -269,6 +269,32 @@ describe('IncidenciasGateway', () => {
       expect(intentoTrasReauth.rooms).toEqual(
         expect.arrayContaining(['coordinadores', 'incidencia_99']),
       );
+
+      // CA-4: reauth con degradación de permisos expulsa al cliente de salas revocadas y bloquea spoofing de rol_*
+      const degradedClient: any = {
+        id: 'sock-degraded',
+        rooms: new Set(['sock-degraded', 'coordinadores', 'rol_SUPERVISOR', 'incidencia_99']),
+        data: {
+          user: {
+            sub: 'usr-2',
+            rol: 'SUPERVISOR',
+            permissions: ['incidencias:ver', 'ordenes:asignar'],
+            hasExplicitPermissions: true,
+          },
+        },
+        join: jest.fn(),
+        leave: jest.fn(),
+        disconnect: jest.fn(),
+      };
+      const intentoRolAdmin = securedGateway.handleJoinRoom(degradedClient, 'rol_ADMINISTRADOR');
+      expect((intentoRolAdmin as any).denied).toContain('rol_ADMINISTRADOR');
+
+      const reauthDegradado = securedGateway.handleReauth(degradedClient, {
+        token: 'supervisor-sin-permisos',
+      });
+      expect(reauthDegradado).toEqual({ ok: true });
+      expect(degradedClient.leave).toHaveBeenCalledWith('coordinadores');
+      expect(degradedClient.leave).toHaveBeenCalledWith('incidencia_99');
     });
   });
 });

@@ -38,6 +38,7 @@ export class SincronizacionService {
   async procesarLote(
     acciones: SyncActionDto[],
     usuario: JwtUser,
+    authHeader?: string,
   ): Promise<ResultadoLoteSincronizacion> {
     const idUsuario = usuario.sub || usuario.userId;
     const emailUsuario = usuario.email;
@@ -81,6 +82,7 @@ export class SincronizacionService {
               accion,
               idUsuario,
               emailUsuario,
+              authHeader,
             );
             resultadoItem.recurso_id = recurso_id;
             break;
@@ -144,6 +146,7 @@ export class SincronizacionService {
     accion: SyncActionDto,
     idUsuario: string,
     emailUsuario?: string,
+    authHeader?: string,
   ): Promise<string> {
     const payload = accion.payload ?? {};
     const idActivo = payload.id_activo;
@@ -171,11 +174,18 @@ export class SincronizacionService {
       prioridad: this.normalizarPrioridad(payload.prioridad),
     };
 
-    const creada = await this.incidenciasService.crear(
-      crearDto,
-      idUsuario,
-      emailUsuario,
-    );
+    const creada = authHeader
+      ? await this.incidenciasService.crear(
+          crearDto,
+          idUsuario,
+          emailUsuario,
+          authHeader,
+        )
+      : await this.incidenciasService.crear(
+          crearDto,
+          idUsuario,
+          emailUsuario,
+        );
     if (!creada?.id_incidencia) {
       throw new Error(
         'No se obtuvo id_incidencia tras crear la incidencia',

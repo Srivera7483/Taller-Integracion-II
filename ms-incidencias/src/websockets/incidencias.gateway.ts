@@ -55,9 +55,31 @@ export interface EmisionResultado {
   payload: IncidenciaActualizadaPayload;
 }
 
+const DEFAULT_WS_CORS_ORIGINS = [
+  'http://localhost:5173',
+  'http://localhost:4173',
+  'http://localhost:3000',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:3000',
+  'http://localhost:8081',
+  'http://localhost:19006',
+  'capacitor://localhost',
+  'ionic://localhost',
+];
+
+const resolveWsCorsOrigins = (): string[] => {
+  const raw = process.env.CORS_ORIGINS || process.env.CORS_ALLOWED_ORIGINS;
+  if (!raw) return DEFAULT_WS_CORS_ORIGINS;
+  const parsed = raw
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  return parsed.length > 0 ? parsed : DEFAULT_WS_CORS_ORIGINS;
+};
+
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: resolveWsCorsOrigins(),
     credentials: true,
   },
 })
@@ -146,6 +168,7 @@ export class IncidenciasGateway
       return (
         permisos.includes('COORDINADOR') ||
         permisos.includes('ordenes:asignar') ||
+        permisos.includes('incidencias:clasificar_prioridad') ||
         permisos.includes('usuarios:gestionar')
       );
     }
@@ -207,6 +230,10 @@ export class IncidenciasGateway
       }
     }
 
+    if (this.jwtService && this.tieneAccesoLecturaIncidencias(verifiedUser)) {
+      client.join('incidencias');
+    }
+
     const rolConfiable = this.jwtService
       ? verifiedUser?.rol
       : verifiedUser?.rol || (query?.rol ? this.normalizarRol(String(query.rol)) : '');
@@ -262,7 +289,7 @@ export class IncidenciasGateway
     if (salaLimpia === 'coordinadores') return esCoord;
     if (salaLimpia.startsWith('rol_')) {
       const rolDestino = this.normalizarRol(salaLimpia.slice(4));
-      return esCoord || (Boolean(rol) && rol === rolDestino);
+      return Boolean(rol) && rol === rolDestino;
     }
     if (salaLimpia === 'incidencias') {
       return this.tieneAccesoLecturaIncidencias(usuario);
@@ -301,6 +328,26 @@ export class IncidenciasGateway
       const usuarioActualizado = this.verificarYConstruirUsuario(tokenLimpio);
       client.data = client.data || {};
       client.data.user = usuarioActualizado;
+      // Reevaluar salas activas para revocar inmediatamente las que ya no estén autorizadas por PBAC
+      if (client.rooms && typeof client.leave === 'function') {
+        for (const salaActiva of Array.from(client.rooms)) {
+          if (salaActiva === client.id) continue;
+          if (!this.esSalaPermitida(salaActiva, client)) {
+            client.leave(salaActiva);
+          }
+        }
+      }
+      if (typeof client.join === 'function') {
+        if (this.tieneAccesoLecturaIncidencias(usuarioActualizado)) {
+          client.join('incidencias');
+        }
+        if (this.esUsuarioCoordinador(usuarioActualizado)) {
+          client.join('coordinadores');
+        }
+        if (usuarioActualizado.rol) {
+          client.join(`rol_${usuarioActualizado.rol}`);
+        }
+      }
       return { ok: true };
     } catch {
       client.disconnect?.(true);
@@ -472,10 +519,12 @@ export class IncidenciasGateway
     }
 
     if (this.server) {
+      let emisor: any = this.server;
       for (const sala of salasTarget) {
-        this.server.to(sala).emit('nueva_incidencia', payload);
-        this.server.to(sala).emit('nueva-incidencia', payload);
+        emisor = emisor.to(sala);
       }
+      emisor.emit('nueva_incidencia', payload);
+      emisor.emit('nueva-incidencia', payload);
     }
 
     return {

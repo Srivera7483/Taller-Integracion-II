@@ -33,6 +33,7 @@ const transaction = {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    delete (httpService as any).get;
     transaction.estadoIncidencia.findFirst.mockResolvedValue({
       id_estado: 1,
       nombre_estado: 'Reportada',
@@ -1117,6 +1118,128 @@ const transaction = {
           prioridad: 'critica',
         }),
       );
+    });
+
+    it('rechaza crear incidencia con HTTP 404 cuando id_activo no existe en ms-activos sin abrir transacción', async () => {
+      const txMock = jest.fn();
+      const httpGet = jest.fn().mockReturnValue(
+        throwError(() => ({
+          response: { status: 404, data: { message: 'Activo no encontrado' } },
+        })),
+      );
+      const svc = new IncidenciasService(
+        { $transaction: txMock } as any,
+        { get: httpGet, post: jest.fn() } as any,
+      );
+
+      await expect(
+        svc.crear(
+          {
+            id_activo: '11111111-1111-4111-8111-111111111111',
+            titulo: 'Falla en equipo inexistente',
+            descripcion: 'No debe persistirse',
+          } as any,
+          'rep-1',
+          'rep@uct.cl',
+          'Bearer token-test',
+        ),
+      ).rejects.toThrow("El activo indicado en id_activo ('11111111-1111-4111-8111-111111111111') no existe.");
+
+      expect(httpGet).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/activos/11111111-1111-4111-8111-111111111111'),
+        expect.objectContaining({
+          headers: { Authorization: 'Bearer token-test' },
+        }),
+      );
+      expect(txMock).not.toHaveBeenCalled();
+    });
+
+    it('falla en modo seguro (503) cuando ms-activos no está disponible al validar id_activo', async () => {
+      const txMock = jest.fn();
+      const httpGet = jest.fn().mockReturnValue(
+        throwError(() => new Error('connect ECONNREFUSED 127.0.0.1:3003')),
+      );
+      const svc = new IncidenciasService(
+        { $transaction: txMock } as any,
+        { get: httpGet, post: jest.fn() } as any,
+      );
+
+      await expect(
+        svc.crear(
+          {
+            id_activo: '22222222-2222-4222-8222-222222222222',
+            titulo: 'Falla sin inventario disponible',
+            descripcion: 'Debe rechazarse fail-closed',
+          } as any,
+          'rep-1',
+          'rep@uct.cl',
+          'Bearer token-test',
+        ),
+      ).rejects.toThrow('No fue posible verificar la existencia del activo');
+
+      expect(txMock).not.toHaveBeenCalled();
+    });
+
+    it('permite crear incidencia cuando ms-activos confirma que id_activo existe', async () => {
+      const httpGet = jest.fn().mockReturnValue(
+        of({
+          status: 200,
+          data: {
+            id: '33333333-3333-4333-8333-333333333333',
+            id_activo: '33333333-3333-4333-8333-333333333333',
+            nombre: 'Proyector C101',
+            ubicacion: 'Edificio C - Sala C101',
+          },
+        }),
+      );
+      const httpPost = jest.fn().mockReturnValue(of({ status: 200 }));
+      const prismaLocal = {
+        $transaction: jest.fn(async (cb: any) =>
+          cb({
+            estadoIncidencia: {
+              findFirst: jest.fn().mockResolvedValue({ id_estado: 1, nombre_estado: 'Reportada' }),
+            },
+            incidencias: {
+              create: jest.fn().mockResolvedValue({ id_incidencia: 'inc-ok-1' }),
+              findUnique: jest.fn().mockResolvedValue({
+                id_incidencia: 'inc-ok-1',
+                id_activo: '33333333-3333-4333-8333-333333333333',
+                id_reportante: 'rep-1',
+                titulo: 'Lámpara quemada',
+                descripcion: 'No proyecta imagen',
+                prioridad: 'media',
+                fecha_creacion: new Date(),
+                historial_estados: [
+                  {
+                    id_historial: 'h-1',
+                    id_estado: 1,
+                    fecha_creacion: new Date(),
+                    estado: { id_estado: 1, nombre_estado: 'Reportada' },
+                  },
+                ],
+                evidencias: [],
+                ordenes_trabajo: [],
+              }),
+            },
+            historialEstados: { create: jest.fn().mockResolvedValue({}) },
+          }),
+        ),
+      } as any;
+
+      const svc = new IncidenciasService(prismaLocal, { get: httpGet, post: httpPost } as any);
+      const creada = await svc.crear(
+        {
+          id_activo: '33333333-3333-4333-8333-333333333333',
+          titulo: 'Lámpara quemada',
+          descripcion: 'No proyecta imagen',
+        } as any,
+        'rep-1',
+        'rep@uct.cl',
+        'Bearer token-test',
+      );
+
+      expect(creada.id_incidencia).toBe('inc-ok-1');
+      expect(httpGet).toHaveBeenCalledTimes(1);
     });
   });
 });

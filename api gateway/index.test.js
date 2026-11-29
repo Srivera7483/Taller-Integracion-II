@@ -1878,3 +1878,139 @@ test('Seguridad Producción: KillSwitchManager rechaza clave por defecto admin-k
     });
     assert.equal(resDefaultKey.statusCode, 403);
 });
+
+test('WebSocket PBAC + Puente: reauth revoca salas y actualiza join_room, y leave_room de un cliente no saca al puente de coordinadores', async (t) => {
+    const http = require('node:http');
+    const { Server: IoServer } = require('socket.io');
+    const { io: ioClient } = require('socket.io-client');
+
+    // Simular ms-incidencias WebSocket con tracking de salas del puente
+    const upstreamHttp = http.createServer();
+    const upstreamIo = new IoServer(upstreamHttp);
+    const upstreamLeaveRooms = [];
+
+    upstreamIo.on('connection', (sock) => {
+        sock.join('incidencias');
+        sock.join('coordinadores');
+        sock.on('join_room', (data) => {
+            for (const r of data?.rooms || (data?.room ? [data.room] : [])) {
+                sock.join(r);
+            }
+        });
+        sock.on('leave_room', (data) => {
+            if (data?.room) {
+                upstreamLeaveRooms.push(data.room);
+                sock.leave(data.room);
+            }
+        });
+    });
+
+    await new Promise((resolve) => upstreamHttp.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = upstreamHttp.address().port;
+
+    const app = buildGateway({
+        ...unavailableServices,
+        incidenciasUrl: `http://127.0.0.1:${upstreamPort}`,
+        enableUpstreamSocket: true,
+        jwtSecret: TEST_WS_JWT_SECRET,
+    });
+
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const gwPort = app.server.address().port;
+
+    let supClient = null;
+    let repClient = null;
+    t.after(async () => {
+        supClient?.disconnect();
+        repClient?.disconnect();
+        await app.close();
+        await new Promise((resolve) => upstreamIo.close(() => resolve()));
+    });
+
+    const tokenSupervisor = signTestWsToken({
+        sub: 'sup-ws-1',
+        rol: 'SUPERVISOR',
+        permissions: ['incidencias:ver', 'ordenes:asignar', 'incidencias:clasificar_prioridad'],
+        tokenUse: 'access',
+    });
+    const tokenDegradado = signTestWsToken({
+        sub: 'sup-ws-1',
+        rol: 'REPORTANTE',
+        permissions: ['incidencias:ver'],
+        tokenUse: 'access',
+    });
+    const tokenReportante = signTestWsToken({
+        sub: 'rep-ws-2',
+        rol: 'REPORTANTE',
+        permissions: ['incidencias:ver'],
+        tokenUse: 'access',
+    });
+
+    const connectClient = (token) =>
+        new Promise((resolve, reject) => {
+            const c = ioClient(`http://127.0.0.1:${gwPort}`, {
+                transports: ['websocket'],
+                auth: { token },
+                reconnection: false,
+            });
+            c.once('connect', () => resolve(c));
+            c.once('connect_error', reject);
+        });
+
+    supClient = await connectClient(tokenSupervisor);
+    repClient = await connectClient(tokenReportante);
+
+    // Esperar a que el puente haya conectado a ms-incidencias
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    // 1. Reportante llama leave_room('coordinadores') (como NotificacionesDropdown):
+    //    el puente NO debe salir de 'coordinadores' en ms-incidencias
+    await new Promise((resolve) => repClient.emit('leave_room', { room: 'coordinadores' }, resolve));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.ok(
+        !upstreamLeaveRooms.includes('coordinadores'),
+        'El puente del API Gateway nunca debe abandonar coordinadores por un leave_room de un cliente'
+    );
+
+    // 2. Cambios consecutivos de prioridad (alta -> critica) en <1s llegan ambos sin ser descartados
+    const recibidosPrioridad = [];
+    supClient.on('incidencia_actualizada', (p) => recibidosPrioridad.push(p));
+
+    upstreamIo.to('coordinadores').emit('incidencia_actualizada', {
+        id_incidencia: 'inc-bridge-1',
+        accion: 'CAMBIO_PRIORIDAD',
+        cambio_prioridad: true,
+        prioridad: 'alta',
+        nuevo_estado: 'Reportada',
+    });
+    upstreamIo.to('coordinadores').emit('incidencia_actualizada', {
+        id_incidencia: 'inc-bridge-1',
+        accion: 'CAMBIO_PRIORIDAD',
+        cambio_prioridad: true,
+        prioridad: 'critica',
+        nuevo_estado: 'Reportada',
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.deepEqual(
+        recibidosPrioridad.map((e) => e.prioridad),
+        ['alta', 'critica']
+    );
+
+    // 3. reauth degradado de SUPERVISOR -> REPORTANTE expulsa de coordinadores y actualiza join_room
+    const reauthAck = await new Promise((resolve) =>
+        supClient.emit('reauth', { token: tokenDegradado }, resolve)
+    );
+    assert.equal(reauthAck.ok, true);
+
+    const serverSupSocket = app.io.sockets.sockets.get(supClient.id);
+    assert.ok(!serverSupSocket.rooms.has('coordinadores'), 'Debe expulsar al socket de coordinadores tras reauth');
+    assert.ok(!serverSupSocket.rooms.has('rol_SUPERVISOR'), 'Debe expulsar al socket de rol_SUPERVISOR tras reauth');
+    assert.ok(serverSupSocket.rooms.has('rol_REPORTANTE'), 'Debe unir al socket a rol_REPORTANTE tras reauth');
+
+    const joinTrasDegradar = await new Promise((resolve) =>
+        supClient.emit('join_room', { room: 'coordinadores' }, resolve)
+    );
+    assert.deepEqual(joinTrasDegradar.rooms, []);
+    assert.deepEqual(joinTrasDegradar.denied, ['coordinadores']);
+});

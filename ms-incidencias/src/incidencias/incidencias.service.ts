@@ -6,6 +6,7 @@ import {
   NotFoundException,
   ForbiddenException,
   InternalServerErrorException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { Prisma, PrioridadIncidencia } from '@prisma/client';
@@ -58,8 +59,11 @@ export class IncidenciasService {
       .replace(/\/+$/, '');
     return raw.endsWith('/notificar') ? raw : `${raw}/notificar`;
   })();
-  private readonly activosUrl =
-    process.env.MS_ACTIVOS_URL ?? 'http://localhost:3003';
+  private readonly activosUrl = (
+    process.env.MS_ACTIVOS_URL ?? 'http://localhost:3003'
+  )
+    .trim()
+    .replace(/\/+$/, '');
   private readonly authUrl =
     process.env.MS_AUTH_URL ??
     process.env.AUTH_SERVICE_URL ??
@@ -306,12 +310,82 @@ export class IncidenciasService {
     };
   }
 
+  private async validarExistenciaActivo(
+    idActivo: string,
+    authHeader?: string,
+  ): Promise<void> {
+    if (typeof this.httpService?.get !== 'function') {
+      return;
+    }
+
+    const idLimpio = String(idActivo || '').trim();
+    if (!idLimpio) {
+      throw new BadRequestException('id_activo no puede estar vacío');
+    }
+
+    try {
+      const resp = await firstValueFrom(
+        this.httpService.get(
+          `${this.activosUrl}/api/v1/activos/${encodeURIComponent(idLimpio)}`,
+          {
+            timeout: 3000,
+            ...(authHeader ? { headers: { Authorization: authHeader } } : {}),
+          },
+        ),
+      );
+      const data = resp?.data?.datos || resp?.data?.activo || resp?.data;
+      if (!data || (!data.id && !data.id_activo)) {
+        throw new NotFoundException(
+          `El activo indicado en id_activo ('${idLimpio}') no existe.`,
+        );
+      }
+
+      const edificio =
+        data?.id_edificio ||
+        data?.idEdificio ||
+        data?.edificio ||
+        (data?.ubicacion ? this.extraerEdificio(data.ubicacion) : null);
+      if (edificio) {
+        this.edificioPorActivoCache.set(idLimpio, String(edificio));
+      }
+    } catch (error: any) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
+        throw error;
+      }
+      const status = error?.response?.status ?? error?.status;
+      if (status === 404) {
+        throw new NotFoundException(
+          `El activo indicado en id_activo ('${idLimpio}') no existe.`,
+        );
+      }
+      if (status === 400) {
+        throw new BadRequestException(
+          error?.response?.data?.message ||
+            `El identificador de activo '${idLimpio}' no es válido.`,
+        );
+      }
+      this.logger.warn(
+        `[ACTIVOS] No se pudo verificar la existencia del activo '${idLimpio}' en ${this.activosUrl}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new ServiceUnavailableException(
+        'No fue posible verificar la existencia del activo en el servicio de inventario.',
+      );
+    }
+  }
+
   async crear(
     body: CrearIncidenciaDto,
     usuarioId: string,
     emailUsuario?: string,
     authHeader?: string,
   ) {
+    await this.validarExistenciaActivo(body.id_activo, authHeader);
+
     const prioridadAsignada =
       body.prioridad ?? PrioridadIncidencia.media;
 
@@ -833,7 +907,7 @@ export class IncidenciasService {
 
       const incidencia = await transaction.incidencias.findUnique({
         where: { id_incidencia: idIncidencia },
-        select: { titulo: true, id_activo: true, id_reportante: true },
+        select: { titulo: true, id_activo: true, id_reportante: true, prioridad: true },
       });
 
       if (!incidencia) {

@@ -206,6 +206,7 @@ const esUsuarioCoordinador = (user) => {
         return (
             perms.includes('COORDINADOR') ||
             perms.includes('ordenes:asignar') ||
+            perms.includes('incidencias:clasificar_prioridad') ||
             perms.includes('usuarios:gestionar')
         );
     }
@@ -738,6 +739,23 @@ const buildGateway = (options = {}) => {
             },
         });
 
+        // Al conectar o reconectar el puente con ms-incidencias, garantiza la suscripción base y re-sincroniza salas dinámicas activas.
+        upstreamSocket.on('connect', () => {
+            const salasPuente = new Set(['incidencias', 'coordinadores']);
+            const roomsMap = io.sockets?.adapter?.rooms;
+            if (roomsMap && typeof roomsMap.keys === 'function') {
+                for (const roomName of roomsMap.keys()) {
+                    if (
+                        typeof roomName === 'string' &&
+                        (roomName.startsWith('incidencia_') || roomName.startsWith('edificio_'))
+                    ) {
+                        salasPuente.add(roomName);
+                    }
+                }
+            }
+            upstreamSocket.emit('join_room', { rooms: Array.from(salasPuente) });
+        });
+
         // Renueva el JWT del puente antes de los 15 minutos sin interrumpir la conexión hacia ms-incidencias.
         bridgeReauthTimer = setInterval(() => {
             if (upstreamSocket?.connected) {
@@ -779,7 +797,7 @@ const buildGateway = (options = {}) => {
                     return;
                 }
                 eventosActualizadasRecientes.add(clave);
-                setTimeout(() => eventosActualizadasRecientes.delete(clave), 3000);
+                setTimeout(() => eventosActualizadasRecientes.delete(clave), 3000).unref();
             }
 
             let emisores = io.to('incidencias').to('coordinadores');
@@ -803,11 +821,15 @@ const buildGateway = (options = {}) => {
                     return;
                 }
                 eventosNuevasRecientes.add(clave);
-                setTimeout(() => eventosNuevasRecientes.delete(clave), 3000);
+                setTimeout(() => eventosNuevasRecientes.delete(clave), 3000).unref();
             }
 
-            io.to('incidencias').to('coordinadores').emit('nueva_incidencia', payload);
-            io.to('incidencias').to('coordinadores').emit('nueva-incidencia', payload);
+            let emisoresNueva = io.to('incidencias').to('coordinadores');
+            if (payload?.id_edificio) {
+                emisoresNueva = emisoresNueva.to(`edificio_${payload.id_edificio}`);
+            }
+            emisoresNueva.emit('nueva_incidencia', payload);
+            emisoresNueva.emit('nueva-incidencia', payload);
         };
 
         upstreamSocket.on('nueva-incidencia', emitirNuevaIncidenciaBridge);
@@ -888,11 +910,12 @@ const buildGateway = (options = {}) => {
                 }
             }
 
+            const activeUser = socket.data.user || user;
             const salasUnidas = [];
             const salasDenegadas = [];
 
             for (const candidate of solicitadas) {
-                if (esSalaAutorizadaPBAC(candidate, user)) {
+                if (esSalaAutorizadaPBAC(candidate, activeUser)) {
                     socket.join(candidate);
                     salasUnidas.push(candidate);
                 } else {
@@ -900,8 +923,11 @@ const buildGateway = (options = {}) => {
                 }
             }
 
-            if (salasUnidas.length > 0) {
-                upstreamSocket?.emit('join_room', { rooms: salasUnidas });
+            const salasDinamicasBridge = salasUnidas.filter(
+                (roomName) => roomName.startsWith('incidencia_') || roomName.startsWith('edificio_')
+            );
+            if (salasDinamicasBridge.length > 0) {
+                upstreamSocket?.emit('join_room', { rooms: salasDinamicasBridge });
             }
 
             const response = {
@@ -919,7 +945,12 @@ const buildGateway = (options = {}) => {
             const room = typeof data === 'string' ? data.trim() : String(data?.room || data?.sala || '').trim();
             if (room) {
                 socket.leave(room);
-                upstreamSocket?.emit('leave_room', { room });
+                // El puente jamás abandona salas base (coordinadores/incidencias/rol_*) ni salas dinámicas con otros clientes activos.
+                const esSalaDinamica = room.startsWith('incidencia_') || room.startsWith('edificio_');
+                const clientesRestantes = io.sockets?.adapter?.rooms?.get(room)?.size ?? 0;
+                if (esSalaDinamica && clientesRestantes === 0) {
+                    upstreamSocket?.emit('leave_room', { room });
+                }
                 const response = { status: 'left', room };
                 if (typeof ack === 'function') {
                     ack(response);
@@ -1018,6 +1049,22 @@ const buildGateway = (options = {}) => {
                     iat: newPayload.iat,
                 };
                 socket.data.user = updatedUser;
+                // Reevaluar salas activas tras reauth para expulsar de inmediato salas revocadas (PBAC)
+                for (const activeRoom of Array.from(socket.rooms || [])) {
+                    if (activeRoom === socket.id) continue;
+                    if (!esSalaAutorizadaPBAC(activeRoom, updatedUser)) {
+                        socket.leave(activeRoom);
+                    }
+                }
+                if (tieneAccesoLecturaIncidencias(updatedUser)) {
+                    socket.join('incidencias');
+                }
+                if (esUsuarioCoordinador(updatedUser)) {
+                    socket.join('coordinadores');
+                }
+                if (updatedUser.rol) {
+                    socket.join(`rol_${updatedUser.rol}`);
+                }
                 programarTimersExpiracion(updatedUser);
                 if (typeof ack === 'function') {
                     ack({ ok: true, exp: updatedUser.exp });

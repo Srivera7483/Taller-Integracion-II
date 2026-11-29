@@ -293,7 +293,11 @@ describe('TAL-186: Hook Personalizado useWebSocket y Gestión de Salas en React'
     assert.equal(desconexiones, 0);
     assert.equal(reconexiones, 0);
     assert.equal(socketActivo.auth.token, 'jwt-nuevo-123');
-    assert.equal(socketActivo.io.opts.query.token, 'jwt-nuevo-123');
+    assert.equal(
+      socketActivo.io.opts.query.token,
+      undefined,
+      'No debe exponer el JWT en query string HTTP (polling/logs de proxy)',
+    );
     assert.equal(socketActivo.io.opts.extraHeaders.Authorization, 'Bearer jwt-nuevo-123');
     assert.deepEqual(emisiones, [{ evento: 'reauth', payload: { token: 'jwt-nuevo-123' } }]);
 
