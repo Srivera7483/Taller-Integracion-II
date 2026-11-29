@@ -43,3 +43,8 @@ Thumbs.db
 cypress/screenshots
 cypress/videos
 cypress/downloads
+
+# Archivos de pruebas
+*.test.js
+*.spec.js
+test_*.js
