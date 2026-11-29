@@ -25,6 +25,14 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 const ROLES_SISTEMA = ['ADMINISTRADOR', 'SUPERVISOR', 'TECNICO', 'REPORTANTE'];
 const SEGUNDOS_CONFIRMACION_BAJA = 5;
 
+const getNombreUsuario = (usr) =>
+  `${usr?.nombre || ''} ${usr?.apellido || ''}`.trim() || 'Usuario';
+
+const getCorreoUsuario = (usr) => usr?.correo || usr?.email || 'sin correo';
+
+const getRolUsuario = (usr) =>
+  String(usr?.rol?.nombre_rol || usr?.rol || 'REPORTANTE').toUpperCase();
+
 const Usuarios = () => {
   const { showToast } = useToast();
   const usuarioSesion = getUsuarioActual();
@@ -35,6 +43,7 @@ const Usuarios = () => {
   const [terminoBusqueda, setTerminoBusqueda] = useState('');
   const [filtroRol, setFiltroRol] = useState('Todos');
   const [actualizandoRolId, setActualizandoRolId] = useState(null);
+  const [cambioRolPendiente, setCambioRolPendiente] = useState(null);
   const [usuarioAEliminar, setUsuarioAEliminar] = useState(null);
   const [eliminando, setEliminando] = useState(false);
   const [segundosEsperaBaja, setSegundosEsperaBaja] = useState(0);
@@ -53,6 +62,7 @@ const Usuarios = () => {
   const [mostrarContrasena, setMostrarContrasena] = useState(false);
   const [mostrarConfirmarContrasena, setMostrarConfirmarContrasena] = useState(false);
   const clicInicioEnFondoModalCrearRef = useRef(false);
+  const clicInicioEnFondoModalCambioRolRef = useRef(false);
   const clicInicioEnFondoModalEliminarRef = useRef(false);
 
   const cerrarModalCrearUsuario = useCallback(() => {
@@ -70,6 +80,15 @@ const Usuarios = () => {
 
   const modalCrearRef = useFocusTrap(modalCrearAbierto, {
     onClose: cerrarModalCrearUsuario,
+  });
+
+  const cerrarModalCambioRol = useCallback(() => {
+    if (actualizandoRolId) return;
+    setCambioRolPendiente(null);
+  }, [actualizandoRolId]);
+
+  const modalCambioRolRef = useFocusTrap(Boolean(cambioRolPendiente), {
+    onClose: cerrarModalCambioRol,
   });
 
   const abrirModalEliminarUsuario = useCallback((usuarioSeleccionado) => {
@@ -158,10 +177,22 @@ const Usuarios = () => {
     });
   }, [usuarios, terminoBusqueda, filtroRol]);
 
-  const handleCambioRol = async (usr, nuevoRol) => {
+  const solicitarCambioRol = (usr, nuevoRol) => {
     const idTarget = usr.id_usuario || usr.id;
-    const rolAnterior = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
+    const rolAnterior = getRolUsuario(usr);
     if (!idTarget || nuevoRol === rolAnterior) return;
+    setCambioRolPendiente({ usr, nuevoRol });
+  };
+
+  const confirmarCambioRol = async () => {
+    if (!cambioRolPendiente) return;
+    const { usr, nuevoRol } = cambioRolPendiente;
+    const idTarget = usr.id_usuario || usr.id;
+    const rolAnterior = getRolUsuario(usr);
+    if (!idTarget || nuevoRol === rolAnterior) {
+      setCambioRolPendiente(null);
+      return;
+    }
 
     setActualizandoRolId(idTarget);
     try {
@@ -174,6 +205,7 @@ const Usuarios = () => {
         )
       );
       showToast(`Rol de ${usr.nombre || usr.correo} actualizado a ${nuevoRol}`, 'success');
+      setCambioRolPendiente(null);
     } catch (err) {
       showToast(
         err.response?.data?.message || err.response?.data?.mensaje || 'No fue posible actualizar el rol del usuario',
@@ -377,7 +409,7 @@ const Usuarios = () => {
                           aria-label={`Cambiar rol de ${nombreCompleto}`}
                           disabled={esMiCuenta || actualizandoRolId === idUsr}
                           value={rolActual}
-                          onChange={(e) => void handleCambioRol(usr, e.target.value)}
+                          onChange={(e) => solicitarCambioRol(usr, e.target.value)}
                           className="flex-1 px-2.5 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg bg-white text-gray-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
                           {ROLES_SISTEMA.map((r) => (
@@ -489,7 +521,7 @@ const Usuarios = () => {
                                 aria-label={`Cambiar rol de ${nombreCompleto}`}
                                 disabled={esMiCuenta || actualizandoRolId === idUsr}
                                 value={rolActual}
-                                onChange={(e) => void handleCambioRol(usr, e.target.value)}
+                                onChange={(e) => solicitarCambioRol(usr, e.target.value)}
                                 title={
                                   esMiCuenta
                                     ? 'No puedes modificar el rol de tu propia sesión activa'
@@ -559,6 +591,69 @@ const Usuarios = () => {
           )}
         </div>
       </div>
+
+      {/* Modal Confirmar Cambio de Rol */}
+      {cambioRolPendiente && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-modal-cambiar-rol"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
+          onMouseDown={(evento) => {
+            clicInicioEnFondoModalCambioRolRef.current = evento.target === evento.currentTarget;
+          }}
+          onClick={(evento) => {
+            const inicioEnFondo = clicInicioEnFondoModalCambioRolRef.current;
+            clicInicioEnFondoModalCambioRolRef.current = false;
+            if (inicioEnFondo && evento.target === evento.currentTarget) {
+              cerrarModalCambioRol();
+            }
+          }}
+        >
+          <div
+            ref={modalCambioRolRef}
+            tabIndex={-1}
+            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-md p-6 space-y-4 focus:outline-none"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-primary-50 text-primary flex items-center justify-center flex-shrink-0">
+                <FiShield className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2
+                  id="titulo-modal-cambiar-rol"
+                  className="text-base font-bold text-gray-900 leading-snug"
+                >
+                  {`¿Desea asignar el rol ${cambioRolPendiente.nuevoRol} a ${getNombreUsuario(
+                    cambioRolPendiente.usr,
+                  )} (${getCorreoUsuario(cambioRolPendiente.usr)})?`}
+                </h2>
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  <strong className="text-amber-700 font-bold">Atención:</strong> Esta acción modificará de inmediato los permisos de acceso de la cuenta en el sistema.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={Boolean(actualizandoRolId)}
+                onClick={cerrarModalCambioRol}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(actualizandoRolId)}
+                onClick={() => void confirmarCambioRol()}
+                className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+              >
+                {actualizandoRolId ? 'Asignando...' : 'Asignar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Crear Nuevo Usuario */}
       {modalCrearAbierto && (

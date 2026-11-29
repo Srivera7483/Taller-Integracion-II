@@ -2,6 +2,165 @@ import api from './api';
 
 const REGEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function obtenerIniciales(nombre) {
+  return (
+    String(nombre || '')
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((parte) => parte[0].toUpperCase())
+      .join('') || 'USR'
+  );
+}
+
+/**
+ * Resuelve los nombres reales del Reportante y del Técnico Asignado en los eventos
+ * cuando el endpoint de trazabilidad devuelve etiquetas genéricas ("Usuario Reportante" / "Técnico Asignado").
+ */
+async function enriquecerResponsablesTrazabilidad(payload, listaIncidenciasPrevia = null) {
+  const eventos = payload?.trazabilidad;
+  if (!Array.isArray(eventos) || eventos.length === 0) return payload;
+
+  const nombresGenericos = new Set(['Usuario Reportante', 'Técnico Asignado', '']);
+  const necesitaEnriquecer = eventos.some(
+    (ev) =>
+      ev?.detalles?.id_incidencia &&
+      nombresGenericos.has(String(ev?.responsable?.nombre || '').trim()),
+  );
+  if (!necesitaEnriquecer) return payload;
+
+  try {
+    const idActivoRef = payload?.activo?.id || payload?.activo?.id_activo || '';
+    const [listaInc, resUsr] = await Promise.all([
+      Array.isArray(listaIncidenciasPrevia)
+        ? Promise.resolve(listaIncidenciasPrevia)
+        : api
+            .get('/incidencias', {
+              params: {
+                ...(REGEX_UUID.test(idActivoRef) ? { id_activo: idActivoRef } : {}),
+                limite: 50,
+              },
+              skipGlobalErrorHandler: true,
+            })
+            .then((r) => {
+              const cuerpo = r?.data;
+              return cuerpo?.datos || cuerpo?.data || (Array.isArray(cuerpo) ? cuerpo : []);
+            })
+            .catch(() => []),
+      api
+        .get('/usuarios', {
+          params: { limite: 100, limit: 100 },
+          skipGlobalErrorHandler: true,
+        })
+        .then((r) => r?.data)
+        .catch(() => null),
+    ]);
+
+    const listaUsr =
+      resUsr?.datos || resUsr?.usuarios || resUsr?.data || (Array.isArray(resUsr) ? resUsr : []);
+
+    const mapaUsuarios = new Map();
+    if (Array.isArray(listaUsr)) {
+      for (const u of listaUsr) {
+        const idU = String(u?.id_usuario || u?.id || '').trim();
+        if (!idU) continue;
+        const nombreCompleto = `${u?.nombre || ''} ${u?.apellido || ''}`.trim();
+        const etiqueta = nombreCompleto || u?.correo || u?.email || '';
+        if (etiqueta) mapaUsuarios.set(idU, etiqueta);
+      }
+    }
+
+    const mapaPorIncidencia = new Map();
+    if (Array.isArray(listaInc)) {
+      for (const inc of listaInc) {
+        const idInc = String(inc?.id_incidencia || inc?.id || '').trim();
+        if (!idInc) continue;
+
+        const idRep = String(
+          inc?.id_reportante || inc?.reportante?.id_usuario || inc?.reportante?.id || '',
+        ).trim();
+        const nombreRep =
+          inc?.nombre_reportante ||
+          (inc?.reportante
+            ? `${inc.reportante.nombre || ''} ${inc.reportante.apellido || ''}`.trim()
+            : '') ||
+          (idRep ? mapaUsuarios.get(idRep) : '') ||
+          '';
+
+        const orden =
+          inc?.orden_trabajo ||
+          (Array.isArray(inc?.ordenes_trabajo) ? inc.ordenes_trabajo[0] : null);
+        const idTec = String(
+          orden?.id_tecnico ||
+            orden?.tecnico_id ||
+            inc?.id_tecnico ||
+            inc?.id_tecnico_asignado ||
+            '',
+        ).trim();
+        const nombreTec =
+          orden?.nombre_tecnico ||
+          inc?.nombre_tecnico ||
+          (idTec ? mapaUsuarios.get(idTec) : '') ||
+          '';
+
+        mapaPorIncidencia.set(idInc, { nombreRep, nombreTec });
+      }
+    }
+
+    if (mapaPorIncidencia.size === 0) return payload;
+
+    const trazabilidadEnriquecida = eventos.map((ev) => {
+      const idInc = String(ev?.detalles?.id_incidencia || '').trim();
+      const info = idInc ? mapaPorIncidencia.get(idInc) : null;
+      if (!info) return ev;
+
+      const nombreActual = String(ev?.responsable?.nombre || '').trim();
+      if (
+        (ev.tipo === 'fallo' || nombreActual === 'Usuario Reportante') &&
+        info.nombreRep &&
+        nombresGenericos.has(nombreActual)
+      ) {
+        return {
+          ...ev,
+          responsable: {
+            ...(ev.responsable || { rol: 'Reportante' }),
+            nombre: info.nombreRep,
+            avatar: obtenerIniciales(info.nombreRep),
+          },
+        };
+      }
+
+      if (
+        (ev.tipo === 'mantenimiento' ||
+          ev.tipo === 'resolucion' ||
+          nombreActual === 'Técnico Asignado') &&
+        info.nombreTec &&
+        nombresGenericos.has(nombreActual)
+      ) {
+        const descActual = String(ev.descripcion || '');
+        const descActualizada = descActual.includes('Técnico Asignado')
+          ? descActual.replace('Técnico Asignado', info.nombreTec)
+          : descActual;
+        return {
+          ...ev,
+          descripcion: descActualizada,
+          responsable: {
+            ...(ev.responsable || { rol: 'Técnico' }),
+            nombre: info.nombreTec,
+            avatar: obtenerIniciales(info.nombreTec),
+          },
+        };
+      }
+
+      return ev;
+    });
+
+    return { ...payload, trazabilidad: trazabilidadEnriquecida };
+  } catch {
+    return payload;
+  }
+}
+
 /**
  * Traduce errores HTTP o de red provenientes de api.js a mensajes claros
  * alineados con el esquema Error de openapi.yaml.
@@ -172,6 +331,7 @@ export async function obtenerTrazabilidadActivoApi(
   };
 
   const uuidActivo = payload?.activo?.id || payload?.activo?.id_activo || '';
+  let listaIncidenciasObtenidas = null;
   if (REGEX_UUID.test(uuidActivo)) {
     try {
       const respuestaIncidencias = await api.get('/incidencias', {
@@ -183,12 +343,13 @@ export async function obtenerTrazabilidadActivoApi(
         cuerpoIncidencias?.datos ||
         cuerpoIncidencias?.data ||
         (Array.isArray(cuerpoIncidencias) ? cuerpoIncidencias : []);
+      listaIncidenciasObtenidas = Array.isArray(listaIncidencias) ? listaIncidencias : [];
 
-      if (Array.isArray(listaIncidencias) && listaIncidencias.length > 0) {
+      if (listaIncidenciasObtenidas.length > 0) {
         const eventosExistentes = new Set(payload.trazabilidad.map((evento) => evento.id));
         let fallosAgregados = 0;
 
-        for (const incidencia of listaIncidencias) {
+        for (const incidencia of listaIncidenciasObtenidas) {
           const eventoIncidencia = construirEventoIncidencia(incidencia);
           if (!eventoIncidencia || eventosExistentes.has(eventoIncidencia.id)) continue;
 
@@ -222,10 +383,15 @@ export async function obtenerTrazabilidadActivoApi(
     }
   }
 
+  const payloadEnriquecido = await enriquecerResponsablesTrazabilidad(
+    payload,
+    listaIncidenciasObtenidas,
+  );
+
   return {
     ok: true,
     status: respuestaTrazabilidad.status || 200,
-    data: payload,
+    data: payloadEnriquecido,
     origen: respuestaTrazabilidad.fromOfflineCache ? 'offline_cache' : 'api',
   };
 }

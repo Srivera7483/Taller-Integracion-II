@@ -26,6 +26,19 @@ import {
   limpiarActivoTrazabilidadSesion,
 } from '../utils/trazabilidadSessionStorage';
 
+const ETIQUETAS_ESTADO_ACTIVO = {
+  OPERATIVO: 'Operativo',
+  EN_REVISION: 'En Revisión',
+  EN_MANTENIMIENTO: 'En Mantenimiento',
+  DADO_DE_BAJA: 'Dado de Baja',
+};
+
+const formatearEstadoActivo = (estado) => {
+  if (!estado) return 'N/D';
+  const normalizado = String(estado).trim().toUpperCase();
+  return ETIQUETAS_ESTADO_ACTIVO[normalizado] || estado;
+};
+
 const Trazabilidad = () => {
   const { idActivo } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -402,7 +415,9 @@ const Trazabilidad = () => {
               <FiActivity className="text-gray-500 w-4 h-4 flex-shrink-0" aria-hidden="true" />
               <div className="truncate">
                 <span className="text-gray-600 block text-[10px] uppercase font-bold">Estado Operativo</span>
-                <span className="font-bold text-gray-900">{activo.estadoActual || activo.estado}</span>
+                <span className="font-bold text-gray-900">
+                  {formatearEstadoActivo(activo.estadoActual || activo.estado)}
+                </span>
               </div>
             </div>
           </div>
