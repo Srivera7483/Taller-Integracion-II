@@ -1,7 +1,5 @@
 import api from './api';
 
-export * from './incidenciasStorage';
-
 /**
  * Obtiene el listado de incidencias reales desde el backend.
  * Utiliza paginación por defecto si no se especifican parámetros.

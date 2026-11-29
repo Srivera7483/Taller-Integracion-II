@@ -58,12 +58,12 @@ describe('ExportarIncidenciasService - TAL-117: Exportación de Historial a Exce
       expect(fila.descripcion).toBe('El equipo no enciende luz de proyección');
     });
 
-    it('utiliza fallbacks si los microservicios de Activos o Usuarios no están disponibles', () => {
+    it('mantiene el identificador real sin inventar nombres ficticios cuando no hay datos cruzados', () => {
       const incidencias = [
         {
           id_incidencia: 'inc-002',
           titulo: 'Falla de red',
-          id_activo: 'f47ac10b-58cc-4372-a567-0e02b2c3d479', // Semilla conocida
+          id_activo: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
           id_reportante: 'usr-desconocido-1234',
           fecha_creacion: new Date('2026-10-12T10:00:00Z'),
           historial_estados: [{ estado: { nombre_estado: 'Pendiente' } }],
@@ -73,7 +73,7 @@ describe('ExportarIncidenciasService - TAL-117: Exportación de Historial a Exce
 
       const filas = service.construirFilas(incidencias, {});
 
-      expect(filas[0].activo).toBe('Proyector Láser Epson PowerLite (ACT-2026-0001)');
+      expect(filas[0].activo).toBe('f47ac10b-58cc-4372-a567-0e02b2c3d479');
       expect(filas[0].reportante).toBe('usr-desconocido-1234');
       expect(filas[0].tecnico_asignado).toBe('Sin asignar');
     });

@@ -97,7 +97,6 @@ services:
       RABBITMQ_DLQ: dead-letter.queue
       RABBITMQ_MESSAGE_TTL: "300000"
       RABBITMQ_MAX_RETRIES: "3"
-      ALLOW_SMTP_FALLBACK: ${ALLOW_SMTP_FALLBACK:-true}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-false}

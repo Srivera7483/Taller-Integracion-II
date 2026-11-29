@@ -26,459 +26,42 @@ import { randomUUID } from 'node:crypto';
 import { PrismaService } from './prisma.service';
 import { CrearMantenimientoDto } from './dto/crear-mantenimiento.dto';
 
-const SEMILLAS_ACTIVOS_BASE: Activo[] = [
-  {
-    id: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-    codigoQr: 'ACT-2026-0001',
-    nombre: 'Proyector Láser Epson PowerLite',
-    categoria: CategoriaActivo.AUDIOVISUAL,
-    modelo: 'PowerLite L520U',
-    numeroSerie: 'SN-EPS-9921',
-    ubicacion: 'Edificio A - Auditorio Principal',
-    estado: EstadoActivo.OPERATIVO,
-    fechaRegistro: '2024-03-15T09:00:00.000Z',
-  },
-  {
-    id: '550e8400-e29b-41d4-a716-446655440000',
-    codigoQr: 'ACT-2026-0002',
-    nombre: 'Computador Docente All-in-One Dell',
-    categoria: CategoriaActivo.COMPUTO,
-    modelo: 'OptiPlex 7490',
-    numeroSerie: 'SN-DELL-4412',
-    ubicacion: 'Edificio B - Laboratorio 302',
-    estado: EstadoActivo.EN_MANTENIMIENTO,
-    fechaRegistro: '2026-03-10T10:00:00.000Z',
-  },
-  {
-    id: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-    codigoQr: 'ACT-2026-0003',
-    nombre: 'Estación de Trabajo Desincorporada',
-    categoria: CategoriaActivo.COMPUTO,
-    modelo: 'Precision 3640',
-    numeroSerie: 'SN-DELL-OLD-01',
-    ubicacion: 'Edificio B - Rack Principal Piso 2',
-    estado: EstadoActivo.DADO_DE_BAJA,
-    fechaRegistro: '2023-01-10T08:00:00.000Z',
-  },
-  {
-    id: 'SW-CORE-01',
-    codigoQr: 'SW-CORE-01',
-    nombre: 'Switch de Distribución Cisco Catalyst 9300',
-    categoria: CategoriaActivo.REDES,
-    modelo: 'Catalyst 9300 48P PoE+',
-    numeroSerie: 'SN-CSCO-9300-998',
-    ubicacion: 'Edificio A - Data Center',
-    estado: EstadoActivo.EN_REVISION,
-    fechaRegistro: '2024-08-10T12:00:00.000Z',
-  },
-  {
-    id: 'UPS-APC-01',
-    codigoQr: 'UPS-APC-01',
-    nombre: 'UPS APC Smart-UPS RT 5000VA',
-    categoria: CategoriaActivo.ELECTRICO,
-    modelo: 'SURTD5000XLI',
-    numeroSerie: 'SN-APC-5000-88',
-    ubicacion: 'Edificio Central - Sala de Profesores',
-    estado: EstadoActivo.OPERATIVO,
-    fechaRegistro: '2025-05-18T10:30:00.000Z',
-  },
-  {
-    id: 'PANT-TOUCH-01',
-    codigoQr: 'PANT-TOUCH-01',
-    nombre: 'Pantalla Interactiva Touch Samsung Flip 2',
-    categoria: CategoriaActivo.AUDIOVISUAL,
-    modelo: 'WM65R',
-    numeroSerie: 'SN-SAM-FLIP-65',
-    ubicacion: 'Edificio Central - Sala de Innovación',
-    estado: EstadoActivo.OPERATIVO,
-    fechaRegistro: '2025-07-22T14:15:00.000Z',
-  },
-];
-
-const HISTORIAL_TRAZABILIDAD_INICIAL: Record<string, EventoTrazabilidad[]> = {
-  'ACT-2026-0001': [
-    {
-      id: 'TRZ-006',
-      fecha: '2026-09-28T14:30:00.000Z',
-      tipo: 'resolucion',
-      tipoLabel: 'Resolución de Falla',
-      titulo: 'Cierre de Orden de Trabajo y Certificación Técnica',
-      descripcion: 'Finalización de pruebas operativas de proyección continua. Temperaturas normalizadas y ventilación despejada. Equipo devuelto al estado Operativo.',
-      estadoAnterior: 'EN_MANTENIMIENTO',
-      estadoNuevo: 'OPERATIVO',
-      responsable: {
-        nombre: 'Carlos Ruiz',
-        rol: 'Técnico',
-        avatar: 'CR',
-      },
-      detalles: {
-        id_incidencia: 'INC-1042',
-        id_orden: 'ORD-2026-001',
-        prioridad: 'Alta',
-        estado_orden: 'Completada',
-        diagnostico_tecnico: 'Filtro de aire desbloqueado y disipador de calor limpiado. Pruebas de encendido prolongado sin alarmas.',
-        fecha_asignacion: '2026-09-28T10:30:00.000Z',
-        fecha_inicio: '2026-09-28T11:00:00.000Z',
-        fecha_termino: '2026-09-28T14:30:00.000Z',
-        url_evidencia: 'https://res.cloudinary.com/infra/image/upload/v1/evidencias/proyector_operativo_4k.jpg',
-      },
-    },
-    {
-      id: 'TRZ-005',
-      fecha: '2026-09-28T11:00:00.000Z',
-      tipo: 'mantenimiento',
-      tipoLabel: 'Orden de Trabajo Iniciada',
-      titulo: 'Inicio de Intervención Técnica en Terreno',
-      descripcion: 'Técnico asignado inicia revisión física del equipo. Desmontaje preventivo del chasis y verificación de conductos de ventilación.',
-      estadoAnterior: 'DADO_DE_BAJA',
-      estadoNuevo: 'EN_MANTENIMIENTO',
-      responsable: {
-        nombre: 'Carlos Ruiz',
-        rol: 'Técnico',
-        avatar: 'CR',
-      },
-      detalles: {
-        id_orden: 'ORD-2026-001',
-        id_incidencia: 'INC-1042',
-        prioridad: 'Alta',
-        estado_orden: 'EnProceso',
-        instrucciones: 'Revisar inmediatamente el puerto de fibra óptica principal y la ventilación del chasis.',
-        diagnostico_tecnico: 'Obstrucción del flujo de aire por acumulación de partículas en la rejilla de admisión.',
-        fecha_asignacion: '2026-09-28T10:30:00.000Z',
-        fecha_inicio: '2026-09-28T11:00:00.000Z',
-        fecha_termino: null,
-      },
-    },
-    {
-      id: 'TRZ-004',
-      fecha: '2026-09-27T18:20:00.000Z',
-      tipo: 'fallo',
-      tipoLabel: 'Avería / Incidencia Reportada',
-      titulo: 'Incidencia Registrada: Falla en Proyección y Sobrecalentamiento',
-      descripcion: 'El proyector se apagó intempestivamente durante una sesión en el Auditorio Principal, mostrando alerta de sobrecalentamiento en panel frontal.',
-      estadoAnterior: 'OPERATIVO',
-      estadoNuevo: 'EN_REVISION',
-      responsable: {
-        nombre: 'Roberto Gómez',
-        rol: 'Docente / Reportante',
-        avatar: 'RG',
-      },
-      detalles: {
-        id_incidencia: 'INC-1042',
-        prioridad: 'Alta',
-        estado_incidencia: 'Reportada',
-        fecha_creacion: '2026-09-27T18:20:00.000Z',
-        url_evidencia: 'https://res.cloudinary.com/infra/image/upload/v1/evidencias/proyector_panel_led.jpg',
-      },
-    },
-    {
-      id: 'TRZ-003',
-      fecha: '2026-06-12T11:00:00.000Z',
-      tipo: 'resolucion',
-      tipoLabel: 'Resolución de Falla',
-      titulo: 'Mantenimiento Preventivo Semestral Completado',
-      descripcion: 'Conclusión de orden de trabajo rutinaria. Limpieza óptica y verificación de parámetros de red HDBaseT.',
-      estadoAnterior: 'EN_MANTENIMIENTO',
-      estadoNuevo: 'OPERATIVO',
-      responsable: {
-        nombre: 'Valentina Morales',
-        rol: 'Técnico',
-        avatar: 'VM',
-      },
-      detalles: {
-        id_orden: 'ORD-2026-022',
-        prioridad: 'Baja',
-        estado_orden: 'Completada',
-        diagnostico_tecnico: 'Mantenimiento preventivo semestral realizado conforme a pauta técnica.',
-        fecha_asignacion: '2026-06-11T14:00:00.000Z',
-        fecha_inicio: '2026-06-12T09:00:00.000Z',
-        fecha_termino: '2026-06-12T11:00:00.000Z',
-      },
-    },
-    {
-      id: 'TRZ-002',
-      fecha: '2026-06-11T14:00:00.000Z',
-      tipo: 'mantenimiento',
-      tipoLabel: 'Orden de Trabajo Asignada',
-      titulo: 'Asignación de Mantenimiento Preventivo Semestral',
-      descripcion: 'Emisión de orden de trabajo preventiva para revisión de filtros y calibración óptica periódica.',
-      estadoAnterior: 'OPERATIVO',
-      estadoNuevo: 'EN_MANTENIMIENTO',
-      responsable: {
-        nombre: 'Supervisor de Infraestructura',
-        rol: 'Supervisor',
-        avatar: 'SUP',
-      },
-      detalles: {
-        id_orden: 'ORD-2026-022',
-        prioridad: 'Baja',
-        estado_orden: 'Pendiente',
-        instrucciones: 'Realizar calibración óptica, limpieza de filtro y verificación de firmware.',
-        fecha_asignacion: '2026-06-11T14:00:00.000Z',
-        fecha_inicio: null,
-        fecha_termino: null,
-      },
-    },
-    {
-      id: 'TRZ-001',
-      fecha: '2024-03-15T09:00:00.000Z',
-      tipo: 'adquisicion',
-      tipoLabel: 'Alta de Activo',
-      titulo: 'Registro e Incorporación al Inventario',
-      descripcion: 'Registro inicial del activo en el sistema con código QR ACT-2026-0001 e instalación física en Edificio A - Auditorio Principal.',
-      estadoAnterior: null,
-      estadoNuevo: 'OPERATIVO',
-      responsable: {
-        nombre: 'Mesa de Inventario TI',
-        rol: 'Operador',
-        avatar: 'TI',
-      },
-      detalles: {
-        id_activo: 'ACT-2026-0001',
-        codigo_qr: 'ACT-2026-0001',
-        categoria: 'AUDIOVISUAL',
-        ubicacion: 'Edificio A - Auditorio Principal',
-        fecha_registro: '2024-03-15T09:00:00.000Z',
-      },
-    },
-  ],
-  'ACT-2026-0002': [
-    {
-      id: 'TRZ-402',
-      fecha: '2026-09-27T16:45:00.000Z',
-      tipo: 'mantenimiento',
-      tipoLabel: 'Orden de Trabajo en Proceso',
-      titulo: 'Diagnóstico en Taller Técnico',
-      descripcion: 'Revisión en taller técnico por problemas en arranque del sistema operativo.',
-      estadoAnterior: 'EN_REVISION',
-      estadoNuevo: 'EN_MANTENIMIENTO',
-      responsable: {
-        nombre: 'Ana Gómez',
-        rol: 'Técnico',
-        avatar: 'AG',
-      },
-      detalles: {
-        id_orden: 'ORD-2026-002',
-        id_incidencia: 'INC-1041',
-        prioridad: 'Media',
-        estado_orden: 'EnProceso',
-        instrucciones: 'Actualizar paquetes y verificar estado del almacenamiento.',
-        diagnostico_tecnico: 'Sectores del disco en proceso de diagnóstico y reinstalación de imagen.',
-        fecha_asignacion: '2026-09-27T08:15:00.000Z',
-        fecha_inicio: '2026-09-27T16:45:00.000Z',
-        fecha_termino: null,
-      },
-    },
-    {
-      id: 'TRZ-401',
-      fecha: '2026-09-27T08:15:00.000Z',
-      tipo: 'fallo',
-      tipoLabel: 'Avería / Incidencia Reportada',
-      titulo: 'Incidencia Registrada: Falla en Inicio de Sesión',
-      descripcion: 'Equipo docente no inicia correctamente el sistema operativo en Laboratorio 302.',
-      estadoAnterior: 'OPERATIVO',
-      estadoNuevo: 'EN_REVISION',
-      responsable: {
-        nombre: 'Ana Gómez',
-        rol: 'Operador',
-        avatar: 'AG',
-      },
-      detalles: {
-        id_incidencia: 'INC-1041',
-        prioridad: 'Media',
-        estado_incidencia: 'Reportada',
-        fecha_creacion: '2026-09-27T08:15:00.000Z',
-      },
-    },
-    {
-      id: 'TRZ-400',
-      fecha: '2026-03-10T10:00:00.000Z',
-      tipo: 'adquisicion',
-      tipoLabel: 'Alta de Activo',
-      titulo: 'Registro e Incorporación al Inventario',
-      descripcion: 'Equipo registrado y destinado a docencia en Edificio B - Laboratorio 302.',
-      estadoAnterior: null,
-      estadoNuevo: 'OPERATIVO',
-      responsable: {
-        nombre: 'Administrador TI',
-        rol: 'Administrador',
-        avatar: 'ADM',
-      },
-      detalles: {
-        id_activo: 'ACT-2026-0002',
-        codigo_qr: 'ACT-2026-0002',
-        categoria: 'COMPUTO',
-        ubicacion: 'Edificio B - Laboratorio 302',
-        fecha_registro: '2026-03-10T10:00:00.000Z',
-      },
-    },
-  ],
-  'ACT-2026-0003': [
-    {
-      id: 'TRZ-502',
-      fecha: '2026-08-15T10:00:00.000Z',
-      tipo: 'resolucion',
-      tipoLabel: 'Baja Definitiva de Activo',
-      titulo: 'Desincorporación Técnica de Inventario',
-      descripcion: 'Equipo declarado obsoleto por fin de ciclo útil. Desincorporado y dado de baja formalmente.',
-      estadoAnterior: 'EN_REVISION',
-      estadoNuevo: 'DADO_DE_BAJA',
-      responsable: {
-        nombre: 'Comité de Inventario',
-        rol: 'Supervisor',
-        avatar: 'CI',
-      },
-    },
-    {
-      id: 'TRZ-501',
-      fecha: '2026-08-01T09:00:00.000Z',
-      tipo: 'fallo',
-      tipoLabel: 'Falla Crítica de Tarjeta Madre',
-      titulo: 'Daño irreversible en placa principal',
-      descripcion: 'Sobrevoltaje causó daño total en componentes de alimentación de la placa.',
-      estadoAnterior: 'OPERATIVO',
-      estadoNuevo: 'EN_REVISION',
-      responsable: {
-        nombre: 'Técnico de Soporte',
-        rol: 'Técnico',
-        avatar: 'TS',
-      },
-    },
-    {
-      id: 'TRZ-500',
-      fecha: '2023-01-10T08:00:00.000Z',
-      tipo: 'adquisicion',
-      tipoLabel: 'Alta de Activo',
-      titulo: 'Registro e Incorporación al Inventario',
-      descripcion: 'Ingreso al inventario de estación de trabajo para el área técnica.',
-      estadoAnterior: null,
-      estadoNuevo: 'OPERATIVO',
-      responsable: {
-        nombre: 'Administrador TI',
-        rol: 'Administrador',
-        avatar: 'ADM',
-      },
-    },
-  ],
-  'SW-CORE-01': [
-    {
-      id: 'TRZ-303',
-      fecha: '2026-09-27T11:45:00.000Z',
-      tipo: 'resolucion',
-      tipoLabel: 'Resolución de Falla',
-      titulo: 'Cierre de Orden: Módulo Óptico SFP Reemplazado',
-      descripcion: 'Sustitución de transceptor de fibra óptica en puerto de enlace ascendente. Tráfico de red reestablecido sin pérdidas de paquetes.',
-      estadoAnterior: 'EN_MANTENIMIENTO',
-      estadoNuevo: 'OPERATIVO',
-      responsable: {
-        nombre: 'Carlos Ruiz',
-        rol: 'Técnico',
-        avatar: 'CR',
-      },
-      detalles: {
-        id_incidencia: 'INC-1038',
-        id_orden: 'ORD-2026-003',
-        prioridad: 'Alta',
-        estado_orden: 'Completada',
-        diagnostico_tecnico: 'Transceptor SFP defectuoso sustituido. Enlace troncal operando al 100%.',
-        fecha_asignacion: '2026-09-27T08:30:00.000Z',
-        fecha_inicio: '2026-09-27T09:00:00.000Z',
-        fecha_termino: '2026-09-27T11:45:00.000Z',
-      },
-    },
-    {
-      id: 'TRZ-302',
-      fecha: '2026-09-27T08:10:00.000Z',
-      tipo: 'fallo',
-      tipoLabel: 'Avería / Incidencia Reportada',
-      titulo: 'Incidencia Registrada: Caída Intermitente de Enlace de Fibra',
-      descripcion: 'Pérdida de conectividad intermitente hacia switches de distribución del Edificio Central.',
-      estadoAnterior: 'OPERATIVO',
-      estadoNuevo: 'EN_REVISION',
-      responsable: {
-        nombre: 'Diego Herrera',
-        rol: 'Operador',
-        avatar: 'DH',
-      },
-      detalles: {
-        id_incidencia: 'INC-1038',
-        prioridad: 'Alta',
-        estado_incidencia: 'Reportada',
-        fecha_creacion: '2026-09-27T08:10:00.000Z',
-      },
-    },
-    {
-      id: 'TRZ-301',
-      fecha: '2024-08-10T12:00:00.000Z',
-      tipo: 'adquisicion',
-      tipoLabel: 'Alta de Activo',
-      titulo: 'Registro e Incorporación al Inventario',
-      descripcion: 'Puesta en marcha de switch de distribución principal para enlaces troncales del campus.',
-      estadoAnterior: null,
-      estadoNuevo: 'OPERATIVO',
-      responsable: {
-        nombre: 'Diego Herrera',
-        rol: 'Operador',
-        avatar: 'DH',
-      },
-      detalles: {
-        id_activo: 'SW-CORE-01',
-        codigo_qr: 'SW-CORE-01',
-        categoria: 'REDES',
-        ubicacion: 'Edificio Central - Sala de Comunicaciones 1',
-        fecha_registro: '2024-08-10T12:00:00.000Z',
-      },
-    },
-  ],
-};
-
 @Injectable()
 export class ActivosService {
-
-  private activosEnMemoria: Activo[] = [...SEMILLAS_ACTIVOS_BASE];
-  private eventosTrazabilidad: Record<string, EventoTrazabilidad[]> = { ...HISTORIAL_TRAZABILIDAD_INICIAL };
-
-  private crearSemillaMantenimiento(
-    id: string,
-    idActivo: string,
-    fechaProgramadaIso: string,
-    nombre: string,
-    codigoQr: string,
-    ubicacion: string,
-    categoria: string,
-  ) {
-    return {
-      id,
-      id_mantenimiento: id,
-      id_activo: idActivo,
-      fecha_programada: new Date(fechaProgramadaIso),
-      fecha_creacion: new Date('2026-10-01T10:00:00.000Z'),
-      activo: { id: idActivo, nombre, codigoQr, ubicacion, categoria },
-    };
-  }
-
-  private mantenimientosEnMemoria: any[] = [
-    this.crearSemillaMantenimiento('mant-001', 'f47ac10b-58cc-4372-a567-0e02b2c3d479', '2026-10-15T10:00:00.000Z', 'Proyector Láser Epson PowerLite', 'ACT-2026-0001', 'Edificio A - Auditorio Principal', 'AUDIOVISUAL'),
-    this.crearSemillaMantenimiento('mant-002', '550e8400-e29b-41d4-a716-446655440000', '2026-10-20T14:30:00.000Z', 'Computador Docente All-in-One Dell', 'ACT-2026-0002', 'Edificio B - Laboratorio 302', 'COMPUTO'),
-    this.crearSemillaMantenimiento('mant-003', '3fa85f64-5717-4562-b3fc-2c963f66afa6', '2026-10-28T09:00:00.000Z', 'Estación de Trabajo Desincorporada', 'ACT-2026-0003', 'Edificio B - Rack Principal Piso 2', 'COMPUTO'),
-    this.crearSemillaMantenimiento('mant-004', 'f47ac10b-58cc-4372-a567-0e02b2c3d479', '2026-11-05T11:00:00.000Z', 'Proyector Láser Epson PowerLite', 'ACT-2026-0001', 'Edificio A - Auditorio Principal', 'AUDIOVISUAL'),
-    this.crearSemillaMantenimiento('mant-005', 'SW-CORE-01', '2026-11-12T16:00:00.000Z', 'Switch de Distribución Cisco Catalyst 9300', 'SW-CORE-01', 'Edificio Central - Sala de Comunicaciones 1', 'REDES'),
-  ];
-
   constructor(private readonly prisma: PrismaService) {}
 
-  private permiteFallbackMemoriaEnPruebas(): boolean {
-    return process.env.NODE_ENV === 'test';
+  private asegurarRepositorioActivos() {
+    if (!this.prisma?.activo) {
+      throw new ServiceUnavailableException(
+        'Base de datos de activos no disponible temporalmente.',
+      );
+    }
+    return this.prisma.activo;
   }
 
-  async listarMantenimientos(filtros?: { startDate?: string; endDate?: string; id_activo?: string }) {
+  private asegurarRepositorioMantenimientos() {
+    if (!this.prisma?.mantenimiento) {
+      throw new ServiceUnavailableException(
+        'Base de datos de mantenimientos no disponible temporalmente.',
+      );
+    }
+    return this.prisma.mantenimiento;
+  }
+
+  async listarMantenimientos(filtros?: {
+    startDate?: string;
+    endDate?: string;
+    id_activo?: string;
+  }) {
     let fechaInicio: Date | undefined;
     let fechaFin: Date | undefined;
 
     if (filtros?.startDate) {
       fechaInicio = new Date(filtros.startDate);
       if (Number.isNaN(fechaInicio.getTime())) {
-        throw new BadRequestException('Formato de fecha de inicio inválido. Use ISO o YYYY-MM-DD.');
+        throw new BadRequestException(
+          'Formato de fecha de inicio inválido. Use ISO o YYYY-MM-DD.',
+        );
       }
       if (filtros.startDate.length === 10) {
         fechaInicio.setUTCHours(0, 0, 0, 0);
@@ -488,7 +71,9 @@ export class ActivosService {
     if (filtros?.endDate) {
       fechaFin = new Date(filtros.endDate);
       if (Number.isNaN(fechaFin.getTime())) {
-        throw new BadRequestException('Formato de fecha de fin inválido. Use ISO o YYYY-MM-DD.');
+        throw new BadRequestException(
+          'Formato de fecha de fin inválido. Use ISO o YYYY-MM-DD.',
+        );
       }
       if (filtros.endDate.length === 10) {
         fechaFin.setUTCHours(23, 59, 59, 999);
@@ -496,134 +81,104 @@ export class ActivosService {
     }
 
     if (fechaInicio && fechaFin && fechaInicio > fechaFin) {
-      throw new BadRequestException('La fecha de inicio no puede ser posterior a la fecha de fin.');
+      throw new BadRequestException(
+        'La fecha de inicio no puede ser posterior a la fecha de fin.',
+      );
     }
 
-    if (this.prisma?.mantenimiento) {
-      try {
-        const where: Record<string, any> = {};
-        if (filtros?.id_activo) {
-          where.id_activo = filtros.id_activo;
-        }
-        if (fechaInicio || fechaFin) {
-          where.fecha_programada = {};
-          if (fechaInicio) where.fecha_programada.gte = fechaInicio;
-          if (fechaFin) where.fecha_programada.lte = fechaFin;
-        }
+    const repoMantenimientos = this.asegurarRepositorioMantenimientos();
 
-        const dbMantenimientos = await this.prisma.mantenimiento.findMany({
-          where,
-          include: {
-            activo: {
-              select: {
-                id: true,
-                nombre: true,
-                codigoQr: true,
-                ubicacion: true,
-                categoria: true,
-                estado: true,
-              },
+    try {
+      const where: Record<string, any> = {};
+      if (filtros?.id_activo) {
+        where.id_activo = filtros.id_activo;
+      }
+      if (fechaInicio || fechaFin) {
+        where.fecha_programada = {};
+        if (fechaInicio) where.fecha_programada.gte = fechaInicio;
+        if (fechaFin) where.fecha_programada.lte = fechaFin;
+      }
+
+      const dbMantenimientos = await repoMantenimientos.findMany({
+        where,
+        include: {
+          activo: {
+            select: {
+              id: true,
+              nombre: true,
+              codigoQr: true,
+              ubicacion: true,
+              categoria: true,
+              estado: true,
             },
           },
-          orderBy: { fecha_programada: 'asc' },
-          take: 50,
-        });
+        },
+        orderBy: { fecha_programada: 'asc' },
+        take: 50,
+      });
 
-        const listaReal = Array.isArray(dbMantenimientos) ? dbMantenimientos : [];
-        return {
-          valido: true,
-          mensaje: 'Mantenimientos obtenidos exitosamente desde base de datos',
-          total: listaReal.length,
-          filtrosAplicados: {
-            startDate: filtros?.startDate || null,
-            endDate: filtros?.endDate || null,
-            id_activo: filtros?.id_activo || null,
-          },
-          datos: listaReal,
-        };
-      } catch {
-        if (!this.permiteFallbackMemoriaEnPruebas()) {
-          throw new ServiceUnavailableException(
-            'Base de datos de mantenimientos no disponible temporalmente.',
-          );
-        }
+      const listaReal = Array.isArray(dbMantenimientos) ? dbMantenimientos : [];
+      return {
+        valido: true,
+        mensaje: 'Mantenimientos obtenidos exitosamente desde base de datos',
+        total: listaReal.length,
+        filtrosAplicados: {
+          startDate: filtros?.startDate || null,
+          endDate: filtros?.endDate || null,
+          id_activo: filtros?.id_activo || null,
+        },
+        datos: listaReal,
+      };
+    } catch (err) {
+      if (
+        err instanceof BadRequestException ||
+        err instanceof ServiceUnavailableException
+      ) {
+        throw err;
       }
-    } else if (!this.permiteFallbackMemoriaEnPruebas()) {
       throw new ServiceUnavailableException(
         'Base de datos de mantenimientos no disponible temporalmente.',
       );
     }
-
-    let mantenimientos = [...this.mantenimientosEnMemoria];
-
-    if (filtros?.id_activo) {
-      mantenimientos = mantenimientos.filter((item) => item.id_activo === filtros.id_activo);
-    }
-
-    if (fechaInicio) {
-      mantenimientos = mantenimientos.filter((item) => new Date(item.fecha_programada) >= fechaInicio!);
-    }
-
-    if (fechaFin) {
-      mantenimientos = mantenimientos.filter((item) => new Date(item.fecha_programada) <= fechaFin!);
-    }
-
-    mantenimientos.sort(
-      (primero, segundo) =>
-        new Date(primero.fecha_programada).getTime() - new Date(segundo.fecha_programada).getTime(),
-    );
-
-    return {
-      valido: true,
-      mensaje: 'Mantenimientos obtenidos exitosamente',
-      total: mantenimientos.length,
-      filtrosAplicados: {
-        startDate: filtros?.startDate || null,
-        endDate: filtros?.endDate || null,
-        id_activo: filtros?.id_activo || null,
-      },
-      datos: mantenimientos,
-    };
   }
 
   async crearMantenimiento(dto: CrearMantenimientoDto) {
     const fechaProgramada = new Date(dto.fecha_programada);
     const ahora = new Date();
 
-    if (fechaProgramada < ahora) {
-      throw new BadRequestException('No se puede agendar un mantenimiento con fecha en el pasado.');
+    if (Number.isNaN(fechaProgramada.getTime())) {
+      throw new BadRequestException(
+        'Formato de fecha_programada inválido. Use ISO 8601 o YYYY-MM-DD.',
+      );
     }
 
+    if (fechaProgramada < ahora) {
+      throw new BadRequestException(
+        'No se puede agendar un mantenimiento con fecha en el pasado.',
+      );
+    }
+
+    const repoActivos = this.asegurarRepositorioActivos();
+    const repoMantenimientos = this.asegurarRepositorioMantenimientos();
+
     let activoExiste: any = null;
-    if (this.prisma?.activo) {
-      try {
-        activoExiste = await this.prisma.activo.findUnique({
-          where: { id: dto.id_activo },
-        });
-      } catch {
-        if (!this.permiteFallbackMemoriaEnPruebas()) {
-          throw new ServiceUnavailableException(
-            'Base de datos de activos no disponible temporalmente.',
-          );
-        }
-      }
-    } else if (!this.permiteFallbackMemoriaEnPruebas()) {
+    try {
+      activoExiste = await repoActivos.findUnique({
+        where: { id: dto.id_activo },
+      });
+    } catch {
       throw new ServiceUnavailableException(
         'Base de datos de activos no disponible temporalmente.',
       );
     }
 
-    if (!activoExiste && this.permiteFallbackMemoriaEnPruebas()) {
-      activoExiste = this.activosEnMemoria.find(
-        (activo) => activo.id === dto.id_activo || activo.codigoQr === dto.id_activo,
+    if (!activoExiste) {
+      throw new NotFoundException(
+        `No existe un activo con el ID ${dto.id_activo} en el sistema.`,
       );
     }
 
-    if (!activoExiste) {
-      throw new NotFoundException(`No existe un activo con el ID ${dto.id_activo} en el sistema.`);
-    }
-
-    const idActivoCanonico = activoExiste.id || dto.id_activo;
+    const idActivoCanonico = activoExiste.id;
     const inicioDia = new Date(
       fechaProgramada.getFullYear(),
       fechaProgramada.getMonth(),
@@ -644,34 +199,20 @@ export class ActivosService {
     );
 
     let mantenimientoDuplicado: any = null;
-    if (this.prisma?.mantenimiento?.findFirst) {
-      try {
-        mantenimientoDuplicado = await this.prisma.mantenimiento.findFirst({
-          where: {
-            id_activo: idActivoCanonico,
-            fecha_programada: {
-              gte: inicioDia,
-              lte: finDia,
-            },
+    try {
+      mantenimientoDuplicado = await repoMantenimientos.findFirst({
+        where: {
+          id_activo: idActivoCanonico,
+          fecha_programada: {
+            gte: inicioDia,
+            lte: finDia,
           },
-        });
-      } catch {
-        if (!this.permiteFallbackMemoriaEnPruebas()) {
-          throw new ServiceUnavailableException(
-            'Base de datos de mantenimientos no disponible temporalmente.',
-          );
-        }
-      }
-    }
-
-    if (!mantenimientoDuplicado && this.permiteFallbackMemoriaEnPruebas()) {
-      mantenimientoDuplicado = this.mantenimientosEnMemoria.find((item) => {
-        if (item.id_activo !== idActivoCanonico && item.id_activo !== dto.id_activo) {
-          return false;
-        }
-        const fechaItem = new Date(item.fecha_programada);
-        return fechaItem >= inicioDia && fechaItem <= finDia;
+        },
       });
+    } catch {
+      throw new ServiceUnavailableException(
+        'Base de datos de mantenimientos no disponible temporalmente.',
+      );
     }
 
     if (mantenimientoDuplicado) {
@@ -680,56 +221,30 @@ export class ActivosService {
       );
     }
 
-    let nuevoMantenimiento: any = null;
-    if (this.prisma?.mantenimiento) {
-      try {
-        nuevoMantenimiento = await this.prisma.mantenimiento.create({
-          data: {
-            id_activo: dto.id_activo,
-            fecha_programada: new Date(dto.fecha_programada),
-          },
-        });
-      } catch {
-        if (!this.permiteFallbackMemoriaEnPruebas()) {
-          throw new ServiceUnavailableException(
-            'No fue posible persistir el mantenimiento en la base de datos.',
-          );
-        }
-      }
-    } else if (!this.permiteFallbackMemoriaEnPruebas()) {
+    try {
+      const nuevoMantenimiento = await repoMantenimientos.create({
+        data: {
+          id_activo: idActivoCanonico,
+          fecha_programada: fechaProgramada,
+        },
+      });
+
+      return {
+        valido: true,
+        mensaje: 'Mantenimiento agendado exitosamente en base de datos',
+        datos: nuevoMantenimiento,
+      };
+    } catch {
       throw new ServiceUnavailableException(
-        'Base de datos de mantenimientos no disponible temporalmente.',
+        'No fue posible persistir el mantenimiento en la base de datos.',
       );
     }
-
-    if (!nuevoMantenimiento && this.permiteFallbackMemoriaEnPruebas()) {
-      const idGenerado = `mant-${Date.now()}`;
-      nuevoMantenimiento = {
-        id: idGenerado,
-        id_mantenimiento: idGenerado,
-        id_activo: dto.id_activo,
-        fecha_programada: new Date(dto.fecha_programada),
-        fecha_creacion: new Date(),
-        activo: {
-          id: activoExiste.id,
-          nombre: activoExiste.nombre,
-          codigoQr: activoExiste.codigoQr,
-          ubicacion: activoExiste.ubicacion,
-          categoria: activoExiste.categoria,
-          estado: activoExiste.estado,
-        },
-      };
-      this.mantenimientosEnMemoria.push(nuevoMantenimiento);
-    }
-
-    return {
-      valido: true,
-      mensaje: 'Mantenimiento agendado exitosamente en base de datos',
-      datos: nuevoMantenimiento,
-    };
   }
 
-  private construirEnlacesRedireccion(activo: Activo): { urlWeb: string; deepLinkMovil: string } {
+  private construirEnlacesRedireccion(activo: Activo): {
+    urlWeb: string;
+    deepLinkMovil: string;
+  } {
     const params = new URLSearchParams({
       activoId: activo.id,
       codigoQr: activo.codigoQr,
@@ -757,32 +272,26 @@ export class ActivosService {
     }
 
     const codigoBuscado = resultadoValidacion.codigoLimpio.toUpperCase();
+    const repoActivos = this.asegurarRepositorioActivos();
 
     let activo: Activo | null = null;
-
     try {
-      if (this.prisma?.activo) {
-        const dbActivo = await this.prisma.activo.findFirst({
-          where: {
-            OR: [
-              { codigoQr: { equals: codigoBuscado, mode: 'insensitive' } },
-              { id: codigoBuscado.toLowerCase() },
-              { numeroSerie: { equals: codigoBuscado, mode: 'insensitive' } },
-            ],
-          },
-        });
-        if (dbActivo) {
-          activo = dbActivo as unknown as Activo;
-        }
+      const dbActivo = await repoActivos.findFirst({
+        where: {
+          OR: [
+            { codigoQr: { equals: codigoBuscado, mode: 'insensitive' } },
+            { id: codigoBuscado.toLowerCase() },
+            { numeroSerie: { equals: codigoBuscado, mode: 'insensitive' } },
+          ],
+        },
+      });
+      if (dbActivo) {
+        activo = dbActivo as unknown as Activo;
       }
     } catch {
-      // Fallback a memoria si la base de datos no está disponible
-    }
-
-    if (!activo) {
-      activo = this.activosEnMemoria.find(
-        (item) => item.codigoQr.toUpperCase() === codigoBuscado || item.id === codigoBuscado.toLowerCase() || item.numeroSerie?.toUpperCase() === codigoBuscado,
-      ) || null;
+      throw new ServiceUnavailableException(
+        'Base de datos de activos no disponible temporalmente.',
+      );
     }
 
     if (!activo) {
@@ -814,10 +323,16 @@ export class ActivosService {
     };
   }
 
-  async generarEnlaceIncidencia(codigoBruto: string): Promise<RespuestaRedireccionIncidencia> {
+  async generarEnlaceIncidencia(
+    codigoBruto: string,
+  ): Promise<RespuestaRedireccionIncidencia> {
     const validacion = await this.validarCodigoQR(codigoBruto);
 
-    if (!validacion.valido || !validacion.activo || !validacion.permiteReportarIncidencia) {
+    if (
+      !validacion.valido ||
+      !validacion.activo ||
+      !validacion.permiteReportarIncidencia
+    ) {
       return {
         valido: false,
         mensaje: validacion.mensaje,
@@ -843,101 +358,95 @@ export class ActivosService {
   }
 
   async obtenerPorId(id: string): Promise<Activo | null> {
+    const repoActivos = this.asegurarRepositorioActivos();
     try {
-      if (this.prisma?.activo) {
-        const dbActivo = await this.prisma.activo.findUnique({ where: { id } });
-        if (dbActivo) return dbActivo as unknown as Activo;
-      }
+      const dbActivo = await repoActivos.findUnique({ where: { id } });
+      return dbActivo ? (dbActivo as unknown as Activo) : null;
     } catch {
-      // Fallback a memoria
+      throw new ServiceUnavailableException(
+        'Base de datos de activos no disponible temporalmente.',
+      );
     }
-    return this.activosEnMemoria.find((item) => item.id === id) || null;
   }
 
-  async listarTodos(query?: { page?: number; limit?: number; busqueda?: string }): Promise<Activo[]> {
+  async listarTodos(query?: {
+    page?: number;
+    limit?: number;
+    busqueda?: string;
+  }): Promise<Activo[]> {
     const page = Math.max(1, Number(query?.page) || 1);
     const limit = Math.max(1, Math.min(50, Number(query?.limit) || 50));
     const skip = (page - 1) * limit;
     const termino = query?.busqueda?.trim();
 
-    try {
-      if (this.prisma?.activo) {
-        const where = termino
-          ? {
-              OR: [
-                { nombre: { contains: termino, mode: 'insensitive' as const } },
-                { codigoQr: { contains: termino, mode: 'insensitive' as const } },
-                { numeroSerie: { contains: termino, mode: 'insensitive' as const } },
-                { ubicacion: { contains: termino, mode: 'insensitive' as const } },
-                { modelo: { contains: termino, mode: 'insensitive' as const } },
-              ],
-            }
-          : undefined;
-        const activosDb = await this.prisma.activo.findMany({
-          where,
-          orderBy: { fechaRegistro: 'desc' },
-          skip,
-          take: limit,
-        });
-        if (activosDb.length > 0 || termino) {
-          return activosDb as unknown as Activo[];
-        }
-      }
-    } catch {
-      // Fallback a memoria
-    }
+    const repoActivos = this.asegurarRepositorioActivos();
 
-    let lista = this.activosEnMemoria;
-    if (termino) {
-      const txt = termino.toLowerCase();
-      lista = lista.filter(
-        (a) =>
-          a.nombre.toLowerCase().includes(txt) ||
-          a.codigoQr.toLowerCase().includes(txt) ||
-          (a.numeroSerie || '').toLowerCase().includes(txt) ||
-          a.ubicacion.toLowerCase().includes(txt),
+    try {
+      const where = termino
+        ? {
+            OR: [
+              { nombre: { contains: termino, mode: 'insensitive' as const } },
+              { codigoQr: { contains: termino, mode: 'insensitive' as const } },
+              {
+                numeroSerie: { contains: termino, mode: 'insensitive' as const },
+              },
+              { ubicacion: { contains: termino, mode: 'insensitive' as const } },
+              { modelo: { contains: termino, mode: 'insensitive' as const } },
+            ],
+          }
+        : undefined;
+      const activosDb = await repoActivos.findMany({
+        where,
+        orderBy: { fechaRegistro: 'desc' },
+        skip,
+        take: limit,
+      });
+      return Array.isArray(activosDb) ? (activosDb as unknown as Activo[]) : [];
+    } catch {
+      throw new ServiceUnavailableException(
+        'Base de datos de activos no disponible temporalmente.',
       );
     }
-    return lista.slice(skip, skip + limit);
   }
 
   async contarTotalActivos(busqueda?: string): Promise<number> {
     const termino = busqueda?.trim();
+    const repoActivos = this.asegurarRepositorioActivos();
+
     try {
-      if (this.prisma?.activo) {
-        const where = termino
-          ? {
-              OR: [
-                { nombre: { contains: termino, mode: 'insensitive' as const } },
-                { codigoQr: { contains: termino, mode: 'insensitive' as const } },
-                { numeroSerie: { contains: termino, mode: 'insensitive' as const } },
-                { ubicacion: { contains: termino, mode: 'insensitive' as const } },
-                { modelo: { contains: termino, mode: 'insensitive' as const } },
-              ],
-            }
-          : undefined;
-        return await this.prisma.activo.count({ where });
-      }
+      const where = termino
+        ? {
+            OR: [
+              { nombre: { contains: termino, mode: 'insensitive' as const } },
+              { codigoQr: { contains: termino, mode: 'insensitive' as const } },
+              {
+                numeroSerie: { contains: termino, mode: 'insensitive' as const },
+              },
+              { ubicacion: { contains: termino, mode: 'insensitive' as const } },
+              { modelo: { contains: termino, mode: 'insensitive' as const } },
+            ],
+          }
+        : undefined;
+      return await repoActivos.count({ where });
     } catch {
-      // Fallback a memoria
+      throw new ServiceUnavailableException(
+        'Base de datos de activos no disponible temporalmente.',
+      );
     }
-    if (!termino) return this.activosEnMemoria.length;
-    const txt = termino.toLowerCase();
-    return this.activosEnMemoria.filter(
-      (a) =>
-        a.nombre.toLowerCase().includes(txt) ||
-        a.codigoQr.toLowerCase().includes(txt) ||
-        (a.numeroSerie || '').toLowerCase().includes(txt) ||
-        a.ubicacion.toLowerCase().includes(txt),
-    ).length;
   }
 
   async crearActivo(payload: any): Promise<Activo> {
     const nombre = String(payload?.nombre || '').trim();
-    const codigoQr = String(payload?.codigoQr || payload?.codigo_qr || '').trim().toUpperCase();
+    const codigoQr = String(payload?.codigoQr || payload?.codigo_qr || '')
+      .trim()
+      .toUpperCase();
     const ubicacion = String(payload?.ubicacion || '').trim();
-    const categoriaRaw = String(payload?.categoria || CategoriaActivo.OTRO).trim().toUpperCase();
-    const estadoRaw = String(payload?.estado || EstadoActivo.OPERATIVO).trim().toUpperCase();
+    const categoriaRaw = String(payload?.categoria || CategoriaActivo.OTRO)
+      .trim()
+      .toUpperCase();
+    const estadoRaw = String(payload?.estado || EstadoActivo.OPERATIVO)
+      .trim()
+      .toUpperCase();
     const modelo = payload?.modelo ? String(payload.modelo).trim() : null;
     const numeroSerie = (payload?.numeroSerie ?? payload?.numero_serie)
       ? String(payload.numeroSerie ?? payload.numero_serie).trim()
@@ -952,89 +461,100 @@ export class ActivosService {
     const categoriasValidas = Object.values(CategoriaActivo) as string[];
     const estadosValidos = Object.values(EstadoActivo) as string[];
     if (!categoriasValidas.includes(categoriaRaw)) {
-      throw new BadRequestException(`Categoría inválida. Valores permitidos: ${categoriasValidas.join(', ')}`);
+      throw new BadRequestException(
+        `Categoría inválida. Valores permitidos: ${categoriasValidas.join(', ')}`,
+      );
     }
     if (!estadosValidos.includes(estadoRaw)) {
-      throw new BadRequestException(`Estado inválido. Valores permitidos: ${estadosValidos.join(', ')}`);
+      throw new BadRequestException(
+        `Estado inválido. Valores permitidos: ${estadosValidos.join(', ')}`,
+      );
     }
+
+    const repoActivos = this.asegurarRepositorioActivos();
 
     try {
-      if (this.prisma?.activo?.findFirst && this.prisma?.activo?.create) {
-        const existente = await this.prisma.activo.findFirst({
-          where: { codigoQr: { equals: codigoQr, mode: 'insensitive' } },
-        });
-        if (existente) {
-          throw new ConflictException(`Ya existe un activo registrado con el código QR '${codigoQr}'.`);
-        }
-
-        const creado = await this.prisma.activo.create({
-          data: {
-            id: randomUUID(),
-            codigoQr,
-            nombre,
-            categoria: categoriaRaw as any,
-            modelo,
-            numeroSerie,
-            ubicacion,
-            estado: estadoRaw as any,
-          },
-        });
-        return creado as unknown as Activo;
+      const existente = await repoActivos.findFirst({
+        where: { codigoQr: { equals: codigoQr, mode: 'insensitive' } },
+      });
+      if (existente) {
+        throw new ConflictException(
+          `Ya existe un activo registrado con el código QR '${codigoQr}'.`,
+        );
       }
+
+      const creado = await repoActivos.create({
+        data: {
+          id: randomUUID(),
+          codigoQr,
+          nombre,
+          categoria: categoriaRaw as any,
+          modelo,
+          numeroSerie,
+          ubicacion,
+          estado: estadoRaw as any,
+        },
+      });
+      return creado as unknown as Activo;
     } catch (err) {
-      if (err instanceof ConflictException || err instanceof BadRequestException) {
+      if (
+        err instanceof ConflictException ||
+        err instanceof BadRequestException ||
+        err instanceof ServiceUnavailableException
+      ) {
         throw err;
       }
+      throw new ServiceUnavailableException(
+        'No fue posible registrar el activo en la base de datos.',
+      );
     }
-
-    const duplicadoMem = this.activosEnMemoria.find(
-      (a) => a.codigoQr.toUpperCase() === codigoQr,
-    );
-    if (duplicadoMem) {
-      throw new ConflictException(`Ya existe un activo registrado con el código QR '${codigoQr}'.`);
-    }
-
-    const nuevoMem: Activo = {
-      id: randomUUID(),
-      codigoQr,
-      nombre,
-      categoria: categoriaRaw as CategoriaActivo,
-      modelo: modelo ?? undefined,
-      numeroSerie: numeroSerie ?? undefined,
-      ubicacion,
-      estado: estadoRaw as EstadoActivo,
-      fechaRegistro: new Date().toISOString(),
-    };
-    this.activosEnMemoria.unshift(nuevoMem);
-    return nuevoMem;
   }
 
   async actualizarActivo(id: string, payload: any): Promise<Activo> {
     const actual = await this.obtenerPorId(id);
     if (!actual) {
-      throw new NotFoundException(`No se encontró ningún activo con ID '${id}'.`);
+      throw new NotFoundException(
+        `No se encontró ningún activo con ID '${id}'.`,
+      );
     }
 
     const dataUpdate: Record<string, any> = {};
     if (payload?.nombre !== undefined) {
       const n = String(payload.nombre).trim();
-      if (!n) throw new BadRequestException('El nombre del activo no puede quedar vacío.');
+      if (!n) {
+        throw new BadRequestException(
+          'El nombre del activo no puede quedar vacío.',
+        );
+      }
       dataUpdate.nombre = n;
     }
     if (payload?.codigoQr !== undefined || payload?.codigo_qr !== undefined) {
-      const qr = String(payload.codigoQr ?? payload.codigo_qr).trim().toUpperCase();
-      if (!qr) throw new BadRequestException('El código QR no puede quedar vacío.');
+      const qr = String(payload.codigoQr ?? payload.codigo_qr)
+        .trim()
+        .toUpperCase();
+      if (!qr) {
+        throw new BadRequestException(
+          'El código QR no puede quedar vacío.',
+        );
+      }
       dataUpdate.codigoQr = qr;
     }
     if (payload?.ubicacion !== undefined) {
       const u = String(payload.ubicacion).trim();
-      if (!u) throw new BadRequestException('La ubicación no puede quedar vacía.');
+      if (!u) {
+        throw new BadRequestException(
+          'La ubicación no puede quedar vacía.',
+        );
+      }
       dataUpdate.ubicacion = u;
     }
     if (payload?.modelo !== undefined) {
       dataUpdate.modelo = payload.modelo ? String(payload.modelo).trim() : null;
     }
-    if (payload?.numeroSerie !== undefined || payload?.numero_serie !== undefined) {
+    if (
+      payload?.numeroSerie !== undefined ||
+      payload?.numero_serie !== undefined
+    ) {
       const ns = payload.numeroSerie ?? payload.numero_serie;
       dataUpdate.numeroSerie = ns ? String(ns).trim() : null;
     }
@@ -1053,66 +573,62 @@ export class ActivosService {
       dataUpdate.estado = est;
     }
 
+    const repoActivos = this.asegurarRepositorioActivos();
+
     try {
-      if (this.prisma?.activo?.update) {
-        if (dataUpdate.codigoQr && dataUpdate.codigoQr !== actual.codigoQr) {
-          const colision = await this.prisma.activo.findFirst({
-            where: {
-              codigoQr: { equals: dataUpdate.codigoQr, mode: 'insensitive' },
-              NOT: { id: actual.id },
-            },
-          });
-          if (colision) {
-            throw new ConflictException(
-              `El código QR '${dataUpdate.codigoQr}' ya está asignado a otro equipo.`,
-            );
-          }
-        }
-        const actualizado = await this.prisma.activo.update({
-          where: { id: actual.id },
-          data: dataUpdate,
+      if (dataUpdate.codigoQr && dataUpdate.codigoQr !== actual.codigoQr) {
+        const colision = await repoActivos.findFirst({
+          where: {
+            codigoQr: { equals: dataUpdate.codigoQr, mode: 'insensitive' },
+            NOT: { id: actual.id },
+          },
         });
-        return actualizado as unknown as Activo;
+        if (colision) {
+          throw new ConflictException(
+            `El código QR '${dataUpdate.codigoQr}' ya está asignado a otro equipo.`,
+          );
+        }
       }
+      const actualizado = await repoActivos.update({
+        where: { id: actual.id },
+        data: dataUpdate,
+      });
+      return actualizado as unknown as Activo;
     } catch (err) {
-      if (err instanceof ConflictException || err instanceof BadRequestException) {
+      if (
+        err instanceof ConflictException ||
+        err instanceof BadRequestException ||
+        err instanceof NotFoundException ||
+        err instanceof ServiceUnavailableException
+      ) {
         throw err;
       }
+      throw new ServiceUnavailableException(
+        'No fue posible actualizar el activo en la base de datos.',
+      );
     }
-
-    const idx = this.activosEnMemoria.findIndex((a) => a.id === actual.id);
-    const fusionado: Activo = {
-      ...actual,
-      ...dataUpdate,
-    };
-    if (idx >= 0) {
-      this.activosEnMemoria[idx] = fusionado;
-    }
-    return fusionado;
   }
 
   async darDeBajaActivo(id: string): Promise<Activo> {
     return this.actualizarActivo(id, { estado: EstadoActivo.DADO_DE_BAJA });
   }
 
-  async obtenerEstadisticas(filtros?: FiltroEstadisticasDto): Promise<RespuestaEstadisticas> {
+  async obtenerEstadisticas(
+    filtros?: FiltroEstadisticasDto,
+  ): Promise<RespuestaEstadisticas> {
     const filtrosSanitizados = ValidarFiltroEstadisticasDto.sanitizar(filtros);
+    const repoActivos = this.asegurarRepositorioActivos();
 
     let activosTotales: Activo[] = [];
-
     try {
-      if (this.prisma?.activo) {
-        const dbActivos = await this.prisma.activo.findMany();
-        if (dbActivos.length > 0) {
-          activosTotales = dbActivos as unknown as Activo[];
-        }
-      }
+      const dbActivos = await repoActivos.findMany();
+      activosTotales = Array.isArray(dbActivos)
+        ? (dbActivos as unknown as Activo[])
+        : [];
     } catch {
-      // Fallback a memoria
-    }
-
-    if (activosTotales.length === 0) {
-      activosTotales = this.activosEnMemoria;
+      throw new ServiceUnavailableException(
+        'Base de datos de activos no disponible temporalmente.',
+      );
     }
 
     let activosFiltrados = activosTotales;
@@ -1126,7 +642,8 @@ export class ActivosService {
 
     if (filtrosSanitizados.categoria) {
       activosFiltrados = activosFiltrados.filter(
-        (item) => String(item.categoria).toUpperCase() === filtrosSanitizados.categoria,
+        (item) =>
+          String(item.categoria).toUpperCase() === filtrosSanitizados.categoria,
       );
     }
 
@@ -1169,10 +686,14 @@ export class ActivosService {
 
     const redondear = (valor: number): number => Math.round(valor * 100) / 100;
 
-    const tasaOperatividad = totalActivos > 0 ? redondear((operativos / totalActivos) * 100) : 0;
-    const tasaMantenimiento = totalActivos > 0 ? redondear((enMantenimiento / totalActivos) * 100) : 0;
-    const tasaRevision = totalActivos > 0 ? redondear((enRevision / totalActivos) * 100) : 0;
-    const tasaBaja = totalActivos > 0 ? redondear((dadosDeBaja / totalActivos) * 100) : 0;
+    const tasaOperatividad =
+      totalActivos > 0 ? redondear((operativos / totalActivos) * 100) : 0;
+    const tasaMantenimiento =
+      totalActivos > 0 ? redondear((enMantenimiento / totalActivos) * 100) : 0;
+    const tasaRevision =
+      totalActivos > 0 ? redondear((enRevision / totalActivos) * 100) : 0;
+    const tasaBaja =
+      totalActivos > 0 ? redondear((dadosDeBaja / totalActivos) * 100) : 0;
 
     const estadisticas: EstadisticasActivos = {
       totalActivos,
@@ -1212,158 +733,132 @@ export class ActivosService {
     query?: TrazabilidadQueryDto,
   ): Promise<RespuestaTrazabilidadActivo> {
     if (!idOQr || typeof idOQr !== 'string' || !idOQr.trim()) {
-      throw new BadRequestException('El identificador o código QR del activo es obligatorio.');
+      throw new BadRequestException(
+        'El identificador o código QR del activo es obligatorio.',
+      );
     }
 
     const idNormalizado = idOQr.trim();
     const { page, limit, tipoFiltro } = TrazabilidadQueryDto.sanitizar(query);
+    const repoActivos = this.asegurarRepositorioActivos();
 
-    let activoEncontrado: Activo | null = null;
-    let mantenimientosPrisma: any[] = [];
-
-    // 1. Intento de búsqueda en base de datos PostgreSQL mediante Prisma
+    let activoPrisma: any = null;
     try {
-      if (this.prisma?.activo?.findFirst) {
-        const activoPrisma = await this.prisma.activo.findFirst({
-          where: {
-            OR: [
-              { id: idNormalizado },
-              { codigoQr: { equals: idNormalizado, mode: 'insensitive' } },
-            ],
-          },
-          include: {
-            mantenimientos: true,
-          },
-        });
-
-        if (activoPrisma) {
-          activoEncontrado = {
-            id: activoPrisma.id,
-            codigoQr: activoPrisma.codigoQr,
-            nombre: activoPrisma.nombre,
-            categoria: activoPrisma.categoria as unknown as CategoriaActivo,
-            modelo: activoPrisma.modelo ?? undefined,
-            numeroSerie: activoPrisma.numeroSerie ?? undefined,
-            ubicacion: activoPrisma.ubicacion,
-            estado: activoPrisma.estado as unknown as EstadoActivo,
-            fechaRegistro: activoPrisma.fechaRegistro,
-          };
-          mantenimientosPrisma = activoPrisma.mantenimientos || [];
-        }
-      }
+      activoPrisma = await repoActivos.findFirst({
+        where: {
+          OR: [
+            { id: idNormalizado },
+            { codigoQr: { equals: idNormalizado, mode: 'insensitive' } },
+          ],
+        },
+        include: {
+          mantenimientos: true,
+        },
+      });
     } catch {
-      // Prisma no conectado o fallo de red; fallback al almacén en memoria
+      throw new ServiceUnavailableException(
+        'Base de datos de activos no disponible temporalmente.',
+      );
     }
 
-    // 2. Fallback al conjunto de activos en memoria
-    if (!activoEncontrado) {
-      const normalizadoUpper = idNormalizado.toUpperCase();
-      activoEncontrado =
-        this.activosEnMemoria.find(
-          (item) =>
-            item.codigoQr.toUpperCase() === normalizadoUpper ||
-            item.id.toUpperCase() === normalizadoUpper,
-        ) || null;
-    }
-
-    // 3. Si no existe en ningún origen de datos, se arroja 404 Not Found
-    if (!activoEncontrado) {
+    if (!activoPrisma) {
       throw new NotFoundException(
         `No se encontró ningún activo con el identificador o código '${idNormalizado}'.`,
       );
     }
 
-    // 4. Obtener o sintetizar eventos de trazabilidad del activo
-    const claveRegistro =
-      Object.keys(this.eventosTrazabilidad).find(
-        (k) =>
-          k.toUpperCase() === activoEncontrado!.codigoQr.toUpperCase() ||
-          k.toUpperCase() === activoEncontrado!.id.toUpperCase(),
-      ) || activoEncontrado.codigoQr;
+    const activoEncontrado: Activo = {
+      id: activoPrisma.id,
+      codigoQr: activoPrisma.codigoQr,
+      nombre: activoPrisma.nombre,
+      categoria: activoPrisma.categoria as unknown as CategoriaActivo,
+      modelo: activoPrisma.modelo ?? undefined,
+      numeroSerie: activoPrisma.numeroSerie ?? undefined,
+      ubicacion: activoPrisma.ubicacion,
+      estado: activoPrisma.estado as unknown as EstadoActivo,
+      fechaRegistro: activoPrisma.fechaRegistro,
+    };
 
-    let todosLosEventos: EventoTrazabilidad[] = this.eventosTrazabilidad[claveRegistro]
-      ? [...this.eventosTrazabilidad[claveRegistro]]
+    const mantenimientosPrisma: any[] = Array.isArray(activoPrisma.mantenimientos)
+      ? activoPrisma.mantenimientos
       : [];
 
-    // Si existen mantenimientos en Prisma, se mapean a eventos si no estaban registrados
-    if (mantenimientosPrisma.length > 0) {
-      for (const m of mantenimientosPrisma) {
-        const idMant = String(m.id_mantenimiento || m.id || '');
-        const existeEvento = todosLosEventos.some((e) => e.detalles?.id_mantenimiento === idMant);
-        if (!existeEvento && idMant) {
-          todosLosEventos.push({
-            id: `MNT-${idMant.substring(0, 8)}`,
-            fecha: new Date(m.fecha_programada).toISOString(),
-            tipo: 'mantenimiento',
-            tipoLabel: 'Mantenimiento Preventivo Programado',
-            titulo: 'Mantenimiento Preventivo Programado',
-            descripcion: `Mantenimiento preventivo programado en cronograma (Ref: ${idMant.substring(0, 8)}).`,
-            estadoAnterior: EstadoActivo.EN_REVISION,
-            estadoNuevo: EstadoActivo.EN_MANTENIMIENTO,
-            responsable: {
-              nombre: 'Área de Mantenimiento',
-              rol: 'Técnico',
-              avatar: 'MNT',
-            },
-            detalles: {
-              id_mantenimiento: idMant,
-              fecha_programada: new Date(m.fecha_programada).toISOString(),
-              fecha_creacion: m.fecha_creacion ? new Date(m.fecha_creacion).toISOString() : undefined,
-            },
-          });
-        }
-      }
-    }
+    const todosLosEventos: EventoTrazabilidad[] = [];
 
-    // TAL-199: ms-activos expone únicamente hitos propios del dominio ACTIVOS y MANTENIMIENTOS_PREVENTIVOS,
-    // evitando acoplamiento HTTP directo o tokens sintéticos hacia ms-incidencias.
-    // Los clientes Web y Móvil consultan fallas/órdenes vía GET /api/v1/incidencias?id_activo=<uuid>.
-
-    // Si el activo no tiene eventos, aseguramos al menos el evento de adquisición / alta
-    if (todosLosEventos.length === 0) {
-      const fechaAlta = activoEncontrado.fechaRegistro
-        ? new Date(activoEncontrado.fechaRegistro).toISOString()
-        : new Date().toISOString();
-
+    // Mapear mantenimientos reales persistidos en PostgreSQL
+    for (const m of mantenimientosPrisma) {
+      const idMant = String(m.id_mantenimiento || m.id || '');
+      if (!idMant) continue;
       todosLosEventos.push({
-        id: `TRZ-ALTA-${activoEncontrado.codigoQr}`,
-        fecha: fechaAlta,
-        tipo: 'adquisicion',
-        tipoLabel: 'Alta de Activo',
-        titulo: 'Registro e Incorporación al Inventario',
-        descripcion: `Registro inicial de ${activoEncontrado.nombre} en ${activoEncontrado.ubicacion}.`,
-        estadoAnterior: null,
-        estadoNuevo: String(activoEncontrado.estado),
+        id: `MNT-${idMant.substring(0, 8)}`,
+        fecha: new Date(m.fecha_programada).toISOString(),
+        tipo: 'mantenimiento',
+        tipoLabel: 'Mantenimiento Preventivo Programado',
+        titulo: 'Mantenimiento Preventivo Programado',
+        descripcion: `Mantenimiento preventivo programado en cronograma (Ref: ${idMant.substring(0, 8)}).`,
+        estadoAnterior: EstadoActivo.EN_REVISION,
+        estadoNuevo: EstadoActivo.EN_MANTENIMIENTO,
         responsable: {
-          nombre: 'Administración de Inventario',
-          rol: 'Operador',
-          avatar: 'INV',
+          nombre: 'Área de Mantenimiento',
+          rol: 'Técnico',
+          avatar: 'MNT',
         },
         detalles: {
-          id_activo: activoEncontrado.id,
-          codigo_qr: activoEncontrado.codigoQr,
-          categoria: String(activoEncontrado.categoria),
-          ubicacion: activoEncontrado.ubicacion,
+          id_mantenimiento: idMant,
+          fecha_programada: new Date(m.fecha_programada).toISOString(),
+          fecha_creacion: m.fecha_creacion
+            ? new Date(m.fecha_creacion).toISOString()
+            : undefined,
         },
       });
     }
 
-    // 5. Ordenamiento cronológico estricto (más reciente primero)
-    todosLosEventos.sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
+    // Registrar hito de alta real del activo basado en su fechaRegistro persistida
+    const fechaAlta = activoEncontrado.fechaRegistro
+      ? new Date(activoEncontrado.fechaRegistro).toISOString()
+      : new Date().toISOString();
 
-    // 6. Resumen estadístico sobre el total de hitos del activo
+    todosLosEventos.push({
+      id: `TRZ-ALTA-${activoEncontrado.codigoQr}`,
+      fecha: fechaAlta,
+      tipo: 'adquisicion',
+      tipoLabel: 'Alta de Activo',
+      titulo: 'Registro e Incorporación al Inventario',
+      descripcion: `Registro inicial de ${activoEncontrado.nombre} en ${activoEncontrado.ubicacion}.`,
+      estadoAnterior: null,
+      estadoNuevo: String(activoEncontrado.estado),
+      responsable: {
+        nombre: 'Administración de Inventario',
+        rol: 'Operador',
+        avatar: 'INV',
+      },
+      detalles: {
+        id_activo: activoEncontrado.id,
+        codigo_qr: activoEncontrado.codigoQr,
+        categoria: String(activoEncontrado.categoria),
+        ubicacion: activoEncontrado.ubicacion,
+      },
+    });
+
+    // Ordenamiento cronológico estricto (más reciente primero)
+    todosLosEventos.sort(
+      (a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime(),
+    );
+
     const totalFallos = todosLosEventos.filter((e) => e.tipo === 'fallo').length;
-    const totalMantenimientos = todosLosEventos.filter((e) => e.tipo === 'mantenimiento').length;
-    const totalResoluciones = todosLosEventos.filter((e) => e.tipo === 'resolucion').length;
+    const totalMantenimientos = todosLosEventos.filter(
+      (e) => e.tipo === 'mantenimiento',
+    ).length;
+    const totalResoluciones = todosLosEventos.filter(
+      (e) => e.tipo === 'resolucion',
+    ).length;
     const totalHitos = todosLosEventos.length;
 
-    // 7. Filtro por tipo si se especifica
     let eventosFiltrados = todosLosEventos;
     if (tipoFiltro && tipoFiltro !== 'todos') {
       eventosFiltrados = todosLosEventos.filter((e) => e.tipo === tipoFiltro);
     }
 
-    // 8. Paginación
     const total = eventosFiltrados.length;
     const inicio = (page - 1) * limit;
     const fin = inicio + limit;

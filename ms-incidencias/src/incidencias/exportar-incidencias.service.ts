@@ -11,25 +11,6 @@ export interface ResolutoresDatosCruzados {
   usuariosPorId?: Map<string, { nombre: string; apellido?: string; email?: string }>;
 }
 
-const SEMILLAS_ACTIVOS_FALLBACK: Record<string, { nombre: string; codigoQr: string }> = {
-  'f47ac10b-58cc-4372-a567-0e02b2c3d479': {
-    nombre: 'Proyector Láser Epson PowerLite',
-    codigoQr: 'ACT-2026-0001',
-  },
-  '550e8400-e29b-41d4-a716-446655440000': {
-    nombre: 'Computador Docente All-in-One Dell',
-    codigoQr: 'ACT-2026-0002',
-  },
-  '3fa85f64-5717-4562-b3fc-2c963f66afa6': {
-    nombre: 'Estación de Trabajo Desincorporada',
-    codigoQr: 'ACT-2026-0003',
-  },
-  'SW-CORE-01': {
-    nombre: 'Switch de Distribución Cisco Catalyst 9300',
-    codigoQr: 'SW-CORE-01',
-  },
-};
-
 @Injectable()
 export class ExportarIncidenciasService {
   private readonly logger = new Logger(ExportarIncidenciasService.name);
@@ -76,9 +57,6 @@ export class ExportarIncidenciasService {
       if (mapaActivos.has(inc.id_activo)) {
         const a = mapaActivos.get(inc.id_activo)!;
         detalleActivo = a.codigoQr ? `${a.nombre} (${a.codigoQr})` : a.nombre;
-      } else if (SEMILLAS_ACTIVOS_FALLBACK[inc.id_activo]) {
-        const s = SEMILLAS_ACTIVOS_FALLBACK[inc.id_activo];
-        detalleActivo = `${s.nombre} (${s.codigoQr})`;
       } else if (inc.activo?.nombre) {
         detalleActivo = inc.activo.codigoQr
           ? `${inc.activo.nombre} (${inc.activo.codigoQr})`

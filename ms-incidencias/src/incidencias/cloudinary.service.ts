@@ -91,22 +91,12 @@ export class CloudinaryService {
       }
     }
 
-    if (process.env.NODE_ENV === 'production') {
-      this.logger.error(
-        'Cloudinary no está configurado con credenciales reales en entorno de producción.',
-      );
-      throw new BadGatewayException(
-        'Servicio externo de almacenamiento de evidencias (Cloudinary) no configurado.',
-      );
-    }
-
-    // Si las credenciales son de placeholder o plantilla en desarrollo/test (.env.example: tu_cloud_name):
-    this.logger.warn(
-      'Cloudinary no tiene credenciales reales configuradas aún (.env contiene valores de plantilla). Generando URL HTTPS representativa para desarrollo.',
+    this.logger.error(
+      'Cloudinary no está configurado con credenciales reales en el entorno.',
     );
-    const sanitizedName = (file.originalname || 'evidencia.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const mockSecureUrl = `https://res.cloudinary.com/${cloudName || 'tu_cloud_name'}/image/upload/v${Date.now()}/${sanitizedName}`;
-    return mockSecureUrl;
+    throw new BadGatewayException(
+      'Servicio externo de almacenamiento de evidencias (Cloudinary) no configurado.',
+    );
   }
 
   /**

@@ -164,14 +164,13 @@ const DetalleOrden = () => {
   }
 
   // Validación de Ownership: ¿Es el técnico asignado?
-  const nombreAsignado = (orden.tecnico_nombre || '').trim().toLowerCase();
-  const nombreActual = (tecnicoActual?.nombre || '').trim().toLowerCase();
-  const esTecnicoAsignado =
-    Boolean(nombreAsignado) &&
-    (nombreAsignado === nombreActual ||
-      nombreAsignado.includes(nombreActual) ||
-      nombreActual.includes(nombreAsignado) ||
-      orden.tecnico_id === tecnicoActual?.id);
+  const idUsuarioActual =
+    tecnicoActual?.id_usuario || tecnicoActual?.id || tecnicoActual?.userId || null;
+  const esTecnicoAsignado = Boolean(
+    orden.tecnico_id &&
+      idUsuarioActual &&
+      String(orden.tecnico_id).toLowerCase() === String(idUsuarioActual).toLowerCase()
+  );
 
   const estaCompletada =
     orden.estado?.toLowerCase() === 'completada' ||
@@ -239,7 +238,7 @@ const DetalleOrden = () => {
               <span className="font-mono text-xs bg-gray-100 px-2 py-0.5 rounded text-gray-700">
                 {orden.nombre_activo
                   ? `${orden.nombre_activo}${orden.codigo_qr_activo ? ` (${orden.codigo_qr_activo})` : ''}`
-                  : (orden.id_activo ? (esUuid(orden.id_activo) ? `ID ${orden.id_activo.substring(0, 8)}` : orden.id_activo) : 'SRV-MAIL-01')}
+                  : (orden.id_activo ? (esUuid(orden.id_activo) ? `ID ${orden.id_activo.substring(0, 8)}` : orden.id_activo) : 'Sin activo asociado')}
               </span>
             </div>
           </div>

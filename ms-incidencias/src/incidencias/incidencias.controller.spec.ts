@@ -109,6 +109,7 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
         mimetype: 'image/jpeg',
         buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
       };
+      const mockUser = { sub: 'tec-1', rol: 'TECNICO' } as any;
 
       const mockResultadoEvidencia = {
         id_evidencia: 'ev-1',
@@ -118,9 +119,9 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
 
       (service.procesarYGuardarEvidencia as jest.Mock).mockResolvedValue(mockResultadoEvidencia);
 
-      const resultado = await controller.uploadEvidencia('inc-1', '2', mockFile);
+      const resultado = await controller.uploadEvidencia('inc-1', '2', mockFile, mockUser);
 
-      expect(service.procesarYGuardarEvidencia).toHaveBeenCalledWith('inc-1', 2, mockFile);
+      expect(service.procesarYGuardarEvidencia).toHaveBeenCalledWith('inc-1', 2, mockFile, mockUser);
       expect(resultado).toBe(mockResultadoEvidencia);
     });
   });
@@ -131,6 +132,7 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
         id_tipo_evidencia: 1,
         url_evidencia: 'https://res.cloudinary.com/demo/image/upload/sample.jpg',
       };
+      const mockUser = { sub: 'tec-1', rol: 'TECNICO' } as any;
 
       const mockResultado = {
         id_evidencia: 'ev-2',
@@ -140,9 +142,9 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
 
       (service.crearEvidencia as jest.Mock).mockResolvedValue(mockResultado);
 
-      const resultado = await controller.crearEvidencia('inc-1', mockBody);
+      const resultado = await controller.crearEvidencia('inc-1', mockBody, mockUser);
 
-      expect(service.crearEvidencia).toHaveBeenCalledWith('inc-1', mockBody);
+      expect(service.crearEvidencia).toHaveBeenCalledWith('inc-1', mockBody, undefined, mockUser);
       expect(resultado).toBe(mockResultado);
     });
   });

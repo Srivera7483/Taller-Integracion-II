@@ -644,8 +644,26 @@ export class IncidenciasService {
     return evidencias.map((evidencia) => this.toApiEvidencia(evidencia));
   }
 
-  async crearEvidencia(id: string, body?: CrearEvidenciaDto, file?: any) {
+  async crearEvidencia(
+    id: string,
+    body?: CrearEvidenciaDto,
+    file?: any,
+    usuario?: { sub?: string; userId?: string; rol?: string; role?: string },
+  ) {
     await this.assertIncidenciaExists(id);
+
+    if (usuario) {
+      const rolNorm = this.normalizarRol(usuario.rol || usuario.role || '');
+      if (rolNorm === 'TECNICO') {
+        const idUsuario = usuario.sub || usuario.userId;
+        if (!idUsuario) {
+          throw new ForbiddenException(
+            'Acceso denegado: No se pudo verificar la identidad del técnico autenticado.',
+          );
+        }
+        await this.verificarOwnershipTecnico(id, idUsuario);
+      }
+    }
 
     // Contrato OpenAPI: admite como máximo 5 evidencias y responde 409 al superar el límite
     if (typeof this.prisma.evidencia?.count === 'function') {
@@ -690,8 +708,13 @@ export class IncidenciasService {
     return this.toApiEvidencia(evidencia);
   }
 
-  async procesarYGuardarEvidencia(idIncidencia: string, idTipoEvidencia: number, file: any) {
-    return this.crearEvidencia(idIncidencia, { id_tipo_evidencia: idTipoEvidencia }, file);
+  async procesarYGuardarEvidencia(
+    idIncidencia: string,
+    idTipoEvidencia: number,
+    file: any,
+    usuario?: { sub?: string; userId?: string; rol?: string; role?: string },
+  ) {
+    return this.crearEvidencia(idIncidencia, { id_tipo_evidencia: idTipoEvidencia }, file, usuario);
   }
 
   async listarEstados() {

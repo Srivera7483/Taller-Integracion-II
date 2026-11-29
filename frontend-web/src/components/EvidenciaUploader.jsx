@@ -28,8 +28,9 @@ const EvidenciaUploader = ({
   onClear,
   onOpenPreview,
   disabled = false,
+  directCloudinaryUpload = false,
   label = 'Evidencia Fotográfica',
-  helperText = 'Formatos recomendados: PNG, JPG, WEBP (hasta 10MB)',
+  helperText = 'Formatos recomendados: PNG, JPG, WEBP (hasta 5MB)',
   className = '',
 }) => {
   const [isUploading, setIsUploading] = useState(false);
@@ -64,24 +65,34 @@ const EvidenciaUploader = ({
     setUploadProgress(15);
 
     try {
-      // Subida con tiempo de latencia / Cloudinary API
-      const result = await uploadImageToCloudinary(file, {
-        onProgress: (percent) => setUploadProgress(percent),
-        latencyMs: 1600,
-      });
+      let cloudinaryResult = null;
+      if (directCloudinaryUpload) {
+        cloudinaryResult = await uploadImageToCloudinary(file, {
+          onProgress: (percent) => setUploadProgress(percent),
+        });
+      } else {
+        setUploadProgress(50);
+      }
 
-      setUploadSuccess(true);
       if (onFileLoaded) {
-        onFileLoaded({
+        await onFileLoaded({
           file,
-          previewUrl: result.url,
+          previewUrl: cloudinaryResult?.url || null,
           name: file.name,
           size: file.size,
-          cloudinaryResult: result,
+          cloudinaryResult,
         });
       }
-    } catch {
-      setErrorMessage('Error al subir la evidencia fotográfica. Intenta nuevamente.');
+
+      setUploadProgress(100);
+      setUploadSuccess(true);
+    } catch (err) {
+      setErrorMessage(
+        err?.response?.data?.mensaje ||
+          err?.response?.data?.message ||
+          err?.message ||
+          'Error al subir la evidencia fotográfica. Intenta nuevamente.'
+      );
     } finally {
       setIsUploading(false);
       setUploadProgress(0);

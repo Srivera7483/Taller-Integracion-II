@@ -173,6 +173,12 @@ const DetalleIncidencia = () => {
   const [imagenModal, setImagenModal] = useState({ url: null, nombre: null });
 
   const usuarioSesion = getUsuarioActual();
+  const rolUsuarioNorm = String(usuarioSesion?.rol || usuarioSesion?.role || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  const esRolTecnico = rolUsuarioNorm === 'TECNICO';
   const nombreSesionCompleto =
     `${usuarioSesion?.nombre || ''} ${usuarioSesion?.apellido || ''}`.trim() ||
     usuarioSesion?.nombre ||
@@ -418,6 +424,29 @@ const DetalleIncidencia = () => {
   const MAX_EVIDENCIAS = 5;
 
   const handleEvidenciaSubidaDesdeDetalle = async (evidenciaPayload) => {
+    const idUsuarioActual =
+      usuarioSesion?.id_usuario || usuarioSesion?.id || usuarioSesion?.userId || null;
+    const idTecnicoActualIncidencia =
+      incidencia?.id_tecnico_asignado ||
+      incidencia?.id_tecnico ||
+      incidencia?.orden_trabajo?.id_tecnico ||
+      incidencia?.ordenes_trabajo?.[0]?.id_tecnico ||
+      null;
+    const asignadaAlTecnicoActual = Boolean(
+      idUsuarioActual &&
+        idTecnicoActualIncidencia &&
+        String(idTecnicoActualIncidencia).toLowerCase() === String(idUsuarioActual).toLowerCase()
+    );
+
+    if (esRolTecnico && !asignadaAlTecnicoActual) {
+      showToast(
+        'Acceso denegado: Solo puedes añadir evidencias a incidencias que estén asignadas a tu usuario.',
+        'error'
+      );
+      setMostrarSubidorNuevo(false);
+      return;
+    }
+
     const cantidadActual = Array.isArray(incidencia?.evidencias) ? incidencia.evidencias.length : 0;
     if (cantidadActual >= MAX_EVIDENCIAS) {
       showToast(`Esta incidencia ya alcanzó el máximo de ${MAX_EVIDENCIAS} evidencias.`, 'warning');
@@ -440,34 +469,34 @@ const DetalleIncidencia = () => {
         const urlParam =
           typeof evidenciaPayload === 'string'
             ? evidenciaPayload
-            : (evidenciaPayload?.previewUrl || evidenciaPayload?.cloudinaryResult?.url);
+            : evidenciaPayload?.cloudinaryResult?.url || null;
 
         if (urlParam) {
           const uploadResp = await api.post(`/incidencias/${idIncidencia}/evidencias`, {
             id_tipo_evidencia: 1,
             url_evidencia: urlParam,
           });
-          urlSubida = uploadResp.data?.url_cloudinary || uploadResp.data?.url_evidencia || urlParam;
+          urlSubida = uploadResp.data?.url_cloudinary || uploadResp.data?.url_evidencia;
         }
       }
 
-      const urlFinal =
-        urlSubida ||
-        (typeof evidenciaPayload === 'string' ? evidenciaPayload : evidenciaPayload?.previewUrl);
-
-      if (urlFinal) {
-        setIncidencia((prev) => ({
-          ...prev,
-          evidencias: [...(prev.evidencias || []), urlFinal],
-        }));
-        showToast('Evidencia fotográfica guardada exitosamente', 'success');
+      if (!urlSubida) {
+        throw new Error('El servidor no devolvió una URL persistida para la evidencia.');
       }
+
+      setIncidencia((prev) => ({
+        ...prev,
+        evidencias: [...(prev.evidencias || []), urlSubida],
+      }));
+      showToast('Evidencia fotográfica guardada exitosamente', 'success');
     } catch (err) {
       const msg =
         err.response?.data?.mensaje ||
         err.response?.data?.message ||
+        err.message ||
         'Error al guardar la evidencia fotográfica.';
       showToast(msg, 'error');
+      throw err;
     } finally {
       setMostrarSubidorNuevo(false);
     }
@@ -522,8 +551,12 @@ const DetalleIncidencia = () => {
       nombreAsignado.includes(nombreUsuarioSesion) ||
       nombreUsuarioSesion.includes(nombreAsignado));
 
-  const esTecnicoAsignado = coincidePorIdTecnico || coincidePorNombreSesion;
+  const esTecnicoAsignado = Boolean(
+    idTecnicoVigente && (idUsuarioSesion ? coincidePorIdTecnico : coincidePorNombreSesion)
+  );
   const puedeOperarResolucion = puedeResolver && esTecnicoAsignado;
+  const puedeSubirEvidenciaEnIncidencia =
+    puedeSubirEvidencia && (!esRolTecnico || esTecnicoAsignado);
 
   const evidencias = Array.isArray(incidencia.evidencias) ? incidencia.evidencias : [];
   const historialAsignaciones = Array.isArray(incidencia.historial_asignaciones)
@@ -736,8 +769,8 @@ const DetalleIncidencia = () => {
               Imágenes adjuntadas para respaldo del fallo (máximo {MAX_EVIDENCIAS} fotos por incidencia).
             </p>
           </div>
-          {/* El botón de agregar foto se oculta automáticamente al alcanzar 5 evidencias */}
-          {puedeSubirEvidencia && evidencias.length < MAX_EVIDENCIAS && !mostrarSubidorNuevo && (
+          {/* El botón de agregar foto se oculta si no corresponde o al alcanzar 5 evidencias */}
+          {puedeSubirEvidenciaEnIncidencia && evidencias.length < MAX_EVIDENCIAS && !mostrarSubidorNuevo && (
             <button
               type="button"
               onClick={() => setMostrarSubidorNuevo(true)}
@@ -749,7 +782,13 @@ const DetalleIncidencia = () => {
           )}
         </div>
 
-        {puedeSubirEvidencia && evidencias.length < MAX_EVIDENCIAS && mostrarSubidorNuevo && (
+        {puedeSubirEvidencia && esRolTecnico && !esTecnicoAsignado && (
+          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            Solo el técnico asignado a esta incidencia puede añadir evidencias fotográficas.
+          </p>
+        )}
+
+        {puedeSubirEvidenciaEnIncidencia && evidencias.length < MAX_EVIDENCIAS && mostrarSubidorNuevo && (
           <div className="bg-slate-50 border border-primary-200 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-primary">Subir nueva evidencia para esta incidencia:</span>
@@ -795,9 +834,11 @@ const DetalleIncidencia = () => {
             <FiImage className="w-10 h-10 text-gray-300 mx-auto" />
             <p className="text-sm font-medium text-gray-700">Sin evidencias fotográficas adjuntas</p>
             <p className="text-xs text-gray-500 max-w-sm mx-auto">
-              Esta incidencia no incluyó fotos al momento de ser creada. Puedes adjuntar una prueba ahora.
+              {puedeSubirEvidenciaEnIncidencia
+                ? 'Esta incidencia no incluyó fotos al momento de ser creada. Puedes adjuntar una prueba ahora.'
+                : 'Esta incidencia no cuenta con evidencias fotográficas adjuntas.'}
             </p>
-            {puedeSubirEvidencia && (
+            {puedeSubirEvidenciaEnIncidencia && (
               <button
                 type="button"
                 onClick={() => setMostrarSubidorNuevo(true)}
