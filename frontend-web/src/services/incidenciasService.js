@@ -1,4 +1,5 @@
 import api from './api';
+import { obtenerClaveDiaChile } from '../utils/fechaChile';
 
 /**
  * Obtiene el listado de incidencias reales desde el backend.
@@ -63,7 +64,7 @@ export const exportarReporteIncidencias = async ({
   }
 
   if (!filename) {
-    const timestamp = new Date().toISOString().slice(0, 10);
+    const timestamp = obtenerClaveDiaChile();
     filename = `reporte_incidencias_${timestamp}.${formato}`;
   }
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FiCalendar, FiFilter, FiRotateCcw, FiAlertCircle, FiClock, FiCheck } from 'react-icons/fi';
+import { obtenerRangosRapidosChile, parsearFecha } from '../utils/fechaChile';
 
 /**
  * Componente de barra superior de herramientas (Toolbar) para filtros dinámicos
@@ -37,9 +38,9 @@ const FiltrosRangoFechasMantenimientos = ({ onFiltrar, totalResultados = 0, carg
   // Validar coherencia temporal del rango
   const validarRango = (inicio, fin) => {
     if (inicio && fin) {
-      const dInicio = new Date(inicio);
-      const dFin = new Date(fin);
-      if (dInicio > dFin) {
+      const dInicio = parsearFecha(inicio);
+      const dFin = parsearFecha(fin);
+      if (dInicio && dFin && dInicio > dFin) {
         return 'La Fecha Inicio no puede ser posterior a la Fecha Fin.';
       }
     }
@@ -90,43 +91,11 @@ const FiltrosRangoFechasMantenimientos = ({ onFiltrar, totalResultados = 0, carg
     actualizarQueryStringYNotificar('', '');
   };
 
-  // Helper para formatear Date a YYYY-MM-DD
-  const formatDateToYMD = (date) => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
-
-  // Atajos rápidos de rango para técnicos
+  // Atajos rápidos de rango para técnicos calculados estrictamente en America/Santiago
   const aplicarPreset = (tipo) => {
-    const hoy = new Date();
-    let inicio = '';
-    let fin = '';
-
-    if (tipo === 'hoy') {
-      inicio = formatDateToYMD(hoy);
-      fin = formatDateToYMD(hoy);
-    } else if (tipo === 'semana') {
-      const diaSemana = hoy.getDay(); // 0 domingo, 1 lunes...
-      const diffLunes = diaSemana === 0 ? -6 : 1 - diaSemana;
-      const lunes = new Date(hoy);
-      lunes.setDate(hoy.getDate() + diffLunes);
-      const domingo = new Date(lunes);
-      domingo.setDate(lunes.getDate() + 6);
-      inicio = formatDateToYMD(lunes);
-      fin = formatDateToYMD(domingo);
-    } else if (tipo === 'mes') {
-      const primerDia = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
-      const ultimoDia = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0);
-      inicio = formatDateToYMD(primerDia);
-      fin = formatDateToYMD(ultimoDia);
-    } else if (tipo === 'proximos30') {
-      const mas30 = new Date(hoy);
-      mas30.setDate(hoy.getDate() + 30);
-      inicio = formatDateToYMD(hoy);
-      fin = formatDateToYMD(mas30);
-    }
+    const rangos = obtenerRangosRapidosChile();
+    const seleccionado = rangos[tipo] || { inicio: '', fin: '' };
+    const { inicio, fin } = seleccionado;
 
     setStartDate(inicio);
     setEndDate(fin);

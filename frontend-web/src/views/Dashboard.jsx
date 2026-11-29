@@ -24,6 +24,7 @@ import {
 } from '../utils/realtimeIncidencias';
 import api from '../services/api';
 import { getUsuarioActual, hasPermission } from '../services/authService';
+import { formatearFechaChile } from '../utils/fechaChile';
 
 const obtenerClaveIncidencia = (incidencia) =>
   incidencia?.id_incidencia || incidencia?.id || null;
@@ -362,7 +363,7 @@ const Dashboard = () => {
                   const idTexto = inc.id_incidencia || inc.id;
                   
                   const fechaTexto = inc.fecha_creacion
-                    ? new Date(inc.fecha_creacion).toLocaleDateString()
+                    ? formatearFechaChile(inc.fecha_creacion, {}, inc.fecha || 'Reciente')
                     : (inc.fecha || 'Reciente');
 
                   // Mapeo seguro para el técnico asignado o reportante real (evitando UUIDs crudos)

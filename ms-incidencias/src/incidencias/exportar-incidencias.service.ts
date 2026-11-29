@@ -243,23 +243,49 @@ export class ExportarIncidenciasService {
     };
   }
 
+  private obtenerPartesFechaChile(fecha: Date): {
+    anio: string;
+    mes: string;
+    dia: string;
+    hora: string;
+    min: string;
+    seg: string;
+  } {
+    const partes = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Santiago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(fecha);
+
+    const mapa: Record<string, string> = {};
+    for (const parte of partes) {
+      if (parte.type !== 'literal') {
+        mapa[parte.type] = parte.value;
+      }
+    }
+
+    return {
+      anio: mapa.year ?? '0000',
+      mes: mapa.month ?? '01',
+      dia: mapa.day ?? '01',
+      hora: mapa.hour === '24' ? '00' : (mapa.hour ?? '00'),
+      min: mapa.minute ?? '00',
+      seg: mapa.second ?? '00',
+    };
+  }
+
   private formatearFecha(fecha: Date): string {
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const anio = fecha.getFullYear();
-    const mes = pad(fecha.getMonth() + 1);
-    const dia = pad(fecha.getDate());
-    const hora = pad(fecha.getHours());
-    const min = pad(fecha.getMinutes());
-    const seg = pad(fecha.getSeconds());
+    const { anio, mes, dia, hora, min, seg } = this.obtenerPartesFechaChile(fecha);
     return `${anio}-${mes}-${dia} ${hora}:${min}:${seg}`;
   }
 
   private obtenerTimestampArchivo(): string {
-    const ahora = new Date();
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const anio = ahora.getFullYear();
-    const mes = pad(ahora.getMonth() + 1);
-    const dia = pad(ahora.getDate());
+    const { anio, mes, dia } = this.obtenerPartesFechaChile(new Date());
     return `${anio}-${mes}-${dia}`;
   }
 }

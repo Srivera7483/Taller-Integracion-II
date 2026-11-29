@@ -25,6 +25,7 @@ import {
   guardarActivoTrazabilidadSesion,
   limpiarActivoTrazabilidadSesion,
 } from '../utils/trazabilidadSessionStorage';
+import { formatearFechaChile } from '../utils/fechaChile';
 
 const ETIQUETAS_ESTADO_ACTIVO = {
   OPERATIVO: 'Operativo',
@@ -398,7 +399,7 @@ const Trazabilidad = () => {
               <div className="truncate">
                 <span className="text-gray-600 block text-[10px] uppercase font-bold">Fecha de Registro</span>
                 <span className="font-semibold text-gray-800">
-                  {activo.fechaRegistro ? new Date(activo.fechaRegistro).toLocaleDateString() : 'N/D'}
+                  {formatearFechaChile(activo.fechaRegistro, {}, 'N/D')}
                 </span>
               </div>
             </div>

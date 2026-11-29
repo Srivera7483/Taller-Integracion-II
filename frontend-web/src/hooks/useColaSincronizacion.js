@@ -5,6 +5,7 @@ import {
   obtenerOrdenPorIdOffline,
 } from '../services/storage/offlineDb.js';
 import { sincronizarEnPrimerPlano } from '../services/sync/syncManager.js';
+import { formatearFechaHoraChile } from '../utils/fechaChile.js';
 
 /**
  * Normaliza las etiquetas textuales del estado de sincronización para presentarlas al usuario final.
@@ -46,23 +47,11 @@ export const formatearTipoAccion = (tipoAccion) => {
  */
 export const formatearFechaHoraLocal = (marcaTemporalIso) => {
   if (!marcaTemporalIso) return 'Hora no registrada';
-  try {
-    const fecha = new Date(marcaTemporalIso);
-    if (Number.isNaN(fecha.getTime())) {
-      return 'Hora no registrada';
-    }
-    return fecha.toLocaleString('es-CL', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    });
-  } catch {
-    return 'Hora no registrada';
-  }
+  return formatearFechaHoraChile(
+    marcaTemporalIso,
+    { second: '2-digit' },
+    'Hora no registrada',
+  );
 };
 
 /**

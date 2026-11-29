@@ -21,6 +21,7 @@ import {
 import { getUsuarioActual, hasPermission } from '../services/authService';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { formatearFechaChile } from '../utils/fechaChile';
 
 const ROLES_SISTEMA = ['ADMINISTRADOR', 'SUPERVISOR', 'TECNICO', 'REPORTANTE'];
 const SEGUNDOS_CONFIRMACION_BAJA = 5;
@@ -368,9 +369,7 @@ const Usuarios = () => {
                 const rolActual = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
                 const nombreCompleto = `${usr.nombre || ''} ${usr.apellido || ''}`.trim() || 'Usuario';
                 const inicial = (usr.nombre || 'U').charAt(0).toUpperCase();
-                const fechaTexto = usr.fecha_creacion
-                  ? new Date(usr.fecha_creacion).toLocaleDateString()
-                  : 'N/A';
+                const fechaTexto = formatearFechaChile(usr.fecha_creacion, {}, 'N/A');
 
                 return (
                   <div
@@ -481,9 +480,7 @@ const Usuarios = () => {
                     const isSentinel = index === sentinelIndex;
                     const nombreCompleto = `${usr.nombre || ''} ${usr.apellido || ''}`.trim() || 'Usuario';
                     const inicial = (usr.nombre || 'U').charAt(0).toUpperCase();
-                    const fechaTexto = usr.fecha_creacion
-                      ? new Date(usr.fecha_creacion).toLocaleDateString()
-                      : 'N/A';
+                    const fechaTexto = formatearFechaChile(usr.fecha_creacion, {}, 'N/A');
 
                     return (
                       <tr
