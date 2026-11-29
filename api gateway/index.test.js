@@ -1701,3 +1701,61 @@ test('Rate Limit global aísla cuota por usuario autenticado (JWT sub), excluye 
     });
     assert.equal(terceraForjadaBloqueada.statusCode, 429);
 });
+
+test('TAL-126 (Anti-bypass fuerza bruta): las 4 rutas cruzadas de login y barra final comparten una única cuota de 5 intentos por IP y exponen Retry-After', async (t) => {
+    const authTarget = await startTarget({ service: 'ms-auth' });
+    const app = buildGateway({
+        ...unavailableServices,
+        authUrl: authTarget.url,
+        trustProxy: '1',
+    });
+
+    t.after(async () => {
+        await app.close();
+        authTarget.server.close();
+    });
+
+    const ipAtacante = '203.0.113.77';
+    const rutasLogin = [
+        '/api/v1/auth/login',
+        '/api/v1/auth/inicio-sesion',
+        '/api/v1/autenticacion/login',
+        '/api/v1/autenticacion/inicio-sesion',
+        '/api/v1/auth/login/',
+    ];
+
+    for (const url of rutasLogin) {
+        const res = await app.inject({
+            method: 'POST',
+            url,
+            remoteAddress: '10.0.0.5',
+            headers: {
+                'x-forwarded-for': ipAtacante,
+                origin: 'http://localhost:5173',
+            },
+            payload: { email: 'admin@uct.cl', password: 'wrong' },
+        });
+        assert.equal(res.statusCode, 200, `El intento permitido en ${url} debe llegar a ms-auth`);
+    }
+
+    // El 6º intento en cualquiera de las rutas cruzadas o con barra final debe responder 429
+    const sextoBloqueado = await app.inject({
+        method: 'POST',
+        url: '/api/v1/autenticacion/login/',
+        remoteAddress: '10.0.0.5',
+        headers: {
+            'x-forwarded-for': ipAtacante,
+            origin: 'http://localhost:5173',
+        },
+        payload: { email: 'admin@uct.cl', password: 'wrong' },
+    });
+
+    assert.equal(sextoBloqueado.statusCode, 429);
+    assert.equal(sextoBloqueado.json().codigo, 'LIMITE_TASA_EXCEDIDO');
+    assert.ok(sextoBloqueado.headers['retry-after'], 'Debe incluir cabecera Retry-After');
+    assert.match(
+        String(sextoBloqueado.headers['access-control-expose-headers'] || ''),
+        /Retry-After/i,
+        'CORS debe exponer Retry-After para clientes web cross-origin',
+    );
+});

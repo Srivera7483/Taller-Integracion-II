@@ -43,7 +43,18 @@ const getTrustProxy = (value) => {
         return value ?? false;
     }
 
-    const trustedProxies = value
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'false') {
+        return false;
+    }
+    if (trimmed.toLowerCase() === 'true') {
+        return true;
+    }
+    if (/^\d+$/.test(trimmed)) {
+        return Number.parseInt(trimmed, 10);
+    }
+
+    const trustedProxies = trimmed
         .split(',')
         .map((proxyAddress) => proxyAddress.trim())
         .filter(Boolean);
@@ -445,7 +456,14 @@ const buildGateway = (options = {}) => {
         origin: true,
         credentials: true,
         maxAge: 600,
-        exposedHeaders: ['Content-Disposition', 'X-Kill-Switch'],
+        exposedHeaders: [
+            'Content-Disposition',
+            'X-Kill-Switch',
+            'Retry-After',
+            'X-RateLimit-Limit',
+            'X-RateLimit-Remaining',
+            'X-RateLimit-Reset',
+        ],
     });
 
     fastify.register(proxy, {
@@ -506,6 +524,7 @@ const buildGateway = (options = {}) => {
     });
 
     const authUrl = options.authUrl || process.env.MS_AUTH_URL || 'http://localhost:3001';
+    const loginRoutes = ['/login', '/login/', '/inicio-sesion', '/inicio-sesion/'];
     const loginRateLimitConfig = {
         max: 5,
         timeWindow: 15 * 60 * 1000,
@@ -517,7 +536,7 @@ const buildGateway = (options = {}) => {
     fastify.register(proxy, {
         upstream: authUrl,
         prefix: '/api/v1/auth',
-        routes: ['/login'],
+        routes: loginRoutes,
         httpMethods: ['POST'],
         rewritePrefix: '/auth',
         config: {
@@ -536,7 +555,7 @@ const buildGateway = (options = {}) => {
     fastify.register(proxy, {
         upstream: authUrl,
         prefix: '/api/v1/autenticacion',
-        routes: ['/inicio-sesion'],
+        routes: loginRoutes,
         httpMethods: ['POST'],
         rewritePrefix: '/autenticacion',
         config: {

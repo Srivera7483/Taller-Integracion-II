@@ -191,7 +191,7 @@ const Dashboard = () => {
           : item.estado || ''
       ).toLowerCase();
 
-      const prioridadNombre = (item.prioridad || '')
+      const prioridadNombre = (item.prioridad_relativa || item.prioridad || '')
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '');
