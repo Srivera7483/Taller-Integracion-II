@@ -22,6 +22,15 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 
 const ROLES_SISTEMA = ['ADMINISTRADOR', 'SUPERVISOR', 'TECNICO', 'REPORTANTE'];
 
+const getNombreUsuario = (usr) =>
+  `${usr?.nombre || ''} ${usr?.apellido || ''}`.trim() || 'Usuario';
+
+const getCorreoUsuario = (usr) =>
+  usr?.correo || usr?.email || 'sin correo';
+
+const getRolUsuario = (usr) =>
+  String(usr?.rol?.nombre_rol || usr?.rol || 'REPORTANTE').toUpperCase();
+
 const Usuarios = () => {
   const { showToast } = useToast();
   const usuarioSesion = getUsuarioActual();
@@ -32,6 +41,7 @@ const Usuarios = () => {
   const [terminoBusqueda, setTerminoBusqueda] = useState('');
   const [filtroRol, setFiltroRol] = useState('Todos');
   const [actualizandoRolId, setActualizandoRolId] = useState(null);
+  const [cambioRolPendiente, setCambioRolPendiente] = useState(null);
   const [usuarioAEliminar, setUsuarioAEliminar] = useState(null);
   const [eliminando, setEliminando] = useState(false);
 
@@ -52,21 +62,30 @@ const Usuarios = () => {
     },
   });
 
+  const modalCambioRolRef = useFocusTrap(Boolean(cambioRolPendiente), {
+    onClose: () => {
+      if (!actualizandoRolId) setCambioRolPendiente(null);
+    },
+  });
+
   const modalEliminarRef = useFocusTrap(Boolean(usuarioAEliminar), {
     onClose: () => {
       if (!eliminando) setUsuarioAEliminar(null);
     },
   });
 
-  const fetchUsuariosCallback = useCallback(async (page, limit) => {
-    try {
-      const data = await fetchUsuarios({ page, limit });
-      return data;
-    } catch (error) {
-      showToast('Error al conectar con el servicio de usuarios', 'error');
-      throw error;
-    }
-  }, [showToast]);
+  const fetchUsuariosCallback = useCallback(
+    async (page, limit) => {
+      try {
+        const data = await fetchUsuarios({ page, limit });
+        return data;
+      } catch (error) {
+        showToast('Error al conectar con el servicio de usuarios', 'error');
+        throw error;
+      }
+    },
+    [showToast]
+  );
 
   const {
     items: usuarios,
@@ -100,13 +119,13 @@ const Usuarios = () => {
   const usuariosFiltrados = useMemo(() => {
     const txt = terminoBusqueda.trim().toLowerCase();
     return usuarios.filter((usr) => {
-      const rolUsr = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
+      const rolUsr = getRolUsuario(usr);
       if (filtroRol !== 'Todos' && rolUsr !== filtroRol) {
         return false;
       }
       if (!txt) return true;
-      const nombreCompleto = `${usr.nombre || ''} ${usr.apellido || ''}`.toLowerCase();
-      const correo = (usr.correo || usr.email || '').toLowerCase();
+      const nombreCompleto = getNombreUsuario(usr).toLowerCase();
+      const correo = getCorreoUsuario(usr).toLowerCase();
       const rut = (usr.rut_o_id || '').toLowerCase();
       return (
         nombreCompleto.includes(txt) ||
@@ -117,10 +136,22 @@ const Usuarios = () => {
     });
   }, [usuarios, terminoBusqueda, filtroRol]);
 
-  const handleCambioRol = async (usr, nuevoRol) => {
+  const solicitarCambioRol = (usr, nuevoRol) => {
     const idTarget = usr.id_usuario || usr.id;
-    const rolAnterior = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
+    const rolAnterior = getRolUsuario(usr);
     if (!idTarget || nuevoRol === rolAnterior) return;
+    setCambioRolPendiente({ usr, nuevoRol });
+  };
+
+  const confirmarCambioRol = async () => {
+    if (!cambioRolPendiente) return;
+    const { usr, nuevoRol } = cambioRolPendiente;
+    const idTarget = usr.id_usuario || usr.id;
+    const rolAnterior = getRolUsuario(usr);
+    if (!idTarget || nuevoRol === rolAnterior) {
+      setCambioRolPendiente(null);
+      return;
+    }
 
     setActualizandoRolId(idTarget);
     try {
@@ -128,14 +159,24 @@ const Usuarios = () => {
       setUsuarios((prev) =>
         prev.map((item) =>
           (item.id_usuario || item.id) === idTarget
-            ? { ...item, rol: nuevoRol, rol_info: { ...(item.rol_info || {}), nombre_rol: nuevoRol } }
+            ? {
+              ...item,
+              rol: nuevoRol,
+              rol_info: { ...(item.rol_info || {}), nombre_rol: nuevoRol },
+            }
             : item
         )
       );
-      showToast(`Rol de ${usr.nombre || usr.correo} actualizado a ${nuevoRol}`, 'success');
+      showToast(
+        `Rol de ${usr.nombre || usr.correo} actualizado a ${nuevoRol}`,
+        'success'
+      );
+      setCambioRolPendiente(null);
     } catch (err) {
       showToast(
-        err.response?.data?.message || err.response?.data?.mensaje || 'No fue posible actualizar el rol del usuario',
+        err.response?.data?.message ||
+        err.response?.data?.mensaje ||
+        'No fue posible actualizar el rol del usuario',
         'error'
       );
     } finally {
@@ -149,7 +190,9 @@ const Usuarios = () => {
     setEliminando(true);
     try {
       await eliminarUsuario(idTarget);
-      setUsuarios((prev) => prev.filter((item) => (item.id_usuario || item.id) !== idTarget));
+      setUsuarios((prev) =>
+        prev.filter((item) => (item.id_usuario || item.id) !== idTarget)
+      );
       showToast(
         `Usuario ${usuarioAEliminar.nombre || usuarioAEliminar.correo} dado de baja exitosamente`,
         'success'
@@ -157,7 +200,9 @@ const Usuarios = () => {
       setUsuarioAEliminar(null);
     } catch (err) {
       showToast(
-        err.response?.data?.message || err.response?.data?.mensaje || 'Error al eliminar el usuario',
+        err.response?.data?.message ||
+        err.response?.data?.mensaje ||
+        'Error al eliminar el usuario',
         'error'
       );
     } finally {
@@ -176,7 +221,10 @@ const Usuarios = () => {
       !nuevoUsuario.email.trim() ||
       nuevoUsuario.password.length < 6
     ) {
-      showToast('Completa todos los campos (contraseña mínimo 6 caracteres).', 'error');
+      showToast(
+        'Completa todos los campos (contraseña mínimo 6 caracteres).',
+        'error'
+      );
       return;
     }
 
@@ -184,7 +232,10 @@ const Usuarios = () => {
     try {
       const creado = await crearUsuarioAdmin(nuevoUsuario);
       setUsuarios((prev) => [creado, ...prev]);
-      showToast(`Usuario ${creado.nombre} (${creado.rol}) registrado exitosamente`, 'success');
+      showToast(
+        `Usuario ${creado.nombre} (${creado.rol}) registrado exitosamente`,
+        'success'
+      );
       setModalCrearAbierto(false);
       setNuevoUsuario({
         rut_o_id: '',
@@ -197,12 +248,20 @@ const Usuarios = () => {
     } catch (err) {
       const msg = Array.isArray(err.response?.data?.message)
         ? err.response.data.message.join(', ')
-        : err.response?.data?.message || err.response?.data?.mensaje || 'Error al registrar el usuario';
+        : err.response?.data?.message ||
+        err.response?.data?.mensaje ||
+        'Error al registrar el usuario';
       showToast(msg, 'error');
     } finally {
       setCreando(false);
     }
   };
+
+  const tituloCambioRol = cambioRolPendiente
+    ? `¿Desea asignar el rol ${cambioRolPendiente.nuevoRol} a ${getNombreUsuario(
+      cambioRolPendiente.usr
+    )} (${getCorreoUsuario(cambioRolPendiente.usr)})?`
+    : '';
 
   return (
     <div className="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8 space-y-6">
@@ -235,7 +294,10 @@ const Usuarios = () => {
       {/* Barra de búsqueda y filtro por rol */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
-          <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" aria-hidden="true" />
+          <FiSearch
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500"
+            aria-hidden="true"
+          />
           <input
             type="text"
             value={terminoBusqueda}
@@ -246,7 +308,10 @@ const Usuarios = () => {
           />
         </div>
         <div className="flex items-center gap-2">
-          <label htmlFor="filtro-rol-usuarios" className="text-xs font-semibold text-gray-700">
+          <label
+            htmlFor="filtro-rol-usuarios"
+            className="text-xs font-semibold text-gray-700"
+          >
             Filtrar por Rol:
           </label>
           <select
@@ -283,8 +348,8 @@ const Usuarios = () => {
               usuariosFiltrados.map((usr, index) => {
                 const idUsr = usr.id_usuario || usr.id;
                 const esMiCuenta = Boolean(idSesion && idUsr && idSesion === idUsr);
-                const rolActual = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
-                const nombreCompleto = `${usr.nombre || ''} ${usr.apellido || ''}`.trim() || 'Usuario';
+                const rolActual = getRolUsuario(usr);
+                const nombreCompleto = getNombreUsuario(usr);
                 const inicial = (usr.nombre || 'U').charAt(0).toUpperCase();
                 const fechaTexto = usr.fecha_creacion
                   ? new Date(usr.fecha_creacion).toLocaleDateString()
@@ -302,22 +367,39 @@ const Usuarios = () => {
                         </div>
                         <div className="min-w-0">
                           <h3 className="font-semibold text-sm text-gray-900 truncate">
-                            {nombreCompleto} {esMiCuenta && <span className="text-[10px] text-primary font-bold">(Tú)</span>}
+                            {nombreCompleto}{' '}
+                            {esMiCuenta && (
+                              <span className="text-[10px] text-primary font-bold">
+                                (Tú)
+                              </span>
+                            )}
                           </h3>
-                          <span className="text-xs text-gray-600 break-all">{usr.correo || usr.email}</span>
+                          <span className="text-xs text-gray-600 break-all">
+                            {usr.correo || usr.email}
+                          </span>
                         </div>
                       </div>
-                      <StatusBadge status={usr.estado === 'inactivo' ? 'inactivo' : 'activo'} />
+                      <StatusBadge
+                        status={usr.estado === 'inactivo' ? 'inactivo' : 'activo'}
+                      />
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50/80 p-2.5 rounded-lg border border-gray-100">
                       <div>
-                        <span className="text-gray-600 block text-[10px] uppercase font-bold">RUT / ID</span>
-                        <span className="font-mono text-xs font-semibold text-gray-800">{usr.rut_o_id || 'N/A'}</span>
+                        <span className="text-gray-600 block text-[10px] uppercase font-bold">
+                          RUT / ID
+                        </span>
+                        <span className="font-mono text-xs font-semibold text-gray-800">
+                          {usr.rut_o_id || 'N/A'}
+                        </span>
                       </div>
                       <div>
-                        <span className="text-gray-600 block text-[10px] uppercase font-bold">Fecha Registro</span>
-                        <span className="font-medium text-xs text-gray-800">{fechaTexto}</span>
+                        <span className="text-gray-600 block text-[10px] uppercase font-bold">
+                          Fecha Registro
+                        </span>
+                        <span className="font-medium text-xs text-gray-800">
+                          {fechaTexto}
+                        </span>
                       </div>
                     </div>
 
@@ -327,7 +409,7 @@ const Usuarios = () => {
                           aria-label={`Cambiar rol de ${nombreCompleto}`}
                           disabled={esMiCuenta || actualizandoRolId === idUsr}
                           value={rolActual}
-                          onChange={(e) => void handleCambioRol(usr, e.target.value)}
+                          onChange={(e) => solicitarCambioRol(usr, e.target.value)}
                           className="flex-1 px-2.5 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg bg-white text-gray-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
                           {ROLES_SISTEMA.map((r) => (
@@ -342,7 +424,11 @@ const Usuarios = () => {
                           onClick={() => setUsuarioAEliminar(usr)}
                           aria-label={`Eliminar usuario ${nombreCompleto}`}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                          title={esMiCuenta ? 'No puedes eliminar tu propia cuenta activa' : 'Eliminar usuario'}
+                          title={
+                            esMiCuenta
+                              ? 'No puedes eliminar tu propia cuenta activa'
+                              : 'Eliminar usuario'
+                          }
                         >
                           <FiTrash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Eliminar</span>
@@ -360,23 +446,41 @@ const Usuarios = () => {
             <table className="min-w-full divide-y divide-gray-200 text-left text-sm text-gray-600">
               <thead className="bg-gray-50/95 sticky top-0 z-10 shadow-xs">
                 <tr>
-                  <th scope="col" className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">
+                  <th
+                    scope="col"
+                    className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider"
+                  >
                     Usuario
                   </th>
-                  <th scope="col" className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">
+                  <th
+                    scope="col"
+                    className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider"
+                  >
                     RUT / ID
                   </th>
-                  <th scope="col" className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">
+                  <th
+                    scope="col"
+                    className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider"
+                  >
                     Rol Asignado
                   </th>
-                  <th scope="col" className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">
+                  <th
+                    scope="col"
+                    className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider"
+                  >
                     Estado
                   </th>
-                  <th scope="col" className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">
+                  <th
+                    scope="col"
+                    className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider"
+                  >
                     Fecha Registro
                   </th>
                   {puedeGestionar && (
-                    <th scope="col" className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider text-right">
+                    <th
+                      scope="col"
+                      className="px-6 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider text-right"
+                    >
                       Acciones
                     </th>
                   )}
@@ -384,10 +488,17 @@ const Usuarios = () => {
               </thead>
               <tbody className="bg-white divide-y divide-gray-100">
                 {loading && usuarios.length === 0 ? (
-                  <SkeletonTable soloFilas columnas={puedeGestionar ? 6 : 5} filas={6} />
+                  <SkeletonTable
+                    soloFilas
+                    columnas={puedeGestionar ? 6 : 5}
+                    filas={6}
+                  />
                 ) : usuariosFiltrados.length === 0 ? (
                   <tr>
-                    <td colSpan={puedeGestionar ? 6 : 5} className="px-6 py-12 text-center text-sm text-gray-500">
+                    <td
+                      colSpan={puedeGestionar ? 6 : 5}
+                      className="px-6 py-12 text-center text-sm text-gray-500"
+                    >
                       No se encontraron usuarios que coincidan con la búsqueda.
                     </td>
                   </tr>
@@ -395,9 +506,9 @@ const Usuarios = () => {
                   usuariosFiltrados.map((usr, index) => {
                     const idUsr = usr.id_usuario || usr.id;
                     const esMiCuenta = Boolean(idSesion && idUsr && idSesion === idUsr);
-                    const rolActual = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
+                    const rolActual = getRolUsuario(usr);
                     const isSentinel = index === sentinelIndex;
-                    const nombreCompleto = `${usr.nombre || ''} ${usr.apellido || ''}`.trim() || 'Usuario';
+                    const nombreCompleto = getNombreUsuario(usr);
                     const inicial = (usr.nombre || 'U').charAt(0).toUpperCase();
                     const fechaTexto = usr.fecha_creacion
                       ? new Date(usr.fecha_creacion).toLocaleDateString()
@@ -423,7 +534,9 @@ const Usuarios = () => {
                                   </span>
                                 )}
                               </div>
-                              <div className="text-xs text-gray-500">{usr.correo || usr.email}</div>
+                              <div className="text-xs text-gray-500">
+                                {usr.correo || usr.email}
+                              </div>
                             </div>
                           </div>
                         </td>
@@ -439,7 +552,9 @@ const Usuarios = () => {
                                 aria-label={`Cambiar rol de ${nombreCompleto}`}
                                 disabled={esMiCuenta || actualizandoRolId === idUsr}
                                 value={rolActual}
-                                onChange={(e) => void handleCambioRol(usr, e.target.value)}
+                                onChange={(e) =>
+                                  solicitarCambioRol(usr, e.target.value)
+                                }
                                 title={
                                   esMiCuenta
                                     ? 'No puedes modificar el rol de tu propia sesión activa'
@@ -450,20 +565,32 @@ const Usuarios = () => {
                                 )}`}
                               >
                                 {ROLES_SISTEMA.map((r) => (
-                                  <option key={r} value={r} className="bg-white text-gray-900 font-medium">
+                                  <option
+                                    key={r}
+                                    value={r}
+                                    className="bg-white text-gray-900 font-medium"
+                                  >
                                     {r}
                                   </option>
                                 ))}
                               </select>
                             </div>
                           ) : (
-                            <span className={`px-2.5 py-0.5 inline-flex text-xs font-semibold rounded-full border ${getRoleBadgeClass(rolActual)}`}>
+                            <span
+                              className={`px-2.5 py-0.5 inline-flex text-xs font-semibold rounded-full border ${getRoleBadgeClass(
+                                rolActual
+                              )}`}
+                            >
                               {rolActual}
                             </span>
                           )}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
-                          <StatusBadge status={usr.estado === 'inactivo' ? 'inactivo' : 'activo'} />
+                          <StatusBadge
+                            status={
+                              usr.estado === 'inactivo' ? 'inactivo' : 'activo'
+                            }
+                          />
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-600">
                           {fechaTexto}
@@ -482,7 +609,10 @@ const Usuarios = () => {
                               aria-label={`Eliminar usuario ${nombreCompleto}`}
                               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                             >
-                              <FiTrash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <FiTrash2
+                                className="w-3.5 h-3.5"
+                                aria-hidden="true"
+                              />
                               <span>Eliminar</span>
                             </button>
                           </td>
@@ -496,19 +626,89 @@ const Usuarios = () => {
           </div>
 
           {loadingMore && (
-            <div role="status" aria-live="polite" className="flex justify-center items-center py-4 bg-gray-50/70 border-t border-gray-100">
-              <div className="animate-spin rounded-full h-5 w-5 border-2 border-primary border-t-transparent" aria-hidden="true"></div>
-              <span className="ml-2.5 text-xs font-medium text-gray-700">Cargando siguientes usuarios...</span>
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex justify-center items-center py-4 bg-gray-50/70 border-t border-gray-100"
+            >
+              <div
+                className="animate-spin rounded-full h-5 w-5 border-2 border-primary border-t-transparent"
+                aria-hidden="true"
+              ></div>
+              <span className="ml-2.5 text-xs font-medium text-gray-700">
+                Cargando siguientes usuarios...
+              </span>
             </div>
           )}
 
           {!hasMore && usuarios.length > 0 && (
-            <div role="status" aria-live="polite" className="text-center py-3 text-xs text-gray-600 font-medium bg-gray-50/40 border-t border-gray-100">
+            <div
+              role="status"
+              aria-live="polite"
+              className="text-center py-3 text-xs text-gray-600 font-medium bg-gray-50/40 border-t border-gray-100"
+            >
               Directorio sincronizado ({usuarios.length} usuarios activos en total)
             </div>
           )}
         </div>
       </div>
+
+      {/* Modal Confirmar Cambio de Rol */}
+      {cambioRolPendiente && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-modal-cambiar-rol"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !actualizandoRolId) {
+              setCambioRolPendiente(null);
+            }
+          }}
+        >
+          <div
+            ref={modalCambioRolRef}
+            tabIndex={-1}
+            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-md p-6 space-y-4 focus:outline-none"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-primary-50 text-primary flex items-center justify-center flex-shrink-0">
+                <FiShield className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2
+                  id="titulo-modal-cambiar-rol"
+                  className="text-base font-bold text-gray-900 leading-snug"
+                >
+                  {tituloCambioRol}
+                </h2>
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  <strong className="text-amber-700 font-bold">Atención:</strong> Esta acción modificará de inmediato los permisos de acceso de la cuenta en el sistema.
+                </p>
+
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={Boolean(actualizandoRolId)}
+                onClick={() => setCambioRolPendiente(null)}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(actualizandoRolId)}
+                onClick={() => void confirmarCambioRol()}
+                className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+              >
+                {actualizandoRolId ? 'Asignando...' : 'Asignar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Crear Nuevo Usuario */}
       {modalCrearAbierto && (
@@ -529,7 +729,10 @@ const Usuarios = () => {
             <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
               <div className="flex items-center gap-2">
                 <FiShield className="w-5 h-5 text-primary" aria-hidden="true" />
-                <h2 id="titulo-modal-nuevo-usuario" className="text-base font-bold text-gray-900">
+                <h2
+                  id="titulo-modal-nuevo-usuario"
+                  className="text-base font-bold text-gray-900"
+                >
                   Registrar Nuevo Usuario
                 </h2>
               </div>
@@ -547,7 +750,10 @@ const Usuarios = () => {
             <form onSubmit={handleCrearUsuario} className="p-5 space-y-3.5 text-sm">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="nuevo-usr-nombre" className="block text-xs font-bold text-gray-700 mb-1">
+                  <label
+                    htmlFor="nuevo-usr-nombre"
+                    className="block text-xs font-bold text-gray-700 mb-1"
+                  >
                     Nombre *
                   </label>
                   <input
@@ -555,13 +761,18 @@ const Usuarios = () => {
                     type="text"
                     required
                     value={nuevoUsuario.nombre}
-                    onChange={(e) => setNuevoUsuario((p) => ({ ...p, nombre: e.target.value }))}
+                    onChange={(e) =>
+                      setNuevoUsuario((p) => ({ ...p, nombre: e.target.value }))
+                    }
                     placeholder="Ej. Camila"
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
                   />
                 </div>
                 <div>
-                  <label htmlFor="nuevo-usr-apellido" className="block text-xs font-bold text-gray-700 mb-1">
+                  <label
+                    htmlFor="nuevo-usr-apellido"
+                    className="block text-xs font-bold text-gray-700 mb-1"
+                  >
                     Apellido *
                   </label>
                   <input
@@ -569,7 +780,9 @@ const Usuarios = () => {
                     type="text"
                     required
                     value={nuevoUsuario.apellido}
-                    onChange={(e) => setNuevoUsuario((p) => ({ ...p, apellido: e.target.value }))}
+                    onChange={(e) =>
+                      setNuevoUsuario((p) => ({ ...p, apellido: e.target.value }))
+                    }
                     placeholder="Ej. Muñoz"
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
                   />
@@ -578,7 +791,10 @@ const Usuarios = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="nuevo-usr-rut" className="block text-xs font-bold text-gray-700 mb-1">
+                  <label
+                    htmlFor="nuevo-usr-rut"
+                    className="block text-xs font-bold text-gray-700 mb-1"
+                  >
                     RUT / Identificador *
                   </label>
                   <input
@@ -586,19 +802,26 @@ const Usuarios = () => {
                     type="text"
                     required
                     value={nuevoUsuario.rut_o_id}
-                    onChange={(e) => setNuevoUsuario((p) => ({ ...p, rut_o_id: e.target.value }))}
+                    onChange={(e) =>
+                      setNuevoUsuario((p) => ({ ...p, rut_o_id: e.target.value }))
+                    }
                     placeholder="Ej. 19876543-2"
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
                   />
                 </div>
                 <div>
-                  <label htmlFor="nuevo-usr-rol" className="block text-xs font-bold text-gray-700 mb-1">
+                  <label
+                    htmlFor="nuevo-usr-rol"
+                    className="block text-xs font-bold text-gray-700 mb-1"
+                  >
                     Rol Institucional *
                   </label>
                   <select
                     id="nuevo-usr-rol"
                     value={nuevoUsuario.rol}
-                    onChange={(e) => setNuevoUsuario((p) => ({ ...p, rol: e.target.value }))}
+                    onChange={(e) =>
+                      setNuevoUsuario((p) => ({ ...p, rol: e.target.value }))
+                    }
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white font-semibold outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     {ROLES_SISTEMA.map((r) => (
@@ -611,7 +834,10 @@ const Usuarios = () => {
               </div>
 
               <div>
-                <label htmlFor="nuevo-usr-email" className="block text-xs font-bold text-gray-700 mb-1">
+                <label
+                  htmlFor="nuevo-usr-email"
+                  className="block text-xs font-bold text-gray-700 mb-1"
+                >
                   Correo Institucional *
                 </label>
                 <input
@@ -619,14 +845,19 @@ const Usuarios = () => {
                   type="email"
                   required
                   value={nuevoUsuario.email}
-                  onChange={(e) => setNuevoUsuario((p) => ({ ...p, email: e.target.value }))}
+                  onChange={(e) =>
+                    setNuevoUsuario((p) => ({ ...p, email: e.target.value }))
+                  }
                   placeholder="usuario@uct.cl"
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
                 />
               </div>
 
               <div>
-                <label htmlFor="nuevo-usr-pass" className="block text-xs font-bold text-gray-700 mb-1">
+                <label
+                  htmlFor="nuevo-usr-pass"
+                  className="block text-xs font-bold text-gray-700 mb-1"
+                >
                   Contraseña Inicial (mín. 6 caracteres) *
                 </label>
                 <input
@@ -636,7 +867,9 @@ const Usuarios = () => {
                   minLength={6}
                   autoComplete="new-password"
                   value={nuevoUsuario.password}
-                  onChange={(e) => setNuevoUsuario((p) => ({ ...p, password: e.target.value }))}
+                  onChange={(e) =>
+                    setNuevoUsuario((p) => ({ ...p, password: e.target.value }))
+                  }
                   placeholder="••••••••"
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
                 />
@@ -685,16 +918,20 @@ const Usuarios = () => {
                 <FiAlertTriangle className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="space-y-1">
-                <h2 id="titulo-modal-eliminar-usuario" className="text-base font-bold text-gray-900">
+                <h2
+                  id="titulo-modal-eliminar-usuario"
+                  className="text-base font-bold text-gray-900"
+                >
                   ¿Dar de baja a este usuario?
                 </h2>
                 <p className="text-xs text-gray-600 leading-relaxed">
                   Se desactivará la cuenta de{' '}
                   <strong>
-                    {`${usuarioAEliminar.nombre || ''} ${usuarioAEliminar.apellido || ''}`.trim() ||
-                      usuarioAEliminar.correo}
+                    {`${usuarioAEliminar.nombre || ''} ${usuarioAEliminar.apellido || ''
+                      }`.trim() || usuarioAEliminar.correo}
                   </strong>
-                  , revocando su acceso al sistema pero conservando el historial de sus registros.
+                  , revocando su acceso al sistema pero conservando el historial de
+                  sus registros.
                 </p>
               </div>
             </div>
