@@ -309,7 +309,7 @@ const Inventario = () => {
             {puedePlanificarMantenimiento && (
               <Link
                 to="/mantenimientos/planificar"
-                className="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 transition-colors font-semibold text-xs shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                className="btn-hover-emerald inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 font-semibold text-xs shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
                 title="Agendar nuevo mantenimiento preventivo"
               >
                 <FiCalendar className="w-3.5 h-3.5" aria-hidden="true" />
@@ -319,7 +319,7 @@ const Inventario = () => {
 
             <Link
               to="/trazabilidad"
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-primary-50 border border-primary-200 text-primary rounded-lg hover:bg-primary-100 transition-colors font-semibold text-xs shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="btn-hover-subtle inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-primary-50 border border-primary-200 text-primary rounded-lg hover:bg-primary-100 font-semibold text-xs shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <FiActivity className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
               <span>Módulo de Trazabilidad</span>
@@ -329,7 +329,7 @@ const Inventario = () => {
               <button
                 type="button"
                 onClick={abrirModalNuevo}
-                className="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg transition-all font-semibold text-xs shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                className="btn-hover-primary inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg font-semibold text-xs shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
               >
                 <FiPlus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Añadir Equipo</span>

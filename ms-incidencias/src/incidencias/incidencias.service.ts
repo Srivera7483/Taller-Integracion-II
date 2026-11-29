@@ -302,6 +302,7 @@ export class IncidenciasService {
     body: CrearIncidenciaDto,
     usuarioId: string,
     emailUsuario?: string,
+    authHeader?: string,
   ) {
     const prioridadAsignada =
       body.prioridad ?? PrioridadIncidencia.media;
@@ -349,7 +350,10 @@ export class IncidenciasService {
     );
 
     if (this.incidenciasGateway) {
-      const idEdificio = await this.obtenerEdificioDeActivo(creada.id_activo);
+      const idEdificio = await this.obtenerEdificioDeActivo(
+        creada.id_activo,
+        authHeader,
+      );
       this.incidenciasGateway.emitirNuevaIncidencia(
         {
           ...creada,
@@ -652,7 +656,9 @@ export class IncidenciasService {
       }
     }
 
-    if (!file && (!body || !body.url_evidencia || !body.url_evidencia.trim())) {
+    const urlRecibida = (body?.url_evidencia ?? body?.url_cloudinary ?? '').trim();
+
+    if (!file && !urlRecibida) {
       throw new BadRequestException('Debe proporcionar un archivo de imagen o una url_evidencia válida.');
     }
 
@@ -665,12 +671,11 @@ export class IncidenciasService {
     let urlCloudinary = '';
     if (file) {
       urlCloudinary = await this.cloudinaryService.subirImagen(file);
-    } else if (body?.url_evidencia) {
-      const url = body.url_evidencia.trim();
-      if (!this.cloudinaryService.validarUrlEvidencia(url)) {
-        throw new BadRequestException('url_evidencia debe ser una dirección HTTPS válida');
+    } else if (urlRecibida) {
+      if (!this.cloudinaryService.validarUrlEvidencia(urlRecibida)) {
+        throw new BadRequestException('url_evidencia debe ser una dirección HTTPS válida de Cloudinary');
       }
-      urlCloudinary = url;
+      urlCloudinary = urlRecibida;
     }
 
     const evidencia = await this.prisma.evidencia.create({
@@ -1392,7 +1397,7 @@ export class IncidenciasService {
       if (typeof this.httpService?.get === 'function') {
         const resp = await firstValueFrom(
           this.httpService.get(
-            `${this.activosUrl}/activos/validar-qr?codigoQr=${encodeURIComponent(idActivo)}`,
+            `${this.activosUrl}/api/v1/activos/validar-qr?codigoQr=${encodeURIComponent(idActivo)}`,
             {
               timeout: 1500,
               ...(authHeader ? { headers: { Authorization: authHeader } } : {}),

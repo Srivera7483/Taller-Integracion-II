@@ -928,6 +928,12 @@ test('TAL-19: aplica Rate Limiting global por IP y excluye rutas críticas de he
         url: '/api/v1/activos',
         remoteAddress: '198.51.100.50',
     });
+    const body429 = fourthBlocked.json();
+    assert.equal(body429.statusCode, 429);
+    assert.ok(body429.mensaje);
+    assert.ok(body429.message);
+    assert.ok(body429.timestamp);
+    assert.equal(body429.path, '/api/v1/activos');
     const exemptHealth = await app.inject({
         method: 'GET',
         url: '/api/v1/health',
@@ -1290,4 +1296,86 @@ test('TAL-178 (CA-2 & CA-3): GET /api/v1/auditoria aplica autorización PBAC (40
     assert.equal(bodyFiltrado.data.length, 1);
     assert.equal(bodyFiltrado.data[0].status_code, 502);
     assert.equal(bodyFiltrado.servicios, undefined);
+});
+
+test('TAL-184 (CA-3 Extendido) & TAL-10: reauth en caliente sin pérdida de conexión, desconexión al vencer JWT y cuota compartida en login dual (máx. 5 intentos combinados)', async (t) => {
+    const auth = await startTarget({ service: 'auth-shared' });
+    const app = buildGateway({
+        ...unavailableServices,
+        authUrl: auth.url,
+        jwtSecret: TEST_WS_JWT_SECRET,
+        tokenExpiryLeadMs: 900,
+        tokenHardExpiryGraceMs: 250,
+    });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address();
+
+    t.after(async () => {
+        await app.close();
+        auth.server.close();
+    });
+
+    // 1. Cuota compartida entre /api/v1/auth/login y /api/v1/autenticacion/inicio-sesion (máximo 5 en total)
+    const ipAtacante = '203.0.113.77';
+    for (let i = 0; i < 3; i += 1) {
+        const r = await app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/login',
+            remoteAddress: ipAtacante,
+            payload: { email: 'test@uct.cl', password: 'bad' },
+        });
+        assert.notEqual(r.statusCode, 429);
+    }
+    for (let i = 0; i < 2; i += 1) {
+        const r = await app.inject({
+            method: 'POST',
+            url: '/api/v1/autenticacion/inicio-sesion',
+            remoteAddress: ipAtacante,
+            payload: { correo: 'test@uct.cl', contrasena: 'bad' },
+        });
+        assert.notEqual(r.statusCode, 429);
+    }
+    const sextoIntento = await app.inject({
+        method: 'POST',
+        url: '/api/v1/autenticacion/inicio-sesion',
+        remoteAddress: ipAtacante,
+        payload: { correo: 'test@uct.cl', contrasena: 'bad' },
+    });
+    assert.equal(sextoIntento.statusCode, 429);
+    assert.ok(sextoIntento.json().mensaje);
+
+    // 2. Socket con reauth en caliente mantiene el mismo socket.id sin desconexión
+    const shortToken = signTestWsToken({ sub: 'usr-reauth' }, { expiresIn: '1s' });
+    const reauthClient = createSocketClient(`http://127.0.0.1:${port}`, {
+        auth: { token: shortToken },
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { origin: 'http://localhost:5173' },
+    });
+    await new Promise((resolve, reject) => {
+        reauthClient.on('connect_error', reject);
+        reauthClient.on('connect', resolve);
+    });
+    const originalId = reauthClient.id;
+    const freshToken = signTestWsToken({ sub: 'usr-reauth' }, { expiresIn: '60s' });
+    const reauthAck = await new Promise((resolve) => {
+        reauthClient.emit('reauth', { token: freshToken }, resolve);
+    });
+    assert.equal(reauthAck.ok, true);
+    assert.equal(reauthClient.id, originalId);
+    reauthClient.disconnect();
+
+    // 3. Socket que ignora token_expirado es desconectado forzosamente por el servidor al expirar
+    const zombieToken = signTestWsToken({ sub: 'usr-zombie' }, { expiresIn: '1s' });
+    const zombieClient = createSocketClient(`http://127.0.0.1:${port}`, {
+        auth: { token: zombieToken },
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { origin: 'http://localhost:5173' },
+    });
+    const disconnectReason = await new Promise((resolve, reject) => {
+        zombieClient.on('connect_error', reject);
+        zombieClient.on('disconnect', (reason) => resolve(reason));
+    });
+    assert.equal(disconnectReason, 'io server disconnect');
 });

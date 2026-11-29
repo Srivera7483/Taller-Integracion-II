@@ -94,10 +94,13 @@ export class IncidenciasController {
   crear(
     @Body() body: CrearIncidenciaDto,
     @CurrentUser() usuario: JwtUser,
+    @Headers('authorization') authHeader?: string,
   ) {
     const idUsuario = usuario.sub || usuario.userId;
     if (!idUsuario) throw new UnauthorizedException('Usuario autenticado inválido');
-    return this.incidenciasService.crear(body, idUsuario, usuario.email);
+    return authHeader
+      ? this.incidenciasService.crear(body, idUsuario, usuario.email, authHeader)
+      : this.incidenciasService.crear(body, idUsuario, usuario.email);
   }
 
   @Get(':id_incidencia/prioridad-dinamica')

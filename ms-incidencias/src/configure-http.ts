@@ -3,7 +3,7 @@ import { HttpAdapterHost } from '@nestjs/core';
 import { OpenApiExceptionFilter } from './common/filters/openapi-exception.filter';
 
 export function configureHttp(app: INestApplication): void {
-  app.setGlobalPrefix('api/v1');
+  app.setGlobalPrefix('api/v1', { exclude: ['health'] });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

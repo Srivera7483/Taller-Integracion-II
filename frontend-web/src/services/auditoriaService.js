@@ -193,8 +193,15 @@ export const obtenerEstiloEstadoServicio = (estadoCrudo) => {
 };
 
 export const obtenerEstiloCodigoHttp = (codigoCrudo) => {
+  if (codigoCrudo === null || codigoCrudo === undefined || codigoCrudo === '') {
+    return {
+      codigo: 'N/D',
+      categoria: 'desconocido',
+      claseInsignia: 'bg-gray-100 text-gray-700 border-gray-200',
+    };
+  }
   const codigoNumerico = Number(codigoCrudo);
-  if (!Number.isFinite(codigoNumerico)) {
+  if (!Number.isFinite(codigoNumerico) || codigoNumerico <= 0) {
     return {
       codigo: 'N/D',
       categoria: 'desconocido',
@@ -334,6 +341,10 @@ export const construirParametrosConsultaAuditoria = (filtros = {}) => {
     parametros.includeHealth = filtros.includeHealth;
   }
 
+  if (filtros.forzarRefresco === true || filtros.forceRefresh === true) {
+    parametros.forceRefresh = true;
+  }
+
   return parametros;
 };
 
@@ -402,7 +413,7 @@ export const normalizarRespuestaAuditoria = (respuestaCruda = {}) => {
       accion: String(registro?.accion || 'EVENTO_SISTEMA'),
       entidad: String(registro?.entidad || 'sistema'),
       idEntidad: String(registro?.id_entidad || 'N/A'),
-      codigoHttp: Number(registro?.status_code) || 0,
+      codigoHttp: Number(registro?.status_code) > 0 ? Number(registro.status_code) : null,
       latenciaMilisegundos: redondearMilisegundos(registro?.latencia_ms),
       ipOrigen: String(registro?.ip_origen || 'desconocida'),
       usuario: {

@@ -135,7 +135,7 @@ const EvidenciaUploader = ({
     <div className={`space-y-2 ${className}`}>
       {label && (
         <label className="block text-sm font-medium text-gray-700">
-          {label} <span className="text-xs text-gray-400 font-normal">(Opcional)</span>
+          {label} <span className="text-xs text-gray-600 font-normal">(Opcional)</span>
         </label>
       )}
 
@@ -382,7 +382,7 @@ const EvidenciaUploader = ({
                   </span>
                   <span>o arrastra y suelta tu foto aquí</span>
                 </div>
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-gray-600">
                   {helperText}
                 </p>
               </div>

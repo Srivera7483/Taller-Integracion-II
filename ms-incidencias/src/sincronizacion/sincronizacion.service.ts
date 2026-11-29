@@ -189,7 +189,7 @@ export class SincronizacionService {
     const payload = accion.payload ?? {};
     const idIncidencia = payload.id_incidencia;
     const idTipoEvidencia = payload.id_tipo_evidencia;
-    const urlEvidencia = payload.url_evidencia;
+    const urlEvidencia = payload.url_evidencia ?? payload.url_cloudinary;
 
     if (!idIncidencia || typeof idIncidencia !== 'string') {
       throw new BadRequestException(

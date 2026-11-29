@@ -17,6 +17,7 @@ import {
   FiUserCheck
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
+import SkeletonCard from '../components/SkeletonCard';
 import api from '../services/api';
 import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
 import ModalPrevisualizadorImagen from '../components/ModalPrevisualizadorImagen';
@@ -481,22 +482,10 @@ const DetalleIncidencia = () => {
 
   if (loading) {
     return (
-      <div role="status" aria-label="Cargando detalles de la incidencia..." className="max-w-4xl mx-auto space-y-6">
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 space-y-4">
-          <div className="flex justify-between items-start gap-4">
-            <div className="space-y-2 flex-1">
-              <div className="h-6 w-2/5 rounded bg-gray-200 skeleton-shimmer animate-pulse" />
-              <div className="h-4 w-1/4 rounded bg-gray-200/80 skeleton-shimmer animate-pulse" />
-            </div>
-            <div className="h-7 w-28 rounded-full bg-gray-200 skeleton-shimmer animate-pulse" />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-gray-100">
-            <div className="h-16 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
-            <div className="h-16 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
-            <div className="h-16 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
-          </div>
-        </div>
-      </div>
+      <SkeletonCard
+        tipo="detalle"
+        etiquetaCarga="Cargando detalles de la incidencia..."
+      />
     );
   }
 
@@ -907,7 +896,7 @@ const DetalleIncidencia = () => {
                   type="button"
                   disabled={resolviendo}
                   onClick={() => void handleResolverDirecto()}
-                  className="w-full sm:w-auto px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                  className="btn-hover-primary w-full sm:w-auto px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                 >
                   <FiCheckCircle className="w-4 h-4" aria-hidden="true" />
                   <span>{resolviendo ? 'Resolviendo...' : 'Marcar como Resuelta'}</span>
@@ -915,7 +904,7 @@ const DetalleIncidencia = () => {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(true)}
-                  className="w-full sm:w-auto px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                  className="btn-hover-emerald w-full sm:w-auto px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                 >
                   <FiFileText className="w-4 h-4" aria-hidden="true" />
                   <span>Diagnóstico y Cierre</span>

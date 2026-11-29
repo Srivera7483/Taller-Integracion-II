@@ -144,4 +144,63 @@ describe('IncidenciasGateway', () => {
       }
     });
   });
+
+  describe('Seguridad JWT en Handshake y Anti-Spoofing (TAL-184)', () => {
+    it('rechaza conexiones anónimas y bloquea spoofing de query.rol cuando JwtService está activo', () => {
+      const mockJwtService = {
+        verify: jest.fn((tok: string) => {
+          if (tok === 'valid-reportante') {
+            return {
+              sub: 'usr-rep-1',
+              rol: 'REPORTANTE',
+              permissions: ['incidencias:ver'],
+              tokenUse: 'access',
+            };
+          }
+          throw new Error('invalid token');
+        }),
+      } as any;
+
+      const securedGateway = new IncidenciasGateway(mockJwtService);
+      let middlewareFn: any = null;
+      securedGateway.afterInit({
+        use: (fn: any) => {
+          middlewareFn = fn;
+        },
+      } as any);
+
+      // 1. Handshake anónimo rechazado con código 4401
+      let capturedErr: any = null;
+      middlewareFn({ handshake: {} }, (err?: any) => {
+        capturedErr = err;
+      });
+      expect(capturedErr?.data?.code).toBe(4401);
+
+      // 2. Handshake válido con intento de spoofing query.rol=ADMINISTRADOR
+      const spoofClient: any = {
+        id: 'sock-spoof',
+        handshake: {
+          auth: { token: 'valid-reportante' },
+          query: { rol: 'ADMINISTRADOR' },
+        },
+        data: {},
+        join: jest.fn(),
+        disconnect: jest.fn(),
+      };
+      middlewareFn(spoofClient, (err?: any) => {
+        expect(err).toBeUndefined();
+      });
+      securedGateway.handleConnection(spoofClient);
+
+      expect(spoofClient.join).toHaveBeenCalledWith('rol_REPORTANTE');
+      expect(spoofClient.join).not.toHaveBeenCalledWith('rol_ADMINISTRADOR');
+      expect(spoofClient.join).not.toHaveBeenCalledWith('coordinadores');
+
+      const joinAttempt = securedGateway.handleJoinRoom(spoofClient, {
+        rooms: ['coordinadores', 'incidencia_42'],
+      });
+      expect(joinAttempt.rooms).toEqual(['incidencia_42']);
+      expect((joinAttempt as any).denied).toContain('coordinadores');
+    });
+  });
 });

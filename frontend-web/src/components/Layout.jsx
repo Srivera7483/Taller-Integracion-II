@@ -4,36 +4,31 @@ import { FiHome, FiAlertCircle, FiBox, FiLogOut, FiUsers, FiX, FiActivity, FiCal
 import Header from './Header';
 import CriticalAlertBanner from './CriticalAlertBanner';
 import FabNuevaIncidencia from './FabNuevaIncidencia';
-import UserTourGuide from './UserTourGuide';
+import ErrorBoundary from './ErrorBoundary';
 import { haCompletadoRecorrido } from '../utils/userTourStorage';
 import { useColaSincronizacion } from '../hooks/useColaSincronizacion';
 import { cerrarSesion, getUsuarioActual, hasPermission } from '../services/authService';
 import { PERMISOS_AUDITORIA } from '../services/auditoriaService';
 
 const ColaPendientesModal = lazy(() => import('./ColaPendientesModal'));
+const UserTourGuide = lazy(() => import('./UserTourGuide'));
 
 const Layout = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [estaAbiertoModalCola, setEstaAbiertoModalCola] = useState(false);
-  const [estaAbiertoTour, setEstaAbiertoTour] = useState(false);
+  const [estaAbiertoTour, setEstaAbiertoTour] = useState(() => {
+    const sesionInicial = getUsuarioActual();
+    return Boolean(sesionInicial && !haCompletadoRecorrido(sesionInicial));
+  });
   const [claveReinicioTour, setClaveReinicioTour] = useState(0);
   const controladorCola = useColaSincronizacion();
   const { cantidadPendientes, estaSincronizando } = controladorCola;
 
   const usuario = getUsuarioActual();
-  const idUsuarioTour = usuario?.id || usuario?.id_usuario || usuario?.sub || usuario?.correo || usuario?.email || null;
   const rolUsuario = usuario?.rol?.nombre_rol || usuario?.rol || null;
   const nombreUsuario = usuario ? `${usuario.nombre || ''} ${usuario.apellido || ''}`.trim() || usuario.correo : 'Usuario';
-
-  // Activación automática de la Guía Interactiva en el primer inicio de sesión del usuario
-  useEffect(() => {
-    const sesionActual = getUsuarioActual();
-    if (sesionActual && !haCompletadoRecorrido(sesionActual)) {
-      setEstaAbiertoTour(true);
-    }
-  }, [idUsuarioTour]);
 
 
   // Identificación visual del rol del usuario autenticado
@@ -402,25 +397,43 @@ const Layout = () => {
 
       {/* Modal de Cola de Cambios Pendientes (TAL-198 — carga diferida TAL-203) */}
       {estaAbiertoModalCola && (
-        <Suspense fallback={null}>
-          <ColaPendientesModal
-            estaAbierto={estaAbiertoModalCola}
-            alCerrar={() => setEstaAbiertoModalCola(false)}
-            controladorColaExterno={controladorCola}
-          />
-        </Suspense>
+        <ErrorBoundary modoCompacto onReset={() => setEstaAbiertoModalCola(false)}>
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-live="polite"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 text-xs font-medium text-white"
+              >
+                Cargando cola de sincronización...
+              </div>
+            }
+          >
+            <ColaPendientesModal
+              estaAbierto={estaAbiertoModalCola}
+              alCerrar={() => setEstaAbiertoModalCola(false)}
+              controladorColaExterno={controladorCola}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
-      {/* Guía Visual Interactiva de Usuario (TAL-206) */}
-      <UserTourGuide
-        key={claveReinicioTour}
-        estaAbierto={estaAbiertoTour}
-        alCerrar={() => {
-          setIsMobileMenuOpen(false);
-          setEstaAbiertoTour(false);
-        }}
-        alCambiarEstadoMenuMovil={(abrir) => setIsMobileMenuOpen(abrir)}
-      />
+      {/* Guía Visual Interactiva de Usuario (TAL-206 — carga diferida TAL-203) */}
+      {estaAbiertoTour && (
+        <ErrorBoundary modoSilencioso onReset={() => setEstaAbiertoTour(false)}>
+          <Suspense fallback={null}>
+            <UserTourGuide
+              key={claveReinicioTour}
+              estaAbierto={estaAbiertoTour}
+              alCerrar={() => {
+                setIsMobileMenuOpen(false);
+                setEstaAbiertoTour(false);
+              }}
+              alCambiarEstadoMenuMovil={(abrir) => setIsMobileMenuOpen(abrir)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
     </div>
   );
 };

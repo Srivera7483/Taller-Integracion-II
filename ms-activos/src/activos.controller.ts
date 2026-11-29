@@ -29,6 +29,16 @@ import { TrazabilidadQueryDto } from './dto/trazabilidad-query.dto';
 export class ActivosController {
   constructor(private readonly activosService: ActivosService) {}
 
+  private aFormatoApiActivo(activo: Activo) {
+    return {
+      ...activo,
+      id_activo: activo.id,
+      codigo_qr: activo.codigoQr,
+      numero_serie: activo.numeroSerie ?? null,
+      fecha_creacion: activo.fechaRegistro,
+    };
+  }
+
   @Get('validar-qr')
   async validarCodigoQr(@Query('codigoQr') codigoQr: string): Promise<RespuestaValidacionQR> {
     const resultado = await this.activosService.validarCodigoQR(codigoQr);
@@ -39,7 +49,23 @@ export class ActivosController {
       }
       throw new BadRequestException(resultado);
     }
-    return resultado;
+    return {
+      ...resultado,
+      ...(resultado.activo ? { activo: this.aFormatoApiActivo(resultado.activo) as any } : {}),
+    };
+  }
+
+  @Get('codigo-qr/:codigo_qr')
+  async obtenerActivoPorCodigoQr(@Param('codigo_qr') codigoQr: string) {
+    const resultado = await this.activosService.validarCodigoQR(codigoQr);
+    if (resultado.activo) {
+      return this.aFormatoApiActivo(resultado.activo);
+    }
+    const esNoEncontrado = resultado.mensaje.includes('No se encontró');
+    if (esNoEncontrado) {
+      throw new NotFoundException(resultado.mensaje);
+    }
+    throw new BadRequestException(resultado.mensaje);
   }
 
   @Get('redireccion-incidencia')
@@ -78,13 +104,7 @@ export class ActivosController {
       );
     }
 
-    return {
-      ...activo,
-      id_activo: activo.id,
-      codigo_qr: activo.codigoQr,
-      numero_serie: activo.numeroSerie ?? null,
-      fecha_creacion: activo.fechaRegistro,
-    };
+    return this.aFormatoApiActivo(activo);
   }
 
   @Get()
@@ -118,7 +138,7 @@ export class ActivosController {
       totalPages: Math.ceil(total / limitNum) || 1,
       currentPage: pageNum,
       limit: limitNum,
-      datos: activos,
+      datos: activos.map((activo) => this.aFormatoApiActivo(activo) as unknown as Activo),
     };
   }
 

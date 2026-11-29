@@ -60,7 +60,7 @@ describe('RabbitmqPublisherService', () => {
       service = new RabbitmqPublisherService(configService);
       // no se llama a start(), así que this.channel es undefined
       const resultado = await service.publicarNotificacion('notificacion.envio', payloadValido as any);
-      expect(resultado).toBe(true); // publish no se llama pero no lanza error
+      expect(resultado).toBe(false);
       expect(mockChannel.publish).not.toHaveBeenCalled();
     });
 
@@ -90,6 +90,13 @@ describe('RabbitmqPublisherService', () => {
         Buffer.from(JSON.stringify(payloadValido)),
         { persistent: true },
       );
+    });
+
+    it('debe retornar false si no hay canal disponible en publicarAuditoria', async () => {
+      service = new RabbitmqPublisherService(configService);
+      const resultado = await service.publicarAuditoria('auditoria.registro', payloadValido as any);
+      expect(resultado).toBe(false);
+      expect(mockChannel.publish).not.toHaveBeenCalled();
     });
 
     it('debe retornar false si la publicación falla', async () => {

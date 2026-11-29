@@ -421,7 +421,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
               Título de la Falla <span className="text-red-500">*</span>
             </label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-600">
                 <FiFileText className="w-4 h-4" />
               </div>
               <input
@@ -454,7 +454,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
               Activo Afectado <span className="text-red-500">*</span>
             </label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-600">
                 <FiBox className="w-4 h-4" />
               </div>
               <input
@@ -616,7 +616,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
                     />
                     <div className="flex-1 min-w-0">
                       <p className="text-xs font-medium text-gray-800 truncate">{item.name}</p>
-                      <p className="text-[11px] text-gray-400">
+                      <p className="text-[11px] text-gray-600">
                         {item.size ? `${(item.size / (1024 * 1024)).toFixed(2)} MB` : 'Listo para enviar'}
                       </p>
                     </div>

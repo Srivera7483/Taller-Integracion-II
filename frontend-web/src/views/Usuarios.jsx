@@ -223,7 +223,7 @@ const Usuarios = () => {
             <button
               type="button"
               onClick={() => setModalCrearAbierto(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              className="btn-hover-primary inline-flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-bold shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
             >
               <FiPlus className="w-4 h-4" aria-hidden="true" />
               <span>Nuevo Usuario</span>

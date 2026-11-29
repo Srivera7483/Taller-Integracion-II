@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { useToast } from '../context/ToastContext';
+import ErrorBoundary from './ErrorBoundary';
 
 const PWAInstallBanner = lazy(() => import('./PWAInstallBanner'));
 
@@ -133,13 +134,15 @@ const PWAInstallPrompt = () => {
   }
 
   return (
-    <Suspense fallback={null}>
-      <PWAInstallBanner
-        onInstall={handleInstallClick}
-        onDismiss={handleDismiss}
-        isIOS={isIOS}
-      />
-    </Suspense>
+    <ErrorBoundary modoSilencioso onReset={() => setShowPrompt(false)}>
+      <Suspense fallback={null}>
+        <PWAInstallBanner
+          onInstall={handleInstallClick}
+          onDismiss={handleDismiss}
+          isIOS={isIOS}
+        />
+      </Suspense>
+    </ErrorBoundary>
   );
 };
 

@@ -4,6 +4,8 @@ class RateLimitStore {
     constructor(options = {}) {
         this.continueExceeding = options.continueExceeding ?? false;
         this.exponentialBackoff = options.exponentialBackoff ?? false;
+        const rawMaxKeys = Number(options.maxKeys ?? process.env.RATE_LIMIT_MAX_KEYS ?? 10_000);
+        this.maxKeys = Number.isFinite(rawMaxKeys) && rawMaxKeys > 0 ? Math.floor(rawMaxKeys) : 10_000;
         this.counters = new Map();
         this.cleanupTimer = setInterval(() => this.removeExpiredCounters(), 60_000);
         this.cleanupTimer.unref();
@@ -14,6 +16,15 @@ class RateLimitStore {
         let counter = this.counters.get(key);
 
         if (!counter || counter.expiresAt <= now) {
+            if (!this.counters.has(key) && this.counters.size >= this.maxKeys) {
+                this.removeExpiredCounters();
+                if (this.counters.size >= this.maxKeys) {
+                    const oldestKey = this.counters.keys().next().value;
+                    if (oldestKey !== undefined) {
+                        this.counters.delete(oldestKey);
+                    }
+                }
+            }
             counter = { current: 1, expiresAt: now + timeWindow, iterationStartMs: now };
         } else {
             counter = { ...counter, current: counter.current + 1 };
@@ -22,7 +33,7 @@ class RateLimitStore {
                 counter.iterationStartMs = now;
                 counter.expiresAt = now + timeWindow;
             } else if (this.exponentialBackoff && counter.current > max) {
-                const backoffExponent = counter.current - max - 1;
+                const backoffExponent = Math.min(20, counter.current - max - 1);
                 const ttl = timeWindow * (2 ** backoffExponent);
                 counter.iterationStartMs = now;
                 counter.expiresAt = now + (Number.isSafeInteger(ttl) ? ttl : Number.MAX_SAFE_INTEGER);
@@ -45,7 +56,10 @@ class RateLimitStore {
     }
 
     child(options) {
-        return new RateLimitStore(options);
+        return new RateLimitStore({
+            ...options,
+            maxKeys: options?.maxKeys ?? this.maxKeys,
+        });
     }
 
     removeExpiredCounters() {

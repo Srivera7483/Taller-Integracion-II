@@ -70,13 +70,15 @@ const extractTokenFromHandshake = (socket) => {
     // 1. Prioridad máxima: socket.handshake.auth.token
     if (handshake.auth && typeof handshake.auth.token === 'string' && handshake.auth.token.trim()) {
         const rawAuthToken = handshake.auth.token.trim();
-        return rawAuthToken.startsWith('Bearer ') ? rawAuthToken.slice(7).trim() : rawAuthToken;
+        return /^Bearer\s+/i.test(rawAuthToken)
+            ? rawAuthToken.replace(/^Bearer\s+/i, '').trim()
+            : rawAuthToken;
     }
 
     // 2. Fallback: Cabecera Authorization: Bearer ...
     const authHeader = handshake.headers?.authorization;
-    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-        const bearerToken = authHeader.slice(7).trim();
+    if (typeof authHeader === 'string' && /^Bearer\s+/i.test(authHeader)) {
+        const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
         if (bearerToken) return bearerToken;
     }
 
@@ -122,13 +124,6 @@ const verifyJWT = (token, jwtSecret) => {
     try {
         payload = jwt.verify(token, jwtSecret, { algorithms: ['HS256'] });
     } catch (err) {
-        if (err.name === 'TokenExpiredError') {
-            try {
-                const expiredPayload = jwt.decode(token);
-                err.exp = expiredPayload?.exp;
-                err.iat = expiredPayload?.iat;
-            } catch {}
-        }
         err.data = { code: 4401 };
         throw err;
     }
@@ -142,6 +137,13 @@ const verifyJWT = (token, jwtSecret) => {
     return payload;
 };
 
+const normalizarRolSinTildes = (rolRaw) =>
+    String(rolRaw || '')
+        .trim()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase();
+
 const ROLES_COORDINADORES = new Set(['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR']);
 const ROLES_AUTENTICADOS_INCIDENCIAS = new Set([
     'REPORTANTE',
@@ -153,20 +155,26 @@ const ROLES_AUTENTICADOS_INCIDENCIAS = new Set([
 
 const esUsuarioCoordinador = (user) => {
     if (!user) return false;
-    const rol = String(user.rol || '').toUpperCase();
     const perms = Array.isArray(user.permissions) ? user.permissions : [];
-    return (
-        ROLES_COORDINADORES.has(rol) ||
-        perms.includes('COORDINADOR') ||
-        perms.includes('ordenes:asignar')
-    );
+    if (perms.length > 0) {
+        return (
+            perms.includes('COORDINADOR') ||
+            perms.includes('ordenes:asignar') ||
+            perms.includes('usuarios:gestionar')
+        );
+    }
+    const rol = normalizarRolSinTildes(user.rol);
+    return ROLES_COORDINADORES.has(rol);
 };
 
 const tieneAccesoLecturaIncidencias = (user) => {
     if (!user) return false;
-    const rol = String(user.rol || '').toUpperCase();
     const perms = Array.isArray(user.permissions) ? user.permissions : [];
-    return perms.includes('incidencias:ver') || ROLES_AUTENTICADOS_INCIDENCIAS.has(rol);
+    if (perms.length > 0) {
+        return perms.includes('incidencias:ver');
+    }
+    const rol = normalizarRolSinTildes(user.rol);
+    return ROLES_AUTENTICADOS_INCIDENCIAS.has(rol);
 };
 
 /**
@@ -272,7 +280,21 @@ const buildGateway = (options = {}) => {
         options.globalRateLimitWindowMs ?? process.env.RATE_LIMIT_GLOBAL_WINDOW_MS ?? 15 * 60 * 1000
     );
 
-    // TAL-19: Rate Limiting base por IP (con cuotas aisladas para login en TAL-126)
+    const buildRateLimitErrorResponse = (request, context) => {
+        const retrySecs = Math.max(1, Math.ceil((context?.ttl || 60_000) / 1000));
+        const mensaje = `Demasiadas solicitudes desde esta dirección IP. Intente nuevamente en ${retrySecs} segundos.`;
+        return {
+            statusCode: 429,
+            error: 'Too Many Requests',
+            codigo: 'LIMITE_TASA_EXCEDIDO',
+            mensaje,
+            message: mensaje,
+            timestamp: new Date().toISOString(),
+            path: String(request?.url || '/').split('?')[0],
+        };
+    };
+
+    // TAL-19: Rate Limiting base por IP (con cuotas compartidas para login dual en TAL-126 / TAL-10)
     fastify.register(rateLimit, {
         global: true,
         max: Number.isFinite(rawGlobalMax) && rawGlobalMax > 0 ? rawGlobalMax : 300,
@@ -287,6 +309,7 @@ const buildGateway = (options = {}) => {
             );
         },
         store: RateLimitStore,
+        errorResponseBuilder: buildRateLimitErrorResponse,
     });
 
     fastify.get('/', async () => ({ status: 'OK' }));
@@ -363,8 +386,12 @@ const buildGateway = (options = {}) => {
 
         const query = request.query || {};
         const resultadoLogs = auditLogger.queryLogs(query);
-        const includeHealth = String(query.includeHealth ?? 'true').toLowerCase() !== 'false';
-        const servicios = includeHealth ? await auditLogger.checkMicroservicesHealth() : null;
+        const rawInc = String(query.includeHealth ?? 'true').trim().toLowerCase();
+        const includeHealth = rawInc !== 'false' && rawInc !== '0';
+        const forceRefresh = String(query.forceRefresh ?? 'false').trim().toLowerCase() === 'true';
+        const servicios = includeHealth
+            ? await auditLogger.checkMicroservicesHealth({ forceRefresh })
+            : null;
 
         return reply.code(200).send({
             ...resultadoLogs,
@@ -444,6 +471,10 @@ const buildGateway = (options = {}) => {
     });
 
     const authUrl = options.authUrl || process.env.MS_AUTH_URL || 'http://localhost:3001';
+    const sharedLoginRateLimitStore = new RateLimitStore();
+    function SharedLoginStoreAdapter() {
+        return sharedLoginRateLimitStore;
+    }
 
     fastify.register(proxy, {
         upstream: authUrl,
@@ -455,6 +486,8 @@ const buildGateway = (options = {}) => {
             rateLimit: {
                 max: 5,
                 timeWindow: 15 * 60 * 1000,
+                store: SharedLoginStoreAdapter,
+                errorResponseBuilder: buildRateLimitErrorResponse,
             },
         },
         replyOptions: { onError: handleProxyError }
@@ -477,6 +510,8 @@ const buildGateway = (options = {}) => {
             rateLimit: {
                 max: 5,
                 timeWindow: 15 * 60 * 1000,
+                store: SharedLoginStoreAdapter,
+                errorResponseBuilder: buildRateLimitErrorResponse,
             },
         },
         replyOptions: { onError: handleProxyError }
@@ -542,9 +577,7 @@ const buildGateway = (options = {}) => {
 
             const token = extractTokenFromHandshake(socket);
             const payload = verifyJWT(token, gatewayJwtSecret);
-            const normalizedRol = String(payload.rol || payload.role || '')
-                .trim()
-                .toUpperCase();
+            const normalizedRol = normalizarRolSinTildes(payload.rol || payload.role || '');
 
             // Adjuntar claims del JWT verificado — CERO CONFIANZA en parámetros query del cliente
             socket.data.user = {
@@ -574,11 +607,30 @@ const buildGateway = (options = {}) => {
     let upstreamSocket = null;
     if (options.enableUpstreamSocket) {
         const incidenciasWsUrl = options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002';
+        const signBridgeJwt = () =>
+            gatewayJwtSecret
+                ? jwt.sign(
+                      {
+                          sub: 'api-gateway-bridge',
+                          userId: 'api-gateway-bridge',
+                          rol: 'ADMINISTRADOR',
+                          permissions: ['incidencias:ver', 'ordenes:asignar', 'usuarios:gestionar'],
+                          tokenUse: 'access',
+                      },
+                      gatewayJwtSecret,
+                      { algorithm: 'HS256', expiresIn: '15m' }
+                  )
+                : '';
+
         upstreamSocket = createIoClient(incidenciasWsUrl, {
             transports: ['websocket', 'polling'],
             reconnection: true,
             reconnectionDelay: 1000,
             reconnectionDelayMax: 5000,
+            auth: (cb) => {
+                const bridgeToken = signBridgeJwt();
+                cb(bridgeToken ? { token: bridgeToken, bearer: `Bearer ${bridgeToken}` } : {});
+            },
             query: { rol: 'COORDINADOR', userId: 'api-gateway-bridge' },
         });
 
@@ -758,35 +810,100 @@ const buildGateway = (options = {}) => {
         socket.on('leave_room', handleLeaveRoom);
         socket.on('dejar_sala', handleLeaveRoom);
 
-        // TAL-184: Temporizador proactivo de expiración de token basado en el claim 'exp' del JWT
-        let tokenExpiryTimeout = null;
-        if (user.tokenUse === 'access' && typeof user.exp === 'number') {
-            const tiempoHastaExpiracion = user.exp * 1000 - Date.now();
-            if (tiempoHastaExpiracion > 0) {
-                const delayMs = Math.max(25, tiempoHastaExpiracion - anticipoEmisionMs);
-                tokenExpiryTimeout = setTimeout(() => {
-                    const restanteSegundos = Math.max(
-                        0,
-                        Math.ceil((user.exp * 1000 - Date.now()) / 1000)
-                    );
-                    fastify.log.info(`[Socket.io] Emitiendo token_expirado para socket ${socket.id}`);
-                    socket.emit('token_expirado', {
-                        message: 'Su token de acceso está por expirar. Renueve su sesión.',
-                        timeRemaining: restanteSegundos,
-                        requiresRefresh: true,
-                    });
-                }, delayMs);
-            }
-        }
+        // TAL-184: Temporizador proactivo de expiración ('token_expirado') + corte forzado al vencer ('exp') + re-autenticación en caliente ('reauth')
+        const hardExpiryGraceMs = Number.isFinite(options.tokenHardExpiryGraceMs)
+            ? Math.max(0, options.tokenHardExpiryGraceMs)
+            : 2000;
 
-        socket.data.tokenExpiryTimeout = tokenExpiryTimeout;
-
-        socket.on('disconnect', (reason) => {
-            fastify.log.info(`[Socket.io] Cliente desconectado: ${socket.id}, reason: ${reason}`);
+        const limpiarTimersExpiracion = () => {
             if (socket.data.tokenExpiryTimeout) {
                 clearTimeout(socket.data.tokenExpiryTimeout);
                 socket.data.tokenExpiryTimeout = null;
             }
+            if (socket.data.tokenHardDisconnectTimeout) {
+                clearTimeout(socket.data.tokenHardDisconnectTimeout);
+                socket.data.tokenHardDisconnectTimeout = null;
+            }
+        };
+
+        const programarTimersExpiracion = (activeUser) => {
+            limpiarTimersExpiracion();
+            if (activeUser?.tokenUse !== 'access' || typeof activeUser?.exp !== 'number') {
+                return;
+            }
+
+            const tiempoHastaExpiracion = activeUser.exp * 1000 - Date.now();
+            if (tiempoHastaExpiracion <= 0) {
+                socket.disconnect(true);
+                return;
+            }
+
+            const delayAvisoMs = Math.max(25, tiempoHastaExpiracion - anticipoEmisionMs);
+            socket.data.tokenExpiryTimeout = setTimeout(() => {
+                const restanteSegundos = Math.max(
+                    0,
+                    Math.ceil((activeUser.exp * 1000 - Date.now()) / 1000)
+                );
+                fastify.log.info(`[Socket.io] Emitiendo token_expirado para socket ${socket.id}`);
+                socket.emit('token_expirado', {
+                    message: 'Su token de acceso está por expirar. Renueve su sesión.',
+                    timeRemaining: restanteSegundos,
+                    requiresRefresh: true,
+                });
+            }, delayAvisoMs);
+
+            const delayCorteMs = Math.max(50, tiempoHastaExpiracion + hardExpiryGraceMs);
+            socket.data.tokenHardDisconnectTimeout = setTimeout(() => {
+                fastify.log.warn(
+                    `[Socket.io] Desconectando socket ${socket.id} por vencimiento definitivo del JWT`
+                );
+                socket.disconnect(true);
+            }, delayCorteMs);
+        };
+
+        programarTimersExpiracion(user);
+
+        // Renovación de JWT en caliente sobre el mismo socket abierto (cero pérdida de eventos ni salas)
+        socket.on('reauth', (data, ack) => {
+            const rawNewToken =
+                typeof data === 'string'
+                    ? data.trim()
+                    : typeof data?.token === 'string'
+                      ? data.token.trim()
+                      : '';
+            const cleanToken = /^Bearer\s+/i.test(rawNewToken)
+                ? rawNewToken.replace(/^Bearer\s+/i, '').trim()
+                : rawNewToken;
+
+            try {
+                const newPayload = verifyJWT(cleanToken, gatewayJwtSecret);
+                const updatedRol = normalizarRolSinTildes(newPayload.rol || newPayload.role || '');
+                const updatedUser = {
+                    sub: newPayload.sub || newPayload.userId,
+                    email: newPayload.email,
+                    rol: updatedRol,
+                    permissions: Array.isArray(newPayload.permissions) ? newPayload.permissions : [],
+                    userId: newPayload.userId || newPayload.sub,
+                    tokenUse: newPayload.tokenUse || 'access',
+                    exp: newPayload.exp,
+                    iat: newPayload.iat,
+                };
+                socket.data.user = updatedUser;
+                programarTimersExpiracion(updatedUser);
+                if (typeof ack === 'function') {
+                    ack({ ok: true, exp: updatedUser.exp });
+                }
+            } catch (err) {
+                if (typeof ack === 'function') {
+                    ack({ ok: false, code: 4401, message: err.message });
+                }
+                socket.disconnect(true);
+            }
+        });
+
+        socket.on('disconnect', (reason) => {
+            fastify.log.info(`[Socket.io] Cliente desconectado: ${socket.id}, reason: ${reason}`);
+            limpiarTimersExpiracion();
             socket.removeAllListeners();
         });
 

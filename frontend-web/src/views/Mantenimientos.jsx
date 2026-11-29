@@ -186,7 +186,7 @@ const Mantenimientos = () => {
           {puedeCrearMantenimientos && (
             <Link
               to="/mantenimientos/planificar"
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-primary hover:bg-primary-hover rounded-lg shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              className="btn-hover-primary inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-primary hover:bg-primary-hover rounded-lg shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
             >
               <FiPlus className="w-4 h-4" aria-hidden="true" />
               <span>Planificar Mantenimiento</span>
@@ -297,10 +297,15 @@ const Mantenimientos = () => {
           </div>
         </div>
 
-        {/* Estado de carga */}
-        {cargando ? (
+        {/* Estado de carga inicial sin borrar la tabla existente en filtros/refrescos */}
+        {cargando && mantenimientos.length === 0 ? (
           <div className="p-4">
-            <SkeletonTable filas={5} columnas={5} mostrarCabecera={false} />
+            <div className="md:hidden">
+              <SkeletonTable modo="tarjetas" filas={4} />
+            </div>
+            <div className="hidden md:block">
+              <SkeletonTable filas={5} columnas={5} mostrarCabecera={false} />
+            </div>
           </div>
         ) : mantenimientosFiltrados.length > 0 ? (
           <>

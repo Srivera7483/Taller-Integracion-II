@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { FiSearch, FiChevronLeft, FiChevronRight } from 'react-icons/fi';
+import SkeletonTable from './SkeletonTable';
 
-const DataTable = ({ columns, data, title, description }) => {
+const DataTable = ({ columns = [], data = [], title, description, loading = false, skeletonRows = 5 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 5;
@@ -30,11 +31,12 @@ const DataTable = ({ columns, data, title, description }) => {
         {/* Search Input */}
         <div className="relative w-full md:w-64">
           <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-            <FiSearch className="text-gray-400" />
+            <FiSearch className="text-gray-500" aria-hidden="true" />
           </div>
           <input
             type="text"
-            className="block w-full pl-10 pr-3 py-2 border border-gray-200 rounded-lg leading-5 bg-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring sm:text-sm transition-all duration-200 shadow-sm"
+            aria-label={`Buscar en ${title || 'tabla'}`}
+            className="block w-full pl-10 pr-3 py-2 border border-gray-200 rounded-lg leading-5 bg-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:text-sm transition-all duration-200 shadow-sm"
             placeholder="Buscar..."
             value={searchTerm}
             onChange={(e) => {
@@ -47,7 +49,9 @@ const DataTable = ({ columns, data, title, description }) => {
 
       {/* Vista Móvil / Tablet Estrecha (< md): Tarjetas Apiladas */}
       <div className="md:hidden divide-y divide-gray-100 p-4 space-y-3">
-        {currentData.length > 0 ? (
+        {loading && data.length === 0 ? (
+          <SkeletonTable modo="tarjetas" filas={skeletonRows} />
+        ) : currentData.length > 0 ? (
           currentData.map((row, rowIndex) => (
             <div
               key={rowIndex}
@@ -90,7 +94,9 @@ const DataTable = ({ columns, data, title, description }) => {
             </tr>
           </thead>
           <tbody className="bg-white divide-y divide-gray-100">
-            {currentData.length > 0 ? (
+            {loading && data.length === 0 ? (
+              <SkeletonTable soloFilas columnas={Math.max(1, columns.length)} filas={skeletonRows} />
+            ) : currentData.length > 0 ? (
               currentData.map((row, rowIndex) => (
                 <tr 
                   key={rowIndex} 

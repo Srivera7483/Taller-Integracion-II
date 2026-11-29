@@ -1,6 +1,15 @@
 config:
   target: "http://localhost:3000"
   processor: "./processor.js"
+  plugins:
+    # Valida codigos HTTP por request: cualquier 4xx/5xx inesperado cuenta como vuser fallido
+    expect: {}
+    # Falla la ejecucion (exit code != 0) si se supera el umbral de errores
+    ensure: {}
+  ensure:
+    maxErrorRate: 1
+    thresholds:
+      - http.response_time.max: 10000
   phases:
     - duration: 5
       arrivalRate: 10
@@ -27,6 +36,8 @@ scenarios:
             titulo: "{{ titulo }}"
             descripcion: "{{ descripcion }}"
             prioridad: "{{ prioridad }}"
+          expect:
+            - statusCode: 201
 
   - name: "GET /api/v1/incidencias?page=1&limit=10 (Lectura paginada)"
     weight: 40
@@ -36,6 +47,8 @@ scenarios:
           beforeRequest: "prepararContextoConcurrencia"
           headers:
             Authorization: "Bearer {{ jwt_token }}"
+          expect:
+            - statusCode: 200
 
   - name: "GET /api/v1/activos/validar-qr (Validacion QR)"
     weight: 30
@@ -45,3 +58,5 @@ scenarios:
           beforeRequest: "prepararContextoConcurrencia"
           headers:
             Authorization: "Bearer {{ jwt_token }}"
+          expect:
+            - statusCode: 200

@@ -534,9 +534,10 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
     if (token) query.token = token;
 
     const sock = socketFactory(wsUrl, {
-      autoConnect: true,
+      autoConnect: Boolean(token),
       transports: ['websocket', 'polling'],
-      reconnection: true,
+      // Desactivar reconexión paralela nativa para que programarReintentoConBackoff sea la única fuente con jitter
+      reconnection: false,
       reconnectionAttempts: maxRetries,
       reconnectionDelay: baseDelayMs,
       reconnectionDelayMax: maxDelayMs,
@@ -547,6 +548,85 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
     });
 
     socketRef.current = sock;
+
+    const aplicarTokenEnSocket = (targetSock, nuevoToken) => {
+      if (!targetSock || !nuevoToken) return;
+      targetSock.auth = {
+        ...(targetSock.auth || {}),
+        token: nuevoToken,
+        bearer: `Bearer ${nuevoToken}`,
+      };
+      if (targetSock.io?.opts) {
+        targetSock.io.opts.query = {
+          ...(targetSock.io.opts.query || {}),
+          token: nuevoToken,
+        };
+        targetSock.io.opts.extraHeaders = {
+          ...(targetSock.io.opts.extraHeaders || {}),
+          Authorization: `Bearer ${nuevoToken}`,
+        };
+      }
+    };
+
+    const renovarTokenCompartidoWs = async () => {
+      const sharedState =
+        globalThis.__SCGI_WS_REFRESH_STATE__ ||
+        (globalThis.__SCGI_WS_REFRESH_STATE__ = { promise: null });
+
+      if (sharedState.promise) {
+        return sharedState.promise;
+      }
+
+      sharedState.promise = (async () => {
+        try {
+          if (typeof fetch !== 'function' || typeof localStorage === 'undefined') {
+            return null;
+          }
+          const refreshToken =
+            localStorage.getItem('refreshToken') || localStorage.getItem('refresh_token');
+          const body = JSON.stringify(refreshToken ? { refreshToken } : {});
+          const headers = { 'Content-Type': 'application/json' };
+
+          let res = await fetch(`${wsUrl}/api/v1/autenticacion/renovar-token`, {
+            method: 'POST',
+            credentials: 'include',
+            headers,
+            body,
+          });
+          if (res.status === 404) {
+            res = await fetch(`${wsUrl}/api/v1/auth/refresh`, {
+              method: 'POST',
+              credentials: 'include',
+              headers,
+              body,
+            });
+          }
+
+          if (!res.ok) {
+            return null;
+          }
+
+          const data = await res.json();
+          const nuevoToken = data?.accessToken || data?.token || data?.access_token || null;
+          if (nuevoToken) {
+            localStorage.setItem('token', nuevoToken);
+            if (data?.refreshToken || data?.refresh_token) {
+              localStorage.setItem('refreshToken', data.refreshToken || data.refresh_token);
+            }
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+              window.dispatchEvent(new Event('tecnico-cambiado'));
+            }
+          }
+          return nuevoToken;
+        } catch {
+          return null;
+        } finally {
+          sharedState.promise = null;
+        }
+      })();
+
+      return sharedState.promise;
+    };
 
     const eventosRecientesRef = new Map();
 
@@ -622,12 +702,25 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
       }
     });
 
-    sock.on('connect_error', (err) => {
+    sock.on('connect_error', async (err) => {
       if (unmountedRef.current) return;
       if (typeof callbacksRef.current?.onError === 'function') {
         callbacksRef.current.onError(err);
       }
-      if (!manualDisconnectRef.current) {
+      if (manualDisconnectRef.current) return;
+
+      // Si el handshake fue rechazado por JWT expirado (4401), renovar antes de reintentar
+      if (err?.data?.code === 4401) {
+        const tokenRenovado = await renovarTokenCompartidoWs();
+        if (!tokenRenovado) {
+          return;
+        }
+        if (!unmountedRef.current && socketRef.current) {
+          aplicarTokenEnSocket(socketRef.current, tokenRenovado);
+        }
+      }
+
+      if (!unmountedRef.current && !manualDisconnectRef.current) {
         programarReintentoConBackoff();
       }
     });
@@ -648,7 +741,7 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
       registrarEventoRecibido(WS_EVENTS.NUEVA_INCIDENCIA_LEGACY, payload),
     );
 
-    // TAL-184: Renovación transparente y reconexión limpia ante aviso proactivo 'token_expirado'
+    // TAL-184: Renovación coordinada y re-autenticación en caliente ('reauth') sin perder eventos
     let renovandoTokenWs = false;
     sock.on(WS_EVENTS.TOKEN_EXPIRADO, async (payload) => {
       if (unmountedRef.current || renovandoTokenWs) return;
@@ -659,54 +752,20 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
       }
 
       try {
-        if (typeof fetch === 'function' && typeof localStorage !== 'undefined') {
-          const refreshToken = localStorage.getItem('refreshToken');
-          const body = JSON.stringify(refreshToken ? { refreshToken } : {});
-          const headers = { 'Content-Type': 'application/json' };
-
-          let res = await fetch(`${wsUrl}/api/v1/autenticacion/renovar-token`, {
-            method: 'POST',
-            credentials: 'include',
-            headers,
-            body,
-          });
-          if (res.status === 404) {
-            res = await fetch(`${wsUrl}/api/v1/auth/refresh`, {
-              method: 'POST',
-              credentials: 'include',
-              headers,
-              body,
-            });
-          }
-
-          if (res.ok) {
-            const data = await res.json();
-            const nuevoToken = data?.accessToken || data?.token || data?.access_token;
-            if (nuevoToken && !unmountedRef.current && socketRef.current) {
-              localStorage.setItem('token', nuevoToken);
-              if (data?.refreshToken || data?.refresh_token) {
-                localStorage.setItem('refreshToken', data.refreshToken || data.refresh_token);
-              }
-              socketRef.current.auth = {
-                ...(socketRef.current.auth || {}),
-                token: nuevoToken,
-                bearer: `Bearer ${nuevoToken}`,
-              };
-              if (socketRef.current.io?.opts) {
-                socketRef.current.io.opts.query = {
-                  ...(socketRef.current.io.opts.query || {}),
-                  token: nuevoToken,
-                };
-              }
-              socketRef.current.disconnect();
-              if (!unmountedRef.current && !manualDisconnectRef.current) {
+        const nuevoToken = await renovarTokenCompartidoWs();
+        if (nuevoToken && !unmountedRef.current && socketRef.current) {
+          aplicarTokenEnSocket(socketRef.current, nuevoToken);
+          if (socketRef.current.connected) {
+            socketRef.current.emit('reauth', { token: nuevoToken }, (ack) => {
+              if (!ack?.ok && !unmountedRef.current && !manualDisconnectRef.current && socketRef.current) {
+                socketRef.current.disconnect();
                 socketRef.current.connect();
               }
-            }
+            });
+          } else if (!manualDisconnectRef.current) {
+            socketRef.current.connect();
           }
         }
-      } catch {
-        // Si falla el refresh proactivo, el flujo HTTP 401/reconexión estándar tomará control
       } finally {
         renovandoTokenWs = false;
       }
@@ -715,12 +774,26 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
     const handleSessionChange = () => {
       if (unmountedRef.current || !socketRef.current) return;
       const { token: nuevoToken } = resolveSocketAuthContext();
-      if (nuevoToken) {
-        socketRef.current.auth = {
-          ...(socketRef.current.auth || {}),
-          token: nuevoToken,
-          bearer: `Bearer ${nuevoToken}`,
-        };
+      if (!nuevoToken) {
+        // Sesión cerrada en esta u otra pestaña: cortar inmediatamente el socket
+        limpiarTimerReconexion();
+        socketRef.current.auth = {};
+        socketRef.current.disconnect?.();
+        setIsConnected(false);
+        setSocketId(null);
+        return;
+      }
+
+      const tokenAnterior = socketRef.current.auth?.token;
+      aplicarTokenEnSocket(socketRef.current, nuevoToken);
+      if (tokenAnterior !== nuevoToken) {
+        if (socketRef.current.connected) {
+          socketRef.current.emit('reauth', { token: nuevoToken });
+        } else if (!manualDisconnectRef.current) {
+          limpiarTimerReconexion();
+          retryCountRef.current = 0;
+          socketRef.current.connect?.();
+        }
       }
     };
 

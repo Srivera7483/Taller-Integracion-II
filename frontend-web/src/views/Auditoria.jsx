@@ -88,29 +88,33 @@ const Auditoria = () => {
   const [errorBitacora, setErrorBitacora] = useState(null);
 
   const secuenciaConsultaRef = useRef(0);
+  const secuenciaSaludRef = useRef(0);
   const saludInicialCargadaRef = useRef(false);
+  const filtrosTextoAplicadosRef = useRef({
+    busqueda: FILTROS_INICIALES.busqueda,
+    usuario: FILTROS_INICIALES.usuario,
+  });
 
-  // Debounce en campos de texto libre para evitar consultas innecesarias por cada tecla pulsada.
+  // Debounce en campos de texto libre sin mutar variables dentro de setState updaters (React 19 safe).
   useEffect(() => {
     const temporizador = setTimeout(() => {
-      let huboCambioTexto = false;
-      setFiltrosAplicados((estadoAnterior) => {
-        if (
-          estadoAnterior.busqueda === filtrosTexto.busqueda &&
-          estadoAnterior.usuario === filtrosTexto.usuario
-        ) {
-          return estadoAnterior;
-        }
-        huboCambioTexto = true;
-        return {
-          ...estadoAnterior,
-          busqueda: filtrosTexto.busqueda,
-          usuario: filtrosTexto.usuario,
-        };
-      });
-      if (huboCambioTexto) {
-        setPaginaActual(1);
+      const previos = filtrosTextoAplicadosRef.current;
+      if (
+        previos.busqueda === filtrosTexto.busqueda &&
+        previos.usuario === filtrosTexto.usuario
+      ) {
+        return;
       }
+      filtrosTextoAplicadosRef.current = {
+        busqueda: filtrosTexto.busqueda,
+        usuario: filtrosTexto.usuario,
+      };
+      setFiltrosAplicados((estadoAnterior) => ({
+        ...estadoAnterior,
+        busqueda: filtrosTexto.busqueda,
+        usuario: filtrosTexto.usuario,
+      }));
+      setPaginaActual(1);
     }, 300);
 
     return () => clearTimeout(temporizador);
@@ -121,6 +125,12 @@ const Auditoria = () => {
       const secuenciaActual = secuenciaConsultaRef.current + 1;
       secuenciaConsultaRef.current = secuenciaActual;
 
+      let secuenciaSaludActual = secuenciaSaludRef.current;
+      if (incluirSalud) {
+        secuenciaSaludActual = secuenciaSaludRef.current + 1;
+        secuenciaSaludRef.current = secuenciaSaludActual;
+      }
+
       setCargandoBitacora(true);
       setErrorBitacora(null);
       if (incluirSalud) {
@@ -130,59 +140,78 @@ const Auditoria = () => {
         setRefrescandoManual(true);
       }
 
-      const promesaBitacora = obtenerBitacoraAuditoria({
-        pagina: paginaActual,
-        limite: limitePorPagina,
-        usuario: filtrosAplicados.usuario,
-        servicio: filtrosAplicados.servicio,
-        metodo: filtrosAplicados.metodo,
-        codigoHttp: filtrosAplicados.codigoHttp,
-        busqueda: filtrosAplicados.busqueda,
-        incluirSalud,
-      });
+      try {
+        const promesaBitacora = obtenerBitacoraAuditoria({
+          pagina: paginaActual,
+          limite: limitePorPagina,
+          usuario: filtrosAplicados.usuario,
+          servicio: filtrosAplicados.servicio,
+          metodo: filtrosAplicados.metodo,
+          codigoHttp: filtrosAplicados.codigoHttp,
+          busqueda: filtrosAplicados.busqueda,
+          incluirSalud,
+          forzarRefresco: esRefrescoManual,
+        });
 
-      const promesaGateway = incluirSalud ? obtenerSaludGateway() : Promise.resolve(null);
+        const promesaGateway = incluirSalud ? obtenerSaludGateway() : Promise.resolve(null);
 
-      const [resultadoBitacora, resultadoGateway] = await Promise.allSettled([
-        promesaBitacora,
-        promesaGateway,
-      ]);
+        const [resultadoBitacora, resultadoGateway] = await Promise.allSettled([
+          promesaBitacora,
+          promesaGateway,
+        ]);
 
-      // Descartar respuestas antiguas si el administrador modificó filtros o solicitó otro refresco.
-      if (secuenciaConsultaRef.current !== secuenciaActual) {
-        return;
-      }
+        // Actualizar salud si esta es la última sonda de salud emitida (aunque haya cambiado un filtro en paralelo).
+        if (incluirSalud && secuenciaSaludRef.current === secuenciaSaludActual) {
+          const gatewayResultado =
+            resultadoGateway.status === 'fulfilled' ? resultadoGateway.value : null;
+          if (gatewayResultado) {
+            setSaludGateway(gatewayResultado);
+          }
 
-      if (incluirSalud && resultadoGateway.status === 'fulfilled' && resultadoGateway.value) {
-        setSaludGateway(resultadoGateway.value);
-      }
-
-      if (resultadoBitacora.status === 'fulfilled') {
-        const datosNormalizados = resultadoBitacora.value;
-        setRegistrosAuditoria(datosNormalizados.registros);
-        setPaginacion(datosNormalizados.paginacion);
-        if (incluirSalud && datosNormalizados.servicios) {
-          setEstadoServicios(datosNormalizados.servicios);
-          saludInicialCargadaRef.current = true;
+          if (resultadoBitacora.status === 'fulfilled' && resultadoBitacora.value?.servicios) {
+            setEstadoServicios(resultadoBitacora.value.servicios);
+            saludInicialCargadaRef.current = true;
+          } else if (
+            (gatewayResultado && !gatewayResultado.operativo) ||
+            resultadoBitacora.status === 'rejected'
+          ) {
+            const statusError = resultadoBitacora.reason?.response?.status;
+            if (!statusError || statusError >= 502) {
+              setEstadoServicios(null);
+            }
+          }
         }
-        setUltimaActualizacion(new Date().toISOString());
-        if (esRefrescoManual) {
-          showToast('Bitácora de auditoría y salud de servicios actualizadas.', 'success');
-        }
-      } else {
-        const mensajeError = extraerMensajeErrorAuditoria(resultadoBitacora.reason);
-        setErrorBitacora(mensajeError);
-        if (esRefrescoManual) {
-          showToast(mensajeError, 'error');
-        }
-      }
 
-      setCargandoBitacora(false);
-      if (incluirSalud) {
-        setCargandoSalud(false);
-      }
-      if (esRefrescoManual) {
-        setRefrescandoManual(false);
+        // Descartar registros antiguos si el administrador modificó filtros o página mientras tanto.
+        if (secuenciaConsultaRef.current !== secuenciaActual) {
+          return;
+        }
+
+        if (resultadoBitacora.status === 'fulfilled') {
+          const datosNormalizados = resultadoBitacora.value;
+          setRegistrosAuditoria(datosNormalizados.registros);
+          setPaginacion(datosNormalizados.paginacion);
+          setUltimaActualizacion(new Date().toISOString());
+          if (esRefrescoManual) {
+            showToast('Bitácora de auditoría y salud de servicios actualizadas.', 'success');
+          }
+        } else {
+          const mensajeError = extraerMensajeErrorAuditoria(resultadoBitacora.reason);
+          setErrorBitacora(mensajeError);
+          if (esRefrescoManual) {
+            showToast(mensajeError, 'error');
+          }
+        }
+      } finally {
+        if (secuenciaConsultaRef.current === secuenciaActual) {
+          setCargandoBitacora(false);
+        }
+        if (incluirSalud && secuenciaSaludRef.current === secuenciaSaludActual) {
+          setCargandoSalud(false);
+        }
+        if (esRefrescoManual && secuenciaSaludRef.current === secuenciaSaludActual) {
+          setRefrescandoManual(false);
+        }
       }
     },
     [
@@ -225,6 +254,10 @@ const Auditoria = () => {
   };
 
   const manejarLimpiarFiltros = () => {
+    filtrosTextoAplicadosRef.current = {
+      busqueda: FILTROS_INICIALES.busqueda,
+      usuario: FILTROS_INICIALES.usuario,
+    };
     setFiltrosTexto({
       busqueda: FILTROS_INICIALES.busqueda,
       usuario: FILTROS_INICIALES.usuario,
@@ -692,6 +725,11 @@ const Auditoria = () => {
                         >
                           {registro.usuario.rol}
                         </span>
+                        {registro.ipOrigen && registro.ipOrigen !== 'desconocida' && (
+                          <span className="mt-1 block font-mono text-[10px] text-gray-600 truncate">
+                            IP: {registro.ipOrigen}
+                          </span>
+                        )}
                       </div>
 
                       <div className="space-y-1.5">
@@ -798,6 +836,11 @@ const Auditoria = () => {
                           >
                             {registro.usuario.rol}
                           </span>
+                          {registro.ipOrigen && registro.ipOrigen !== 'desconocida' && (
+                            <div className="mt-1 font-mono text-[10px] text-gray-600">
+                              IP: {registro.ipOrigen}
+                            </div>
+                          )}
                         </td>
 
                         <td className="px-5 py-3.5">

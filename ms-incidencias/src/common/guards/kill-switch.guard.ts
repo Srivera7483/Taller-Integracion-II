@@ -23,6 +23,10 @@ export class KillSwitchGuard implements CanActivate {
   private hotMotivo: string | null = null;
 
   canActivate(context: ExecutionContext): boolean {
+    if (context.getType() !== 'http') {
+      return true;
+    }
+
     if (!this.isKillSwitchActive()) {
       return true;
     }

@@ -83,7 +83,10 @@ describe('TAL-170: Migración Inicial a PWA (Manifest y Criterios Básicos)', ()
     assert.ok(fs.existsSync(indexPath), 'index.html debe existir');
     const html = fs.readFileSync(indexPath, 'utf8');
 
-    assert.ok(html.includes('<link rel="manifest" href="/manifest.json"'), 'Debe enlazar el manifest');
+    assert.ok(
+      !html.includes('<link rel="manifest"'),
+      'El <link rel="manifest"> lo inyecta vite-plugin-pwa; declararlo a mano genera un duplicado en dist/index.html',
+    );
     assert.ok(html.includes('<meta name="theme-color" content="#003366"'), 'Debe definir theme-color institucional');
     assert.ok(html.includes('<meta name="apple-mobile-web-app-capable" content="yes"'), 'Debe habilitar modo web app en iOS');
     assert.ok(html.includes('<meta name="apple-mobile-web-app-title" content="InfraManager"'), 'Debe definir título para iOS');
@@ -156,6 +159,39 @@ describe('TAL-170: Migración Inicial a PWA (Manifest y Criterios Básicos)', ()
 
     const swCode = fs.readFileSync(path.join(rootDir, 'src', 'sw.js'), 'utf8');
     assert.ok(swCode.includes('new Set('), 'sw.js debe deduplicar urlsPrecache para evitar errores en Cache.addAll()');
+    assert.ok(
+      swCode.includes("includes('text/html')"),
+      'sw.js debe impedir cachear respuestas HTML de fallback como chunks JS',
+    );
+    assert.ok(
+      swCode.includes('EXTENSIONES_ESTATICAS_NO_SPA'),
+      'sw.js no debe interceptar archivos estáticos como /robots.txt con el fallback SPA',
+    );
+  });
+
+  test('TAL-203: Precaché completo de assets, CSP limpio, sin framer-motion y ErrorBoundary resiliente a chunks', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+    assert.equal(
+      pkg.dependencies?.['framer-motion'],
+      undefined,
+      'framer-motion no utilizado no debe figurar en dependencies',
+    );
+
+    const html = fs.readFileSync(indexPath, 'utf8');
+    assert.equal(html.includes('onload='), false, 'index.html no debe usar atributos inline onload incompatibles con CSP');
+
+    const viteConfig = fs.readFileSync(viteConfigPath, 'utf8');
+    assert.ok(viteConfig.includes("'assets/*.{js,css}'"), 'vite.config.js debe precachear todos los chunks JS/CSS del App Shell y rutas');
+    assert.ok(viteConfig.includes("'**/*.map'"), 'vite.config.js debe excluir archivos .map del precaché');
+
+    const ebCode = fs.readFileSync(path.join(rootDir, 'src', 'components', 'ErrorBoundary.jsx'), 'utf8');
+    assert.ok(ebCode.includes('ChunkLoadError'), 'ErrorBoundary debe detectar fallos de carga de chunks lazy');
+    assert.ok(ebCode.includes('window.location.reload()'), 'ErrorBoundary debe recargar limpiamente ante chunks desactualizados');
+
+    const appCode = fs.readFileSync(path.join(rootDir, 'src', 'App.jsx'), 'utf8');
+    const idxPwa = appCode.indexOf('<PWAInstallPrompt />');
+    const idxCloseEb = appCode.lastIndexOf('</ErrorBoundary>');
+    assert.ok(idxPwa > 0 && idxPwa < idxCloseEb, '<PWAInstallPrompt /> debe estar protegido dentro de <ErrorBoundary>');
   });
 });
 

@@ -468,6 +468,78 @@ export async function obtenerTrazabilidadActivoApi(idActivo, { page = 1, limit =
       const response = await fetch(endpoint, { method: 'GET', headers });
       if (response.ok) {
         const payload = await response.json();
+        const uuidActivo = payload?.activo?.id || payload?.activo?.id_activo || '';
+        const esUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uuidActivo);
+
+        // TAL-199: Componer historial de fallas desde el API Gateway (GET /api/v1/incidencias?id_activo=...)
+        // sin acoplar ms-activos hacia ms-incidencias.
+        if (esUuid && token) {
+          const prefijoApi = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`;
+          try {
+            const incResp = await fetch(
+              `${prefijoApi}/incidencias?id_activo=${encodeURIComponent(uuidActivo)}&limite=50`,
+              { method: 'GET', headers }
+            );
+            if (incResp.ok) {
+              const incBody = await incResp.json();
+              const listaInc = incBody?.datos || incBody?.data || (Array.isArray(incBody) ? incBody : []);
+              if (Array.isArray(listaInc) && listaInc.length > 0 && Array.isArray(payload.trazabilidad)) {
+                const eventosExistentes = new Set(payload.trazabilidad.map((e) => e.id));
+                for (const inc of listaInc) {
+                  const idInc = String(inc.id_incidencia || inc.id || '');
+                  if (!idInc) continue;
+                  const idEvento = `INC-${idInc.substring(0, 8)}`;
+                  if (eventosExistentes.has(idEvento)) continue;
+                  if (tipoFiltro && tipoFiltro !== 'todos' && tipoFiltro !== 'fallo') continue;
+
+                  const estadoInc =
+                    (typeof inc.estado === 'object' ? inc.estado?.nombre_estado : inc.estado) || 'Reportada';
+                  const nombreRep = inc.nombre_reportante || 'Usuario Reportante';
+                  const inicialesRep =
+                    nombreRep
+                      .split(' ')
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((p) => p[0].toUpperCase())
+                      .join('') || 'REP';
+
+                  payload.trazabilidad.push({
+                    id: idEvento,
+                    fecha: inc.fecha_creacion
+                      ? new Date(inc.fecha_creacion).toISOString()
+                      : new Date().toISOString(),
+                    tipo: 'fallo',
+                    tipoLabel: 'Avería / Incidencia Reportada',
+                    titulo: `Incidencia Registrada: ${inc.titulo || 'Reporte de falla'}`,
+                    descripcion: inc.descripcion || 'Falla reportada sobre el activo.',
+                    estadoAnterior: 'OPERATIVO',
+                    estadoNuevo: 'EN_REVISION',
+                    responsable: {
+                      nombre: nombreRep,
+                      rol: 'Reportante',
+                      avatar: inicialesRep,
+                    },
+                    detalles: {
+                      id_incidencia: idInc,
+                      prioridad: inc.prioridad || 'media',
+                      estado_incidencia: estadoInc,
+                      fecha_creacion: inc.fecha_creacion,
+                    },
+                  });
+                  eventosExistentes.add(idEvento);
+                }
+                payload.trazabilidad.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+              }
+            } else if (incResp.status >= 500) {
+              payload.degradado = true;
+              payload.advertencia = 'El servicio de incidencias no está disponible temporalmente; se muestran solo eventos del activo.';
+            }
+          } catch {
+            payload.degradado = true;
+            payload.advertencia = 'El servicio de incidencias no está disponible temporalmente; se muestran solo eventos del activo.';
+          }
+        }
+
         return { ok: true, status: response.status, data: payload, origen: 'api' };
       }
     } catch {

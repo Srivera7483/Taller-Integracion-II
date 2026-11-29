@@ -110,6 +110,12 @@ export function useFocusTrap(isActive, { onClose, closeOnEscape = true } = {}) {
       const prev = previousFocusRef.current;
       if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
         prev.focus();
+      } else {
+        // El disparador fue removido del DOM (ej. fila eliminada): reubicar en el contenido principal
+        const principal = document.getElementById('contenido-principal');
+        if (principal && typeof principal.focus === 'function') {
+          principal.focus();
+        }
       }
     };
   }, [isActive]);

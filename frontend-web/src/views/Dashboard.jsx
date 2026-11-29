@@ -248,14 +248,14 @@ const Dashboard = () => {
         <div className="flex items-center gap-2">
           <Link
             to="/trazabilidad"
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-100 transition shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="btn-hover-subtle inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-100 transition shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <FiActivity className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Trazabilidad Activos</span>
           </Link>
           <Link
             to="/incidencias"
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 hover:text-gray-900 transition shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="btn-hover-subtle inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 hover:text-gray-900 transition shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <span>Explorar Órdenes</span>
             <FiArrowRight className="w-3.5 h-3.5" aria-hidden="true" />

@@ -90,5 +90,12 @@ describe('ActivosController - TAL-6 y TAL-13', () => {
       const baja = await controller.darDeBajaActivo(creado.datos.id);
       expect(baja.datos.estado).toBe('DADO_DE_BAJA');
     });
+
+    it('obtiene un activo por su codigo QR con campos normalizados snake_case (TAL-199)', async () => {
+      const activo = await controller.obtenerActivoPorCodigoQr('ACT-2026-0001');
+      expect(activo.codigo_qr).toBe('ACT-2026-0001');
+      expect(activo.id_activo).toBeDefined();
+      expect(activo.fecha_creacion).toBeDefined();
+    });
   });
 });

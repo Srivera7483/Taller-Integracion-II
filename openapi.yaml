@@ -10,9 +10,10 @@ info:
     acordado entre Taller de Integracion II (backend y web) y Taller de Integracion IV (app movil).
 
     Servicios (un microservicio por grupo de rutas):
-    - Autenticacion: usuarios, roles y permisos.
-    - Activos: edificios, ubicaciones, categorias, activos y mantenimientos preventivos.
-    - Incidencias: incidencias, historial de estados, ordenes de trabajo y evidencias.
+    - Autenticacion: usuarios, roles y permisos (tablas USUARIOS, ROLES, PERMISOS, ROL_PERMISOS).
+    - Activos: activos de infraestructura y mantenimientos preventivos (tablas ACTIVOS, MANTENIMIENTOS_PREVENTIVOS).
+    - Incidencias: incidencias, historial de estados, ordenes de trabajo y evidencias (tablas INCIDENCIAS, ESTADOS_INCIDENCIA, HISTORIAL_ESTADOS, ORDENES_TRABAJO, EVIDENCIAS, TIPOS_EVIDENCIA).
+    - Notificaciones: consumidor AMQP / SMTP stateless sin tablas en base de datos.
 
     Reglas:
     - Todas las rutas van bajo /api/v1 y se sirven solo por HTTPS (RNF3).
@@ -186,7 +187,7 @@ paths:
     get:
       tags:
         - Autenticacion
-      summary: Obtener el usuario dueno del token
+      summary: Obtener el usuario dueno del token (alias /autenticacion/usuario-actual)
       description: Se usa al abrir la app para comprobar que el token guardado sigue siendo valido.
       operationId: obtenerUsuarioActual
       responses:
@@ -201,23 +202,130 @@ paths:
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
-  /roles:
-    get:
+  /auth/logout:
+    post:
       tags:
         - Autenticacion
-      summary: Listar los roles y sus permisos
-      operationId: listarRoles
+      summary: Cerrar sesion e invalidar cookie HttpOnly de refresco (alias /autenticacion/cerrar-sesion)
+      operationId: cerrarSesion
+      security: []
       responses:
         '200':
-          description: Roles registrados.
+          description: Sesion cerrada exitosamente.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Rol'
+                type: object
+                properties:
+                  mensaje:
+                    type: string
+                    example: Sesion cerrada exitosamente
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /autenticacion/inicio-sesion:
+    post:
+      tags:
+        - Autenticacion
+      summary: Alias en espanol de POST /auth/login
+      operationId: iniciarSesionEspanol
+      security: []
+      parameters:
+        - name: X-Client-Type
+          in: header
+          required: false
+          schema:
+            type: string
+            enum: [web, mobile]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredencialesAcceso'
+      responses:
+        '200':
+          description: Credenciales correctas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SesionIniciada'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
         '401':
           $ref: '#/components/responses/NoAutenticado'
+        '429':
+          $ref: '#/components/responses/DemasiadasSolicitudes'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /autenticacion/renovar-token:
+    post:
+      tags:
+        - Autenticacion
+      summary: Alias en espanol de POST /auth/refresh
+      operationId: renovarSesionEspanol
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Nuevo token de acceso emitido.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accessToken]
+                properties:
+                  accessToken:
+                    type: string
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /autenticacion/usuario-actual:
+    get:
+      tags:
+        - Autenticacion
+      summary: Alias en espanol de GET /auth/me
+      operationId: obtenerUsuarioActualEspanol
+      responses:
+        '200':
+          description: Usuario autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /autenticacion/cerrar-sesion:
+    post:
+      tags:
+        - Autenticacion
+      summary: Alias en espanol de POST /auth/logout
+      operationId: cerrarSesionEspanol
+      security: []
+      responses:
+        '200':
+          description: Sesion cerrada exitosamente.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mensaje:
+                    type: string
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -296,23 +404,39 @@ paths:
     get:
       tags:
         - Activos
-      summary: Buscar activos por texto (busqueda manual)
+      summary: Listar o buscar activos paginados en el inventario
       description: |
-        Busca en nombre y codigo_qr. Se usa cuando el codigo QR no se puede leer
-        o no esta registrado.
+        Lista activos paginados o filtra opcionalmente por texto en nombre, codigo_qr, numero_serie,
+        ubicacion o modelo. Requiere JWT valido (RNF4).
       operationId: buscarActivos
       parameters:
         - name: busqueda
           in: query
-          required: true
-          description: Texto a buscar.
+          required: false
+          description: Texto opcional a buscar en nombre, codigo QR, serie o ubicacion.
           schema:
             type: string
-            minLength: 1
+        - name: page
+          in: query
+          required: false
+          description: Numero de pagina (1-indexado).
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          description: Cantidad maxima de resultados por pagina (alias limite).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
         - name: limite
           in: query
           required: false
-          description: Cantidad maxima de resultados.
+          description: Cantidad maxima de resultados por pagina.
           schema:
             type: integer
             minimum: 1
@@ -320,17 +444,126 @@ paths:
             default: 20
       responses:
         '200':
-          description: Activos que coinciden. Lista vacia si no hay coincidencias.
+          description: Pagina de activos del inventario.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Activo'
+                type: object
+                required:
+                  - valido
+                  - total
+                  - totalItems
+                  - totalPages
+                  - currentPage
+                  - limit
+                  - datos
+                properties:
+                  valido:
+                    type: boolean
+                  total:
+                    type: integer
+                  totalItems:
+                    type: integer
+                  totalPages:
+                    type: integer
+                  currentPage:
+                    type: integer
+                  limit:
+                    type: integer
+                  datos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Activo'
         '400':
           $ref: '#/components/responses/DatosInvalidos'
         '401':
           $ref: '#/components/responses/NoAutenticado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /activos/validar-qr:
+    get:
+      tags:
+        - Activos
+      summary: Validar el codigo QR de un activo y comprobar si admite reporte de incidencia
+      operationId: validarCodigoQrActivo
+      parameters:
+        - name: codigoQr
+          in: query
+          required: true
+          description: Contenido escaneado del codigo QR o identificador del activo.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Codigo QR valido y activo operativo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - valido
+                  - mensaje
+                  - permiteReportarIncidencia
+                properties:
+                  valido:
+                    type: boolean
+                  mensaje:
+                    type: string
+                  permiteReportarIncidencia:
+                    type: boolean
+                  urlRedireccion:
+                    type: string
+                  deepLinkMovil:
+                    type: string
+                  activo:
+                    $ref: '#/components/schemas/Activo'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /activos/redireccion-incidencia:
+    get:
+      tags:
+        - Activos
+      summary: Generar enlace de redireccion web y deep link movil para reportar incidencia desde QR
+      operationId: obtenerRedireccionIncidenciaQr
+      parameters:
+        - name: codigoQr
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Enlaces y datos precargados del activo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - valido
+                  - mensaje
+                properties:
+                  valido:
+                    type: boolean
+                  mensaje:
+                    type: string
+                  urlRedireccion:
+                    type: string
+                  deepLinkMovil:
+                    type: string
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -354,6 +587,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Activo'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '404':
@@ -385,92 +620,59 @@ paths:
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
-  /edificios:
+  /activos/{id_activo}/trazabilidad:
     get:
       tags:
         - Activos
-      summary: Listar los edificios
-      operationId: listarEdificios
-      responses:
-        '200':
-          description: Edificios registrados.
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Edificio'
-        '401':
-          $ref: '#/components/responses/NoAutenticado'
-        '500':
-          $ref: '#/components/responses/ErrorServidor'
-
-  /ubicaciones:
-    get:
-      tags:
-        - Activos
-      summary: Listar las ubicaciones
-      operationId: listarUbicaciones
+      summary: Consultar linea de tiempo de trazabilidad propia del activo y sus mantenimientos
+      description: |
+        Devuelve los hitos propios del dominio de activos (alta y mantenimientos preventivos).
+        El historial de incidencias y ordenes de trabajo asociadas se consulta en GET /incidencias?id_activo={id_activo}.
+      operationId: obtenerTrazabilidadActivo
       parameters:
-        - name: id_edificio
+        - name: id_activo
+          in: path
+          required: true
+          description: UUID o codigo QR del activo.
+          schema:
+            type: string
+        - name: page
           in: query
           required: false
-          description: Filtra las ubicaciones de un edificio.
           schema:
             type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
       responses:
         '200':
-          description: Ubicaciones registradas.
+          description: Linea de tiempo de trazabilidad del activo.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Ubicacion'
-        '400':
-          $ref: '#/components/responses/DatosInvalidos'
+                type: object
+                properties:
+                  activo:
+                    type: object
+                  paginacion:
+                    type: object
+                  trazabilidad:
+                    type: array
+                    items:
+                      type: object
+                  resumenEstadistico:
+                    type: object
         '401':
           $ref: '#/components/responses/NoAutenticado'
-        '500':
-          $ref: '#/components/responses/ErrorServidor'
-
-  /categorias:
-    get:
-      tags:
-        - Activos
-      summary: Listar las categorias de activos
-      operationId: listarCategorias
-      responses:
-        '200':
-          description: Categorias registradas.
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Categoria'
-        '401':
-          $ref: '#/components/responses/NoAutenticado'
-        '500':
-          $ref: '#/components/responses/ErrorServidor'
-
-  /estados-activo:
-    get:
-      tags:
-        - Activos
-      summary: Listar los estados posibles de un activo
-      operationId: listarEstadosActivo
-      responses:
-        '200':
-          description: Estados registrados.
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/EstadoActivo'
-        '401':
-          $ref: '#/components/responses/NoAutenticado'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -901,7 +1103,8 @@ paths:
     get:
       tags:
         - Incidencias
-      summary: Listar ordenes de trabajo
+      summary: Listar ordenes de trabajo paginadas
+      description: Requiere permiso ordenes:asignar (SUPERVISOR o ADMINISTRADOR).
       operationId: listarOrdenesTrabajo
       parameters:
         - name: id_incidencia
@@ -918,26 +1121,69 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
       responses:
         '200':
-          description: Ordenes de trabajo que coinciden.
+          description: Pagina de ordenes de trabajo que coinciden.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/OrdenTrabajo'
+                type: object
+                required:
+                  - total
+                  - totalItems
+                  - currentPage
+                  - limit
+                  - totalPages
+                  - data
+                properties:
+                  total:
+                    type: integer
+                  totalItems:
+                    type: integer
+                  page:
+                    type: integer
+                  currentPage:
+                    type: integer
+                  limit:
+                    type: integer
+                  totalPages:
+                    type: integer
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrdenTrabajo'
+                  datos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrdenTrabajo'
         '400':
           $ref: '#/components/responses/DatosInvalidos'
         '401':
           $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '500':
           $ref: '#/components/responses/ErrorServidor'
     post:
       tags:
         - Incidencias
-      summary: Crear una orden de trabajo y asignarla a un tecnico
-      description: Solo para el rol SUPERVISOR.
+      summary: Crear una orden de trabajo y asignarla a un tecnico (alias /ordenes-trabajo/asignar)
+      description: Requiere permiso PBAC ordenes:asignar.
       operationId: crearOrdenTrabajo
       requestBody:
         required: true
@@ -948,6 +1194,37 @@ paths:
       responses:
         '201':
           description: Orden de trabajo creada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrdenTrabajo'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /ordenes-trabajo/asignar:
+    post:
+      tags:
+        - Incidencias
+      summary: Asignar o reasignar una orden de trabajo a un tecnico
+      description: Requiere permiso PBAC ordenes:asignar.
+      operationId: asignarOrdenTrabajo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NuevaOrdenTrabajo'
+      responses:
+        '201':
+          description: Orden de trabajo asignada.
           content:
             application/json:
               schema:
@@ -1221,13 +1498,46 @@ paths:
           schema:
             type: string
           description: Busqueda libre sobre ruta, entidad, usuario, accion o servicio.
+        - name: rol
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Filtro opcional por rol del usuario responsable.
+        - name: accion
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Filtro opcional por tipo de accion auditada.
+        - name: desde
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Limite inferior ISO 8601 (alias startDate).
+        - name: hasta
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Limite superior ISO 8601 (alias endDate).
         - name: includeHealth
           in: query
           required: false
           schema:
             type: boolean
             default: true
-          description: Si es true, incluye la verificacion en vivo de los 4 microservicios.
+          description: Si es true, incluye la verificacion de los 4 microservicios.
+        - name: forceRefresh
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: Si es true, ignora la cache breve de salud y consulta los 4 microservicios en vivo.
       responses:
         '200':
           description: Bitacora de auditoria y salud de microservicios obtenidas exitosamente.
@@ -1484,60 +1794,9 @@ components:
           format: date-time
           readOnly: true
 
-    Edificio:
-      type: object
-      description: Edificio de la institucion (tabla EDIFICIOS).
-      required:
-        - id_edificio
-        - nombre_edificio
-      properties:
-        id_edificio:
-          type: integer
-        nombre_edificio:
-          type: string
-
-    Ubicacion:
-      type: object
-      description: Espacio dentro de un edificio (tabla UBICACIONES).
-      required:
-        - id_ubicacion
-        - nombre_espacio
-        - edificio
-      properties:
-        id_ubicacion:
-          type: integer
-        nombre_espacio:
-          type: string
-        edificio:
-          $ref: '#/components/schemas/Edificio'
-
-    Categoria:
-      type: object
-      description: Categoria del activo (tabla CATEGORIAS).
-      required:
-        - id_categoria
-        - nombre_categoria
-      properties:
-        id_categoria:
-          type: integer
-        nombre_categoria:
-          type: string
-
-    EstadoActivo:
-      type: object
-      description: Estado del activo (tabla ESTADOS_ACTIVO).
-      required:
-        - id_estado_activo
-        - nombre_estado
-      properties:
-        id_estado_activo:
-          type: integer
-        nombre_estado:
-          type: string
-
     Activo:
       type: object
-      description: Activo de infraestructura (tabla ACTIVOS).
+      description: Activo de infraestructura conforme al Diagrama MER Definitivo (tabla ACTIVOS).
       required:
         - id_activo
         - codigo_qr
@@ -1550,29 +1809,47 @@ components:
         id_activo:
           type: string
           format: uuid
+        id:
+          type: string
+          format: uuid
         codigo_qr:
+          type: string
+        codigoQr:
           type: string
         nombre:
           type: string
-        descripcion:
-          type: string
-          nullable: true
-        marca:
-          type: string
-          nullable: true
         modelo:
           type: string
           nullable: true
         numero_serie:
           type: string
           nullable: true
+        numeroSerie:
+          type: string
+          nullable: true
         estado:
-          $ref: '#/components/schemas/EstadoActivo'
+          type: string
+          enum:
+            - OPERATIVO
+            - EN_MANTENIMIENTO
+            - EN_REVISION
+            - DADO_DE_BAJA
         categoria:
-          $ref: '#/components/schemas/Categoria'
+          type: string
+          enum:
+            - AUDIOVISUAL
+            - COMPUTO
+            - REDES
+            - ELECTRICO
+            - MOBILIARIO
+            - OTRO
         ubicacion:
-          $ref: '#/components/schemas/Ubicacion'
+          type: string
         fecha_creacion:
+          type: string
+          format: date-time
+          readOnly: true
+        fechaRegistro:
           type: string
           format: date-time
           readOnly: true
@@ -1653,8 +1930,21 @@ components:
           format: uuid
         titulo:
           type: string
+          maxLength: 100
         descripcion:
           type: string
+        prioridad:
+          type: string
+          enum:
+            - baja
+            - media
+            - alta
+            - critica
+        id_tecnico_asignado:
+          type: string
+          format: uuid
+          nullable: true
+          description: Identificador del tecnico con orden de trabajo vigente sobre la incidencia.
         estado:
           $ref: '#/components/schemas/EstadoIncidencia'
         evidencias:
@@ -1680,10 +1970,18 @@ components:
         titulo:
           type: string
           minLength: 1
-          maxLength: 255
+          maxLength: 100
         descripcion:
           type: string
           minLength: 1
+        prioridad:
+          type: string
+          enum:
+            - baja
+            - media
+            - alta
+            - critica
+          default: media
 
     CambioEstado:
       type: object
@@ -1811,14 +2109,17 @@ components:
       type: object
       required:
         - id_tipo_evidencia
-        - url_evidencia
       properties:
         id_tipo_evidencia:
           type: integer
         url_evidencia:
           type: string
           format: uri
-          description: secure_url que devuelve Cloudinary (HTTPS, RNF3).
+          description: secure_url HTTPS que devuelve Cloudinary (alias url_cloudinary, RNF3).
+        url_cloudinary:
+          type: string
+          format: uri
+          description: Alias compatible con la columna url_cloudinary del MER Definitivo.
 
     BatchSyncRequest:
       type: object

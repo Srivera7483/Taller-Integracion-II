@@ -325,7 +325,7 @@ const Incidencias = () => {
             {puedeAsignar && (
               <Link
                 to="/incidencias/asignar"
-                className="flex items-center justify-center gap-2 px-4 py-2.5 bg-primary-50 text-primary border border-primary-200 rounded-lg hover:bg-primary-100 transition-all font-semibold text-sm shadow-2xs min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="btn-hover-subtle flex items-center justify-center gap-2 px-4 py-2.5 bg-primary-50 text-primary border border-primary-200 rounded-lg hover:bg-primary-100 transition-all font-semibold text-sm shadow-2xs min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <FiUserCheck className="w-4 h-4" aria-hidden="true" /> Asignar Técnico
               </Link>
@@ -334,7 +334,7 @@ const Incidencias = () => {
             {hasPermission('incidencias:crear') && (
               <Link
                 to="/incidencias/nueva"
-                className="flex items-center justify-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg transition-all font-semibold text-sm shadow-md hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                className="btn-hover-primary flex items-center justify-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg font-semibold text-sm shadow-md min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
               >
                 <FiPlus className="w-4 h-4" aria-hidden="true" /> Reportar Incidencia
               </Link>
@@ -386,7 +386,7 @@ const Incidencias = () => {
 
       {/* Vista de Tarjetas (Móvil y Tablet Portrait) */}
       <div className="grid grid-cols-1 gap-4 md:hidden">
-        {loading ? (
+        {loading && incidencias.length === 0 ? (
           <SkeletonTable modo="tarjetas" filas={4} />
         ) : incidenciasFiltradas.length > 0 ? (
           incidenciasFiltradas.map((inc) => {
@@ -496,7 +496,7 @@ const Incidencias = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200">
-              {loading ? (
+              {loading && incidencias.length === 0 ? (
                 <SkeletonTable soloFilas columnas={6} filas={6} />
               ) : incidenciasFiltradas.length > 0 ? (
                 incidenciasFiltradas.map((inc) => {

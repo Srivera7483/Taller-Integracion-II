@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { IsEnum, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 import { PrioridadIncidencia } from '@prisma/client';
 
@@ -12,6 +12,15 @@ export class ListarIncidenciasQueryDto {
   id_tecnico?: string;
 
   @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string'
+      ? value
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+      : value,
+  )
   @IsEnum(PrioridadIncidencia, {
     message: 'prioridad debe ser una de: baja, media, alta o critica',
   })

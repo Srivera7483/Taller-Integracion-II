@@ -201,10 +201,14 @@ describe('TAL-186: Hook Personalizado useWebSocket y Gestión de Salas en React'
     assert.ok(hookSource.includes('ultimosEventos'));
   });
 
-  test('TAL-184 (CA-3): Escucha el aviso proactivo token_expirado, renueva el token y reconecta limpiamente', () => {
+  test('TAL-184 (CA-3): Escucha token_expirado y 4401 con mutex compartido, reauth en caliente y desconexión al cerrar sesión', () => {
+    const freshSource = fs.readFileSync(hookPath, 'utf8');
     assert.equal(WS_EVENTS.TOKEN_EXPIRADO, 'token_expirado');
-    assert.ok(hookSource.includes('sock.on(WS_EVENTS.TOKEN_EXPIRADO'));
-    assert.ok(hookSource.includes('/api/v1/autenticacion/renovar-token'));
-    assert.ok(hookSource.includes('/api/v1/auth/refresh'));
+    assert.ok(freshSource.includes('sock.on(WS_EVENTS.TOKEN_EXPIRADO'));
+    assert.ok(freshSource.includes('/api/v1/autenticacion/renovar-token'));
+    assert.ok(freshSource.includes('/api/v1/auth/refresh'));
+    assert.ok(freshSource.includes("__SCGI_WS_REFRESH_STATE__"), 'Debe coordinar refresh entre instancias con promesa compartida');
+    assert.ok(freshSource.includes("emit('reauth'"), 'Debe re-autenticar en caliente sin cortar el socket');
+    assert.ok(freshSource.includes('err?.data?.code === 4401'), 'Debe renovar el token ante connect_error 4401');
   });
 });

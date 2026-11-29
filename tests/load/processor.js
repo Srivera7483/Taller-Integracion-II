@@ -26,18 +26,21 @@ const SEED_PASSWORD =
   process.env.SEED_DEFAULT_PASSWORD ||
   leerClaveEnvRaiz('SEED_DEFAULT_PASSWORD');
 
-const ACTIVOS_SEED = [
-  { id_activo: '18bc668e-1d4f-4c7a-b6cf-09ee1dcac7b9', codigo_qr: 'UCT-PRJ-01' },
-  { id_activo: '745f09dc-83b9-4ab8-b77a-596eedda9065', codigo_qr: 'UCT-PRJ-02' },
-  { id_activo: '014d6161-333f-4aac-9a77-65b9dd0b9744', codigo_qr: 'UCT-PRJ-03' },
-  { id_activo: '47e81580-9817-4d92-9927-be73169c4b6b', codigo_qr: 'UCT-PRJ-04' },
-  { id_activo: 'b7a6b942-608f-45dd-9506-cd079c4a9bd8', codigo_qr: 'UCT-PC-01' },
-];
+// Códigos QR semilla usados solo como respaldo para resolver activos reales vía API
+// (nunca se fijan UUIDs: se consultan al Gateway para tolerar BD recreadas).
+const CODIGOS_QR_RESPALDO = (
+  process.env.LOAD_TEST_QR_CODES || 'UCT-PRJ-01,UCT-PRJ-02,UCT-PRJ-03,UCT-PRJ-04,UCT-PC-01'
+)
+  .split(',')
+  .map((c) => c.trim())
+  .filter(Boolean);
 
 const PRIORIDADES = ['media', 'media', 'alta', 'baja', 'critica'];
+const ETIQUETA_PRUEBA = 'Prueba estres TAL-10';
 
 let tokenPromise = null;
 let cachedToken = process.env.LOAD_TEST_JWT || null;
+let activosPromise = null;
 let requestCounter = 0;
 
 async function fetchSeedToken() {
@@ -50,7 +53,7 @@ async function fetchSeedToken() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          correo: SEED_EMAIL,
+          email: SEED_EMAIL,
           password: SEED_PASSWORD,
         }),
       });
@@ -61,7 +64,7 @@ async function fetchSeedToken() {
       }
 
       const data = await response.json();
-      const token = data.token || data.access_token;
+      const token = data.token || data.accessToken || data.access_token;
       if (!token) {
         throw new Error('La respuesta de login no incluyó un token JWT válido.');
       }
@@ -72,17 +75,82 @@ async function fetchSeedToken() {
   return tokenPromise;
 }
 
+function normalizarActivo(item) {
+  const id = item?.id_activo || item?.id;
+  const codigoQr = item?.codigo_qr || item?.codigoQr;
+  return id && codigoQr ? { id_activo: id, codigo_qr: codigoQr } : null;
+}
+
+async function cargarActivosReales(token) {
+  const cabeceras = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
+  const activos = [];
+
+  // 1) Inventario real paginado (GET /api/v1/activos)
+  try {
+    const respuesta = await fetch(`${GATEWAY_URL}/api/v1/activos?limit=50`, { headers: cabeceras });
+    if (respuesta.ok) {
+      const cuerpo = await respuesta.json();
+      const lista = cuerpo?.datos || cuerpo?.data || (Array.isArray(cuerpo) ? cuerpo : []);
+      for (const item of lista) {
+        const activo = normalizarActivo(item);
+        if (activo && String(item?.estado || 'OPERATIVO').toUpperCase() !== 'DADO_DE_BAJA') {
+          activos.push(activo);
+        }
+      }
+    }
+  } catch {
+    // Se intenta el respaldo por código QR
+  }
+
+  // 2) Respaldo: resolver cada QR semilla con GET /api/v1/activos/validar-qr
+  if (activos.length === 0) {
+    for (const codigo of CODIGOS_QR_RESPALDO) {
+      try {
+        const respuesta = await fetch(
+          `${GATEWAY_URL}/api/v1/activos/validar-qr?codigoQr=${encodeURIComponent(codigo)}`,
+          { headers: cabeceras },
+        );
+        if (!respuesta.ok) continue;
+        const cuerpo = await respuesta.json();
+        const activo = normalizarActivo(cuerpo?.activo);
+        if (activo) activos.push(activo);
+      } catch {
+        // continuar con el siguiente código
+      }
+    }
+  }
+
+  if (activos.length === 0) {
+    throw new Error(
+      'No fue posible obtener activos reales desde el Gateway (GET /api/v1/activos ni validar-qr).',
+    );
+  }
+  return activos;
+}
+
+function obtenerActivos(token) {
+  if (!activosPromise) {
+    activosPromise = cargarActivosReales(token).catch((err) => {
+      activosPromise = null;
+      throw err;
+    });
+  }
+  return activosPromise;
+}
+
 function prepararContextoConcurrencia(requestParams, context, ee, next) {
   fetchSeedToken()
-    .then((token) => {
+    .then(async (token) => {
+      const activos = await obtenerActivos(token);
       requestCounter += 1;
-      const activo = ACTIVOS_SEED[requestCounter % ACTIVOS_SEED.length];
+      const activo = activos[requestCounter % activos.length];
       const prioridad = PRIORIDADES[requestCounter % PRIORIDADES.length];
 
       context.vars.jwt_token = token;
       context.vars.id_activo = activo.id_activo;
       context.vars.codigo_qr = activo.codigo_qr;
-      context.vars.titulo = `Prueba estres TAL-10 #${requestCounter}`;
+      // Etiqueta fija para poder identificar y depurar los registros generados por la prueba
+      context.vars.titulo = `${ETIQUETA_PRUEBA} #${requestCounter}`;
       context.vars.descripcion = `Incidencia generada en prueba de concurrencia 50 req/s (#${requestCounter}).`;
       context.vars.prioridad = prioridad;
 
@@ -91,6 +159,17 @@ function prepararContextoConcurrencia(requestParams, context, ee, next) {
     .catch((err) => next(err));
 }
 
+/**
+ * Credenciales para la prueba de rate limit: cada ruta de login usa su propio formato de payload
+ * (/auth/login => { email, password }; /autenticacion/inicio-sesion => { correo, contrasena }).
+ */
+function prepararCredencialesRateLimit(context, ee, next) {
+  context.vars.email_prueba = SEED_EMAIL;
+  context.vars.password_incorrecta = 'password_incorrecto_tal10';
+  return next();
+}
+
 module.exports = {
   prepararContextoConcurrencia,
+  prepararCredencialesRateLimit,
 };

@@ -64,7 +64,7 @@ const BotonExportarExcel = ({
         {/* Menú desplegable flotante de formato */}
         {menuAbierto && (
           <div className="bg-white rounded-xl shadow-xl border border-gray-200 p-1.5 min-w-[200px] mb-2 animate-in fade-in slide-in-from-bottom-2 duration-150">
-            <div className="px-3 py-1.5 text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+            <div className="px-3 py-1.5 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
               Formato de descarga
             </div>
             <button
@@ -214,7 +214,7 @@ const BotonExportarExcel = ({
           className="absolute right-0 top-full mt-2 w-52 bg-white rounded-xl shadow-lg border border-gray-200 py-1.5 z-30 animate-in fade-in slide-in-from-top-1 duration-150"
           onMouseLeave={() => setMenuAbierto(false)}
         >
-          <div className="px-3 py-1 text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+          <div className="px-3 py-1 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
             Formatos Disponibles
           </div>
           <button
