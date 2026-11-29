@@ -15,6 +15,7 @@ import {
 import StatusBadge from '../components/StatusBadge';
 import TimelineActivo from '../components/TimelineActivo';
 import { useToast } from '../context/ToastContext';
+import { hasPermission } from '../services/authService';
 import {
   obtenerTrazabilidadActivoApi,
   obtenerCatalogoActivosResumen
@@ -25,8 +26,8 @@ const Trazabilidad = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
 
-  // Activo actual (prioriza param de ruta, luego query param, o por defecto el primero)
-  const activoInicial = idActivo || searchParams.get('id_activo') || 'ACT-2026-0001';
+  // Activo actual (prioriza param de ruta, luego query param, o por defecto el primer activo de la semilla UCT)
+  const activoInicial = idActivo || searchParams.get('id_activo') || 'UCT-PRJ-01';
   const [activoSeleccionado, setActivoSeleccionado] = useState(activoInicial);
 
   const [datosTrazabilidad, setDatosTrazabilidad] = useState(null);
@@ -35,8 +36,61 @@ const Trazabilidad = () => {
   const [paginaActual, setPaginaActual] = useState(1);
   const limitePorPagina = 10;
 
-  // Lista de activos disponibles para el selector rápido
-  const listaActivos = obtenerCatalogoActivosResumen();
+  // Lista base combinando los activos institucionales de seed.cjs y el catálogo de respaldo
+  const [listaActivos, setListaActivos] = useState(() => {
+    const baseSeed = [
+      { id: 'UCT-PRJ-01', nombre: 'Proyector Epson PowerLite' },
+      { id: 'UCT-PC-01', nombre: 'Computador Dell OptiPlex' },
+      { id: 'UCT-SW-01', nombre: 'Switch Cisco Catalyst' },
+    ];
+    const respaldo = obtenerCatalogoActivosResumen();
+    const vistos = new Set(baseSeed.map((a) => a.id));
+    return [...baseSeed, ...respaldo.filter((r) => !vistos.has(r.id))];
+  });
+
+  const puedeReportarFalla = hasPermission('incidencias:crear');
+
+  useEffect(() => {
+    const paramActual = idActivo || searchParams.get('id_activo');
+    if (paramActual && paramActual !== activoSeleccionado) {
+      setActivoSeleccionado(paramActual);
+    }
+  }, [idActivo, searchParams]);
+
+  useEffect(() => {
+    let cancelado = false;
+    try {
+      const token = localStorage.getItem('token') || localStorage.getItem('accessToken');
+      const envUrl =
+        import.meta.env.VITE_API_GATEWAY_URL ||
+        import.meta.env.VITE_API_URL ||
+        'http://localhost:3000/api/v1';
+      const base = envUrl.replace(/\/+$/, '');
+      const url = base.endsWith('/v1') ? `${base}/activos?limit=50` : `${base}/v1/activos?limit=50`;
+      fetch(url, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (cancelado || !Array.isArray(json?.datos) || json.datos.length === 0) return;
+          const reales = json.datos.map((a) => ({
+            id: a.codigoQr || a.codigo_qr || a.id,
+            uuid: a.id,
+            nombre: a.nombre,
+          }));
+          setListaActivos((prev) => {
+            const vistos = new Set(reales.map((x) => x.id));
+            return [...reales, ...prev.filter((p) => !vistos.has(p.id))];
+          });
+        })
+        .catch(() => {});
+    } catch {
+      // Ignorar errores de parseo local
+    }
+    return () => {
+      cancelado = true;
+    };
+  }, []);
 
   const cargarDatos = useCallback(async () => {
     setCargando(true);
@@ -49,13 +103,20 @@ const Trazabilidad = () => {
 
       if (resp.ok) {
         setDatosTrazabilidad(resp.data);
+        const qrResuelto = resp.data?.activo?.codigoQr;
+        if (qrResuelto && qrResuelto !== activoSeleccionado) {
+          const coincideEnLista = listaActivos.some((item) => item.id === qrResuelto);
+          if (coincideEnLista) {
+            setActivoSeleccionado(qrResuelto);
+          }
+        }
       }
     } catch {
       showToast('No fue posible cargar el historial de trazabilidad del activo', 'error');
     } finally {
       setCargando(false);
     }
-  }, [activoSeleccionado, paginaActual, filtroTipo, showToast]);
+  }, [activoSeleccionado, paginaActual, filtroTipo, showToast, listaActivos]);
 
   useEffect(() => {
     cargarDatos();
@@ -91,8 +152,12 @@ const Trazabilidad = () => {
         {/* Selector de Activo y Botón Refrescar */}
         <div className="flex items-center flex-wrap gap-2.5">
           <div className="relative">
+            <label htmlFor="selector-activo-trazabilidad" className="sr-only">
+              Seleccionar activo para consultar trazabilidad
+            </label>
             <select
               id="selector-activo-trazabilidad"
+              aria-label="Seleccionar activo para consultar trazabilidad"
               value={activoSeleccionado}
               onChange={(e) => handleCambiarActivo(e.target.value)}
               className="px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-300 rounded-lg text-gray-800 focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring transition shadow-2xs pr-8"
@@ -144,32 +209,34 @@ const Trazabilidad = () => {
               </div>
             </div>
 
-            {/* Acción Rápida: Reportar Nueva Falla sobre este equipo */}
-            <div className="flex items-center gap-2 flex-shrink-0">
-              <Link
-                to={`/incidencias/nueva?id_activo=${encodeURIComponent(activo.id)}`}
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 rounded-xl hover:bg-rose-100 hover:text-rose-800 transition shadow-2xs"
-              >
-                <FiAlertTriangle className="w-4 h-4 text-rose-600" />
-                <span>Reportar Falla en este Activo</span>
-              </Link>
-            </div>
+            {/* Acción Rápida: Reportar Nueva Falla sobre este equipo (solo roles con incidencias:crear) */}
+            {puedeReportarFalla && (
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <Link
+                  to={`/incidencias/nueva?id_activo=${encodeURIComponent(activo.id)}`}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 rounded-xl hover:bg-rose-100 hover:text-rose-800 transition shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <FiAlertTriangle className="w-4 h-4 text-rose-600" aria-hidden="true" />
+                  <span>Reportar Falla en este Activo</span>
+                </Link>
+              </div>
+            )}
           </div>
 
           {/* Franja de Metadatos oficiales del Activo (Esquema ms-activos / OpenAPI) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-gray-100 text-xs text-gray-600">
             <div className="flex items-center gap-2">
-              <FiMapPin className="text-gray-400 w-4 h-4 flex-shrink-0" />
+              <FiMapPin className="text-gray-500 w-4 h-4 flex-shrink-0" aria-hidden="true" />
               <div className="truncate">
-                <span className="text-gray-400 block text-[10px] uppercase font-bold">Ubicación</span>
+                <span className="text-gray-600 block text-[10px] uppercase font-bold">Ubicación</span>
                 <span className="font-semibold text-gray-800">{activo.ubicacion}</span>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
-              <FiCalendar className="text-gray-400 w-4 h-4 flex-shrink-0" />
+              <FiCalendar className="text-gray-500 w-4 h-4 flex-shrink-0" aria-hidden="true" />
               <div className="truncate">
-                <span className="text-gray-400 block text-[10px] uppercase font-bold">Fecha de Registro</span>
+                <span className="text-gray-600 block text-[10px] uppercase font-bold">Fecha de Registro</span>
                 <span className="font-semibold text-gray-800">
                   {activo.fechaRegistro ? new Date(activo.fechaRegistro).toLocaleDateString() : 'N/D'}
                 </span>
@@ -177,17 +244,17 @@ const Trazabilidad = () => {
             </div>
 
             <div className="flex items-center gap-2">
-              <FiBox className="text-gray-400 w-4 h-4 flex-shrink-0" />
+              <FiBox className="text-gray-500 w-4 h-4 flex-shrink-0" aria-hidden="true" />
               <div className="truncate">
-                <span className="text-gray-400 block text-[10px] uppercase font-bold">Categoría</span>
+                <span className="text-gray-600 block text-[10px] uppercase font-bold">Categoría</span>
                 <span className="font-semibold text-gray-800">{activo.categoria}</span>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
-              <FiActivity className="text-gray-400 w-4 h-4 flex-shrink-0" />
+              <FiActivity className="text-gray-500 w-4 h-4 flex-shrink-0" aria-hidden="true" />
               <div className="truncate">
-                <span className="text-gray-400 block text-[10px] uppercase font-bold">Estado Operativo</span>
+                <span className="text-gray-600 block text-[10px] uppercase font-bold">Estado Operativo</span>
                 <span className="font-bold text-gray-900">{activo.estadoActual}</span>
               </div>
             </div>
@@ -244,21 +311,22 @@ const Trazabilidad = () => {
       <div className="space-y-4">
         {/* Barra de Filtros de Tipos de Eventos */}
         <div className="bg-white rounded-xl p-3 border border-gray-200 shadow-2xs flex items-center justify-between flex-wrap gap-2.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5 mr-1">
-              <FiFilter className="w-3.5 h-3.5 text-gray-400" />
+          <div role="group" aria-label="Filtrar hitos de trazabilidad" className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-bold text-gray-600 uppercase tracking-wider flex items-center gap-1.5 mr-1">
+              <FiFilter className="w-3.5 h-3.5 text-gray-500" aria-hidden="true" />
               Filtrar Hitos:
             </span>
 
             {/* Todos */}
             <button
               type="button"
+              aria-pressed={filtroTipo === 'todos'}
               onClick={() => setFiltroTipo('todos')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 filtroTipo === 'todos'
                   ? 'bg-gray-900 text-white shadow-xs'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
             >
               Todos ({resumen?.totalHitos || 0})
             </button>
@@ -266,42 +334,45 @@ const Trazabilidad = () => {
             {/* Solo Fallos (Rojo) */}
             <button
               type="button"
+              aria-pressed={filtroTipo === 'fallo'}
               onClick={() => setFiltroTipo('fallo')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
                 filtroTipo === 'fallo'
-                  ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                  ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
                   : 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
+              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
             >
-              <FiAlertTriangle className="w-3.5 h-3.5" />
+              <FiAlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Fallos ({resumen?.totalFallos || 0})</span>
             </button>
 
             {/* Solo Mantenimientos (Azul) */}
             <button
               type="button"
+              aria-pressed={filtroTipo === 'mantenimiento'}
               onClick={() => setFiltroTipo('mantenimiento')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
                 filtroTipo === 'mantenimiento'
                   ? 'bg-primary text-white border-primary shadow-xs'
                   : 'bg-primary-50/70 text-primary border-primary-200 hover:bg-primary-100'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
+              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
             >
-              <FiTool className="w-3.5 h-3.5" />
+              <FiTool className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Mantenimientos ({resumen?.totalMantenimientos || 0})</span>
             </button>
 
             {/* Solo Resoluciones (Verde) */}
             <button
               type="button"
+              aria-pressed={filtroTipo === 'resolucion'}
               onClick={() => setFiltroTipo('resolucion')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
                 filtroTipo === 'resolucion'
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
                   : 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
+              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
             >
-              <FiCheckCircle className="w-3.5 h-3.5" />
+              <FiCheckCircle className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Resoluciones ({resumen?.totalResoluciones || 0})</span>
             </button>
           </div>

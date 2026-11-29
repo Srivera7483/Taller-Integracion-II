@@ -13,95 +13,134 @@ import {
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
 import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
-import { getTecnicoActual, getIncidencias } from '../services/incidenciasStorage';
+import { getUsuarioActual } from '../services/authService';
+import { useWebSocket } from '../hooks/useWebSocket';
+import { formatearNombreEstadoCanonico } from '../utils/realtimeIncidencias';
 import api from '../services/api';
+
+const esUuid = (valor) =>
+  typeof valor === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(valor);
 
 const DetalleOrden = () => {
   const { idOrden } = useParams();
   const [orden, setOrden] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [tecnicoActual, setTecnicoActual] = useState(() => getTecnicoActual());
+  const [tecnicoActual] = useState(() => getUsuarioActual());
   const [isModalOpen, setIsModalOpen] = useState(false);
-
-  // Escuchar cambios de perfil técnico para actualizar ownership en tiempo real
-  useEffect(() => {
-    const handleCambioTecnico = () => {
-      setTecnicoActual(getTecnicoActual());
-    };
-    window.addEventListener('tecnico-cambiado', handleCambioTecnico);
-    return () => window.removeEventListener('tecnico-cambiado', handleCambioTecnico);
-  }, []);
 
   const cargarOrden = async () => {
     try {
       setLoading(true);
-      // 1. Intentar consultar desde el almacenamiento local persistente primero
-      const incidenciasLocales = getIncidencias();
-      const incidenciaMatch = incidenciasLocales.find(
-        (i) => i.id === idOrden || i.ordenId === idOrden || i.id === 'INC-1042'
-      );
+      const response = await api.get(`/ordenes-trabajo/${idOrden}`);
+      if (response.data) {
+        const apiOrden = response.data;
+        const idTecnico = apiOrden.id_tecnico;
+        const idUsuarioSesion =
+          tecnicoActual?.id_usuario || tecnicoActual?.id || tecnicoActual?.userId || null;
+        const esMiOrden = Boolean(
+          idUsuarioSesion &&
+          idTecnico &&
+          String(idTecnico).toLowerCase() === String(idUsuarioSesion).toLowerCase()
+        );
+        const nombreSesionCompleto =
+          `${tecnicoActual?.nombre || ''} ${tecnicoActual?.apellido || ''}`.trim() ||
+          tecnicoActual?.nombre ||
+          null;
 
-      // 2. Intentar obtener la orden desde el API real a través del API Gateway
-      try {
-        const response = await api.get(`/ordenes-trabajo/${idOrden}`);
-        if (response.data) {
-          const apiOrden = response.data;
-          setOrden({
-            ...apiOrden,
-            id_orden: apiOrden.id_orden || idOrden,
-            incidencia_id: apiOrden.id_incidencia || apiOrden.incidencia_id || 'INC-1042',
-            incidencia_titulo: apiOrden.incidencia?.titulo || 'Mantenimiento Preventivo / Correctivo',
-            id_activo: apiOrden.incidencia?.id_activo || 'SRV-MAIL-01',
-            estado: incidenciaMatch?.estado || apiOrden.estado || 'Asignada',
-            tecnico_nombre: incidenciaMatch?.asignado || apiOrden.tecnico_nombre || 'Carlos Ruiz',
-            tecnico_id: apiOrden.id_tecnico || 'tec-01',
-            fecha_emision: apiOrden.fecha_creacion || new Date().toISOString(),
-            resolucion: incidenciaMatch?.resolucion || apiOrden.diagnostico_tecnico || null,
-            horasInvertidas: incidenciaMatch?.horasInvertidas || null,
-            materialesUsados: incidenciaMatch?.materialesUsados || [],
-            fechaCierre: incidenciaMatch?.fechaCierre || null,
-          });
-          setLoading(false);
-          return;
+        let tecnicoNombre = apiOrden.tecnico_nombre || null;
+        if ((!tecnicoNombre || esUuid(tecnicoNombre) || tecnicoNombre === 'Técnico Asignado') && esMiOrden && nombreSesionCompleto) {
+          tecnicoNombre = nombreSesionCompleto;
+        } else if (esUuid(tecnicoNombre)) {
+          tecnicoNombre = `ID ${tecnicoNombre.substring(0, 8)}`;
+        } else if (!tecnicoNombre) {
+          tecnicoNombre = 'Técnico Asignado';
         }
-      } catch (apiErr) {
-        console.warn('API Gateway no respondió con la orden, utilizando datos locales.', apiErr.message);
-      }
 
-      // Si no viene del API o falla, estructurar datos locales/mock consistentes
-      setOrden({
-        id_orden: idOrden,
-        incidencia_id: incidenciaMatch?.id || 'INC-1042',
-        incidencia_titulo: incidenciaMatch?.titulo || 'Fallo en sistema de correos',
-        id_activo: incidenciaMatch?.id_activo || 'SRV-MAIL-01',
-        estado: incidenciaMatch?.estado || 'Asignada',
-        tecnico_id: 'tec-01',
-        tecnico_nombre: incidenciaMatch?.asignado || 'Carlos Ruiz',
-        fecha_emision: incidenciaMatch?.fecha || new Date().toISOString(),
-        instrucciones: 'Revisar la configuración del servidor de correos y los puertos SMTP/IMAP.',
-        diagnostico_tecnico: incidenciaMatch?.resolucion || null,
-        resolucion: incidenciaMatch?.resolucion || null,
-        horasInvertidas: incidenciaMatch?.horasInvertidas || null,
-        materialesUsados: incidenciaMatch?.materialesUsados || [],
-        fechaCierre: incidenciaMatch?.fechaCierre || null,
-      });
-    } catch (err) {
-      console.error('Error general al cargar orden:', err);
-      setError(err);
+        const idActivo = apiOrden.incidencia?.id_activo || apiOrden.id_activo || null;
+        let nombreActivo = apiOrden.incidencia?.nombre_activo || apiOrden.nombre_activo || null;
+        let codigoQrActivo = apiOrden.incidencia?.codigo_qr_activo || apiOrden.codigo_qr_activo || null;
+
+        if ((!nombreActivo || esUuid(nombreActivo)) && idActivo) {
+          try {
+            const activoResp = await api.get(
+              `/activos/validar-qr?codigoQr=${encodeURIComponent(idActivo)}`
+            );
+            if (activoResp.data?.valido && activoResp.data?.activo) {
+              nombreActivo = activoResp.data.activo.nombre || nombreActivo;
+              codigoQrActivo =
+                activoResp.data.activo.codigoQr ||
+                activoResp.data.activo.codigo_qr ||
+                codigoQrActivo;
+            }
+          } catch {
+            // Silencioso
+          }
+        }
+
+        const estadoHistorial =
+          apiOrden.incidencia?.historial_estados?.[0]?.estado?.nombre_estado || null;
+
+        setOrden({
+          ...apiOrden,
+          id_orden: apiOrden.id_orden || idOrden,
+          incidencia_id: apiOrden.id_incidencia || apiOrden.incidencia_id,
+          incidencia_titulo: apiOrden.incidencia?.titulo || 'Orden de Trabajo',
+          id_activo: idActivo || 'N/A',
+          nombre_activo: nombreActivo,
+          codigo_qr_activo: codigoQrActivo,
+          estado: formatearNombreEstadoCanonico(
+            estadoHistorial || apiOrden.estado || (apiOrden.fecha_cierre ? 'Resuelta' : 'Asignada')
+          ),
+          tecnico_nombre: tecnicoNombre,
+          tecnico_id: apiOrden.id_tecnico,
+          fecha_emision: apiOrden.fecha_creacion || new Date().toISOString(),
+          resolucion: apiOrden.diagnostico_tecnico || null,
+          diagnostico_tecnico: apiOrden.diagnostico_tecnico || null,
+          fechaCierre: apiOrden.fecha_cierre || null,
+        });
+      }
+    } catch (apiErr) {
+      setError(apiErr);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    cargarOrden();
+    void cargarOrden();
   }, [idOrden]);
+
+  // TAL-187: Sincronización en vivo del estado y asignación de la orden vía WebSocket
+  useWebSocket(
+    {
+      onIncidenciaActualizada: (payload) => {
+        setOrden((prev) => {
+          if (!prev) return prev;
+          const idIncEvento = payload?.id_incidencia || payload?.id;
+          if (idIncEvento && String(idIncEvento) !== String(prev.incidencia_id)) {
+            return prev;
+          }
+          return {
+            ...prev,
+            estado: payload?.nuevo_estado
+              ? formatearNombreEstadoCanonico(payload.nuevo_estado)
+              : prev.estado,
+            ...(payload?.tipo_evento === 'ASIGNACION_ORDEN' && payload?.usuario_responsable
+              ? { tecnico_id: payload.usuario_responsable }
+              : {}),
+          };
+        });
+      },
+    },
+    { idIncidencia: orden?.incidencia_id },
+  );
 
   const handleCierreExitoso = (datosActualizados) => {
     setOrden((prev) => ({
       ...prev,
-      estado: 'Completada',
+      estado: datosActualizados?.estado || 'Resuelta',
       resolucion: datosActualizados.resolucion,
       horasInvertidas: datosActualizados.horasInvertidas,
       materialesUsados: datosActualizados.materialesUsados,
@@ -111,11 +150,27 @@ const DetalleOrden = () => {
   };
 
   if (loading) {
-    return <div className="p-8 text-center text-gray-500 font-medium">Cargando detalles de la orden...</div>;
+    return (
+      <div role="status" aria-label="Cargando detalles de la orden..." className="max-w-4xl mx-auto space-y-6">
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 space-y-4">
+          <div className="flex justify-between items-start gap-4">
+            <div className="space-y-2 flex-1">
+              <div className="h-6 w-2/5 rounded bg-gray-200 skeleton-shimmer animate-pulse" />
+              <div className="h-4 w-1/4 rounded bg-gray-200/80 skeleton-shimmer animate-pulse" />
+            </div>
+            <div className="h-7 w-28 rounded-full bg-gray-200 skeleton-shimmer animate-pulse" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-gray-100">
+            <div className="h-20 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
+            <div className="h-20 rounded-lg bg-gray-50 skeleton-shimmer animate-pulse" />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (error || !orden) {
-    return <div className="p-8 text-center text-red-500 font-medium">Error al cargar la orden de trabajo.</div>;
+    return <div role="alert" className="p-8 text-center text-red-700 font-medium">Error al cargar la orden de trabajo.</div>;
   }
 
   // Validación de Ownership: ¿Es el técnico asignado?
@@ -130,17 +185,18 @@ const DetalleOrden = () => {
 
   const estaCompletada =
     orden.estado?.toLowerCase() === 'completada' ||
-    orden.estado?.toLowerCase() === 'resuelta';
+    orden.estado?.toLowerCase() === 'resuelta' ||
+    orden.estado?.toLowerCase() === 'rechazada';
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {/* Navegación tipo Breadcrumbs */}
       <nav aria-label="Ruta de navegación" className="flex items-center gap-2 text-sm text-gray-600">
-        <Link to="/dashboard" className="hover:text-blue-600 transition-colors">Inicio</Link>
+        <Link to="/dashboard" className="hover:text-blue-700 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Inicio</Link>
         <FiChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-        <Link to="/incidencias" className="hover:text-blue-600 transition-colors">Órdenes</Link>
+        <Link to="/incidencias" className="hover:text-blue-700 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Órdenes</Link>
         <FiChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-        <span className="font-semibold text-gray-900">Detalle de Orden {orden.id_orden}</span>
+        <span className="font-semibold text-gray-900" aria-current="page">Detalle de Orden {orden.id_orden}</span>
       </nav>
 
       {/* Encabezado Principal de la Orden */}
@@ -148,7 +204,7 @@ const DetalleOrden = () => {
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-gray-100 pb-5">
           <div>
             <div className="flex items-center gap-3 mb-2 flex-wrap">
-              <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Orden de Trabajo</h1>
+              <h2 className="text-2xl font-bold text-gray-900 tracking-tight">Orden de Trabajo</h2>
               <span className="font-mono text-sm bg-gray-100 text-gray-700 px-2.5 py-1 rounded-md border border-gray-200 font-semibold">
                 {orden.id_orden}
               </span>
@@ -166,38 +222,37 @@ const DetalleOrden = () => {
         {/* Detalles e Instrucciones */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-1">
-            <h2 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">
+            <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">
               Técnico Designado (Supervisor)
-            </h2>
+            </h3>
             <div className="flex items-center gap-2 text-gray-900 font-semibold text-base">
               <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center">
                 <FiUser className="w-4 h-4" aria-hidden="true" />
               </div>
-              <span>{orden.tecnico_nombre}</span>
+              <span>
+                {esTecnicoAsignado && tecnicoActual?.nombre
+                  ? `${tecnicoActual.nombre} ${tecnicoActual.apellido || ''}`.trim()
+                  : (esUuid(orden.tecnico_nombre)
+                      ? `ID ${orden.tecnico_nombre.substring(0, 8)}`
+                      : orden.tecnico_nombre)}
+              </span>
             </div>
           </div>
           <div className="space-y-1">
-            <h2 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">
+            <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">
               Incidencia y Activo Asociado
-            </h2>
+            </h3>
             <div className="flex items-center gap-2 text-gray-800 font-medium text-sm">
               <FiBox className="w-4 h-4 text-orange-600" aria-hidden="true" />
               <span>{orden.incidencia_id}</span>
               <span className="text-gray-600">•</span>
               <span className="font-mono text-xs bg-gray-100 px-2 py-0.5 rounded text-gray-700">
-                {orden.id_activo || 'SRV-MAIL-01'}
+                {orden.nombre_activo
+                  ? `${orden.nombre_activo}${orden.codigo_qr_activo ? ` (${orden.codigo_qr_activo})` : ''}`
+                  : (orden.id_activo ? (esUuid(orden.id_activo) ? `ID ${orden.id_activo.substring(0, 8)}` : orden.id_activo) : 'SRV-MAIL-01')}
               </span>
             </div>
           </div>
-        </div>
-
-        <div className="bg-blue-50/70 border border-blue-100 rounded-xl p-4">
-          <h2 className="text-xs uppercase tracking-wider text-blue-900 font-bold mb-1.5 flex items-center gap-1.5">
-            <FiInfo className="w-4 h-4 text-blue-600" aria-hidden="true" /> Instrucciones del Supervisor
-          </h2>
-          <p className="text-xs sm:text-sm text-blue-950 leading-relaxed">
-            {orden.instrucciones || 'Realizar diagnóstico preventivo y resolver la falla en el menor tiempo posible.'}
-          </p>
         </div>
       </div>
 
@@ -218,7 +273,7 @@ const DetalleOrden = () => {
               </div>
             </div>
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-              Completada
+              {orden.estado === 'Rechazada' ? 'Rechazada' : 'Resuelta'}
             </span>
           </div>
 

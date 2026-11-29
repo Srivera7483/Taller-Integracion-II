@@ -3,6 +3,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -15,8 +16,8 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { Roles } from '../auth/roles.decorator';
-import { RolesGuard } from '../auth/roles.guard';
+import { PermissionsGuard } from '../auth/permissions.guard';
+import { RequirePermissions } from '../auth/permissions.decorator';
 import type { JwtUser } from '../auth/auth.types';
 
 import { AsignarOrdenDto } from './dto/asignar-orden.dto';
@@ -25,25 +26,44 @@ import { ActualizarDiagnosticoDto } from '../incidencias/dto/actualizar-diagnost
 import { OrdenesTrabajoService } from './ordenes-trabajo.service';
 
 @Controller('ordenes-trabajo')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class OrdenesTrabajoController {
-  constructor(private readonly ordenesService: OrdenesTrabajoService) { }
+  constructor(private readonly ordenesService: OrdenesTrabajoService) {}
 
   @Post('asignar')
   @HttpCode(HttpStatus.CREATED)
-
-  @Roles('SUPERVISOR', 'ADMINISTRADOR')
+  @RequirePermissions('ordenes:asignar')
   async asignarOrden(
+    @Body() body: AsignarOrdenDto,
+    @CurrentUser() user: JwtUser,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const idUsuario = user.sub || user.userId;
+    if (!idUsuario) throw new UnauthorizedException('Usuario autenticado inválido');
+    return this.ordenesService.asignarOrden(body, idUsuario, authHeader);
+  }
+
+  @Post('diagnostico')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions('ordenes:diagnosticar')
+  async registrarDiagnostico(
     @Body() body: AsignarOrdenDto,
     @CurrentUser() user: JwtUser,
   ) {
     const idUsuario = user.sub || user.userId;
-    if (!idUsuario) throw new UnauthorizedException('Usuario autenticado inválido');
-    return this.ordenesService.asignarOrden(body, idUsuario);
+    const rolUsuario = user.rol || user.role;
+    if (!idUsuario) {
+      throw new UnauthorizedException('Usuario autenticado inválido');
+    }
+    return this.ordenesService.registrarDiagnostico(
+      body,
+      idUsuario,
+      rolUsuario,
+    );
   }
 
   @Get('mis-ordenes')
-  @Roles('TECNICO', 'SUPERVISOR', 'ADMINISTRADOR')
+  @RequirePermissions('ordenes:diagnosticar')
   async listarMisOrdenes(
     @CurrentUser() user: JwtUser,
     @Query() filtros: FiltrarOrdenesDto,
@@ -54,7 +74,7 @@ export class OrdenesTrabajoController {
   }
 
   @Get('tecnico/:idTecnico')
-  @Roles('TECNICO', 'SUPERVISOR', 'ADMINISTRADOR')
+  @RequirePermissions('ordenes:diagnosticar')
   async listarPorTecnico(
     @Param('idTecnico', ParseUUIDPipe) idTecnico: string,
     @CurrentUser() user: JwtUser,
@@ -74,7 +94,7 @@ export class OrdenesTrabajoController {
   }
 
   @Get()
-  @Roles('SUPERVISOR', 'ADMINISTRADOR')
+  @RequirePermissions('ordenes:asignar')
   async listarTodas(@Query() filtros: FiltrarOrdenesDto) {
     return this.ordenesService.listarTodas(filtros);
   }
@@ -85,7 +105,7 @@ export class OrdenesTrabajoController {
   }
 
   @Patch(':id_orden/diagnostico')
-  @Roles('TECNICO', 'SUPERVISOR', 'ADMINISTRADOR')
+  @RequirePermissions('ordenes:diagnosticar')
   async actualizarDiagnostico(
     @Param('id_orden', ParseUUIDPipe) id_orden: string,
     @Body() body: ActualizarDiagnosticoDto,
@@ -97,6 +117,8 @@ export class OrdenesTrabajoController {
       id_orden,
       body.diagnostico_tecnico,
       idUsuario,
+      user.rol || user.role,
+      body.fecha_referencia,
     );
   }
 }

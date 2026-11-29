@@ -20,7 +20,9 @@ describe('AuthService', () => {
     userRepositoryMock = {
       findByEmail: vi.fn(),
       findById: vi.fn(),
+      findMany: vi.fn(),
       updateRole: vi.fn(),
+      softDelete: vi.fn(),
     };
 
     jwtMock = {
@@ -136,7 +138,7 @@ describe('AuthService', () => {
       expect(jwtMock.sign).toHaveBeenCalledWith(
         expect.objectContaining({ sub: 'user-123', tokenUse: 'access' }),
       );
-      expect(result).toEqual({ accessToken: 'signed-token' });
+      expect(result).toEqual({accessToken: 'signed-token', permissions: []});
     });
 
     it.each(['JsonWebTokenError', 'TokenExpiredError'])(
@@ -229,12 +231,39 @@ describe('AuthService', () => {
 
       const res = await service.listUsers(1, 100);
 
-      expect(userRepositoryMock.findMany).toHaveBeenCalledWith(1, 50);
+      expect(userRepositoryMock.findMany).toHaveBeenCalledWith(1, 50, undefined);
       expect(res.totalItems).toBe(100);
       expect(res.limit).toBe(50);
       expect(res.currentPage).toBe(1);
       expect(res.totalPages).toBe(2);
       expect(res.datos).toHaveLength(1);
+    });
+
+    it('debe aplicar el filtro por rol junto con la paginación', async () => {
+      userRepositoryMock.findMany.mockResolvedValue({
+        usuarios: [],
+        total: 0,
+        totalPages: 0,
+      });
+
+      await service.listUsers(2, 15, 'REPORTANTE');
+
+      expect(userRepositoryMock.findMany).toHaveBeenCalledWith(2, 15, 'REPORTANTE');
+    });
+  });
+
+  describe('deleteUser (Caso de Uso Eliminar Usuario - Soft Delete MER)', () => {
+    it('marca fechaEliminacion mediante softDelete cuando el usuario existe', async () => {
+      userRepositoryMock.findById.mockResolvedValue({
+        id: 'u-target',
+        email: 'target@uct.cl',
+        fechaEliminacion: null,
+      });
+      userRepositoryMock.softDelete.mockResolvedValue({ id: 'u-target' });
+
+      const res = await service.deleteUser('u-target', 'u-admin');
+      expect(userRepositoryMock.softDelete).toHaveBeenCalledWith('u-target');
+      expect(res.id_usuario).toBe('u-target');
     });
   });
 });

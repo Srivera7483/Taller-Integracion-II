@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { FiPlus } from 'react-icons/fi';
-import ModalNuevaIncidenciaMobile from './ModalNuevaIncidenciaMobile';
+import { hasPermission } from '../services/authService';
+
+const ModalNuevaIncidenciaMobile = lazy(() => import('./ModalNuevaIncidenciaMobile'));
 
 /**
- * TAL-172: Floating Action Button (FAB) estilo Material Design para dispositivos móviles.
+ * Floating Action Button (FAB) estilo Material Design para dispositivos móviles.
  * 
  * Criterios de Aceptación:
  * 1. El FAB no interfiere con el scroll natural del usuario:
@@ -29,6 +31,10 @@ const FabNuevaIncidencia = () => {
     return null;
   }
 
+  if (!hasPermission('incidencias:crear')) {
+    return null;
+  }
+
   return (
     <>
       {/* Contenedor del botón flotante para móviles (lg:hidden) */}
@@ -40,7 +46,7 @@ const FabNuevaIncidencia = () => {
           type="button"
           id="btn-fab-nueva-incidencia"
           onClick={() => setIsModalOpen(true)}
-          className="pointer-events-auto w-14 h-14 rounded-full bg-primary hover:bg-primary-hover active:bg-primary-active text-white shadow-lg shadow-primary/35 hover:shadow-xl active:shadow-md flex items-center justify-center transition-all duration-200 transform active:scale-95 focus:outline-none focus:ring-4 focus:ring-primary/30 cursor-pointer"
+          className="pointer-events-auto w-14 h-14 rounded-full bg-primary hover:bg-primary-hover active:bg-primary-active text-white shadow-lg shadow-primary/35 hover:shadow-xl active:shadow-md flex items-center justify-center transition-all duration-200 transform active:scale-95 focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 cursor-pointer"
           title="Crear nueva incidencia"
           aria-label="Crear nueva incidencia"
         >
@@ -48,14 +54,17 @@ const FabNuevaIncidencia = () => {
         </button>
       </div>
 
-      {/* Modal con formulario simplificado adaptado a celulares */}
-      <ModalNuevaIncidenciaMobile
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-      />
+      {/* Modal con formulario simplificado adaptado a celulares (carga diferida TAL-203) */}
+      {isModalOpen && (
+        <Suspense fallback={null}>
+          <ModalNuevaIncidenciaMobile
+            isOpen={isModalOpen}
+            onClose={() => setIsModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </>
   );
 };
 
 export default FabNuevaIncidencia;
-
