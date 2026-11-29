@@ -193,5 +193,49 @@ describe('TAL-170: Migración Inicial a PWA (Manifest y Criterios Básicos)', ()
     const idxCloseEb = appCode.lastIndexOf('</ErrorBoundary>');
     assert.ok(idxPwa > 0 && idxPwa < idxCloseEb, '<PWAInstallPrompt /> debe estar protegido dentro de <ErrorBoundary>');
   });
+
+  test('TAL-203: El build de producción (dist/) cubre todo el App Shell en el precaché sin duplicados ni enlaces manifest repetidos', () => {
+    const distIndexPath = path.join(rootDir, 'dist', 'index.html');
+    const distSwPath = path.join(rootDir, 'dist', 'sw.js');
+    if (!fs.existsSync(distIndexPath) || !fs.existsSync(distSwPath)) {
+      return;
+    }
+
+    const htmlCompilado = fs.readFileSync(distIndexPath, 'utf8');
+    const swCompilado = fs.readFileSync(distSwPath, 'utf8');
+
+    const cantidadLinksManifest = [...htmlCompilado.matchAll(/rel="manifest"/g)].length;
+    assert.equal(
+      cantidadLinksManifest,
+      1,
+      'dist/index.html debe contener exactamente un <link rel="manifest">',
+    );
+
+    const recursosIniciales = [
+      ...htmlCompilado.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g),
+    ].map((coincidencia) => coincidencia[1].replace(/^\//, ''));
+
+    assert.ok(
+      recursosIniciales.length >= 2,
+      'dist/index.html debe referenciar sus módulos JS y CSS del App Shell',
+    );
+    for (const recurso of recursosIniciales) {
+      assert.ok(
+        swCompilado.includes(recurso),
+        `El recurso crítico del App Shell "${recurso}" debe formar parte del precaché en dist/sw.js`,
+      );
+    }
+
+    const urlsManifiesto = [...swCompilado.matchAll(/"url":"([^"]+)"/g)].map(
+      (coincidencia) => coincidencia[1],
+    );
+    assert.equal(
+      urlsManifiesto.length,
+      new Set(urlsManifiesto).size,
+      'El manifiesto inyectado en dist/sw.js no debe contener entradas duplicadas',
+    );
+    assert.ok(urlsManifiesto.includes('manifest.json'), 'manifest.json debe estar precacheado');
+    assert.ok(urlsManifiesto.includes('pwa-192x192.png'), 'Los íconos PWA deben estar precacheados');
+  });
 });
 

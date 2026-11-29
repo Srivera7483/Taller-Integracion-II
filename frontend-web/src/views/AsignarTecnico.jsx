@@ -59,20 +59,32 @@ const AsignarTecnico = () => {
       // 2. Obtener Usuarios reales desde ms-auth vía API Gateway
       let dataUsuarios = [];
       let ultimoError = null;
-      const endpointsAProbar = ['/usuarios?limit=100', '/usuarios', '/auth/usuarios?limit=100', '/auth/usuarios'];
+      const endpointsAProbar = [
+        '/usuarios?rol=TECNICO&limit=50',
+        '/usuarios?limit=100',
+        '/usuarios',
+        '/auth/usuarios?limit=100',
+        '/auth/usuarios',
+      ];
 
       for (const endpoint of endpointsAProbar) {
         try {
-          const res = await api.get(endpoint);
-          const extraidos = res.data?.datos || res.data?.data || res.data?.usuarios || res.data || [];
+          const respuesta = await api.get(endpoint);
+          const extraidos =
+            respuesta.data?.datos || respuesta.data?.data || respuesta.data?.usuarios || respuesta.data || [];
           if (Array.isArray(extraidos) && extraidos.length > 0) {
             dataUsuarios = extraidos;
             break;
           }
-        } catch (errEp) {
-          ultimoError = errEp.response
-            ? `HTTP ${errEp.response.status}: ${errEp.response.data?.message || errEp.response.statusText}`
-            : errEp.message;
+        } catch (errorEndpoint) {
+          const codigoEstado = errorEndpoint.response?.status;
+          ultimoError = errorEndpoint.response
+            ? `HTTP ${codigoEstado}: ${errorEndpoint.response.data?.mensaje || errorEndpoint.response.data?.message || errorEndpoint.response.statusText}`
+            : errorEndpoint.message;
+          // No insistir contra rutas alternativas ante bloqueo/autorización para evitar amplificar 429.
+          if (codigoEstado === 429 || codigoEstado === 401 || codigoEstado === 403) {
+            break;
+          }
         }
       }
 

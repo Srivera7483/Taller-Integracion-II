@@ -198,7 +198,7 @@ const Mantenimientos = () => {
       {/* Tarjetas de métricas basadas en fecha_programada */}
       {cargando && mantenimientos.length === 0 ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          <SkeletonCard cantidad={4} tipo="metrica" />
+          <SkeletonCard cantidad={4} tipo="metrica" claseAdicional="!p-4" />
         </div>
       ) : (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6 animate-fade-in">
@@ -380,7 +380,7 @@ const Mantenimientos = () => {
                 <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                   <tr>
                     <th scope="col" className="px-6 py-3.5">ID Mantenimiento</th>
-                    <th scope="col" className="px-6 py-3.5">Activo (id_activo)</th>
+                    <th scope="col" className="px-6 py-3.5">Activo</th>
                     <th scope="col" className="px-6 py-3.5">Fecha Programada</th>
                     <th scope="col" className="px-6 py-3.5">Fecha de Creación</th>
                     <th scope="col" className="px-6 py-3.5">Vigencia</th>

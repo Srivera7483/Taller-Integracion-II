@@ -195,7 +195,7 @@ export class IncidenciasService {
           AND (${idTecnico}::uuid IS NULL OR orden_actual."id_tecnico" = ${idTecnico}::uuid)
           AND (${idReportante}::uuid IS NULL OR i."id_reportante" = ${idReportante}::uuid)
           AND (${prioridad}::text IS NULL OR i."prioridad"::text = ${prioridad}::text)
-        ORDER BY i."fecha_creacion" DESC
+        ORDER BY i."fecha_creacion" DESC, i."id_incidencia" DESC
         LIMIT ${limite} OFFSET ${offset}
       `,
     );
@@ -554,6 +554,7 @@ export class IncidenciasService {
     // Emisión en tiempo real vía WebSocket y Broker RabbitMQ (TAL-185 / TAL-11)
     const idEdificio = await this.obtenerEdificioDeActivo(
       resultado.incidencia.id_activo,
+      authHeader,
     );
     const nuevoEstado =
       resultado.incidencia.estado?.nombre_estado || 'DESCONOCIDO';
@@ -823,7 +824,10 @@ export class IncidenciasService {
     );
 
     // Emisión en tiempo real vía WebSocket y Broker RabbitMQ (TAL-185 / TAL-11)
-    const idEdificio = await this.obtenerEdificioDeActivo(resultado.id_activo);
+    const idEdificio = await this.obtenerEdificioDeActivo(
+      resultado.id_activo,
+      authHeader,
+    );
 
     const payloadWs: IncidenciaActualizadaPayload = {
       id_incidencia: idIncidencia,
@@ -866,7 +870,11 @@ export class IncidenciasService {
     return resultado.historial;
   }
 
-  async clasificarPrioridad(idIncidencia: string, prioridadRaw: string) {
+  async clasificarPrioridad(
+    idIncidencia: string,
+    prioridadRaw: string,
+    authHeader?: string,
+  ) {
     const normalizada = (prioridadRaw || '').trim().toLowerCase();
     const mapPrioridad: Record<string, string> = {
       baja: 'baja',
@@ -898,9 +906,12 @@ export class IncidenciasService {
     });
 
     const apiIncidencia = this.toApiIncidencia(actualizada);
+    const idEdificio =
+      this.incidenciasGateway || this.rabbitmqProducer
+        ? await this.obtenerEdificioDeActivo(apiIncidencia.id_activo, authHeader)
+        : null;
 
     if (this.incidenciasGateway) {
-      const idEdificio = await this.obtenerEdificioDeActivo(apiIncidencia.id_activo);
       this.incidenciasGateway.emitirIncidenciaActualizada(
         {
           id_incidencia: idIncidencia,
@@ -921,7 +932,6 @@ export class IncidenciasService {
     }
 
     if (this.rabbitmqProducer) {
-      const idEdificio = await this.obtenerEdificioDeActivo(apiIncidencia.id_activo);
       this.rabbitmqProducer
         .emitirIncidenciaActualizada({
           evento: 'INCIDENCIA_ACTUALIZADA',

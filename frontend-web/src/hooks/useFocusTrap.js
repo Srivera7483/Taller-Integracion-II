@@ -56,6 +56,9 @@ export function useFocusTrap(isActive, { onClose, closeOnEscape = true } = {}) {
       if (focusables.length > 0) {
         focusables[0].focus();
       } else if (container) {
+        if (!container.hasAttribute('tabindex')) {
+          container.setAttribute('tabindex', '-1');
+        }
         container.focus();
       }
     });

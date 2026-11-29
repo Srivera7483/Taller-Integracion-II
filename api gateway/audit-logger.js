@@ -453,7 +453,7 @@ class AuditLogger {
             };
         }
 
-        if (payload?.tokenUse && payload.tokenUse !== 'access') {
+        if (payload?.tokenUse !== 'access') {
             return {
                 authorized: false,
                 statusCode: 401,

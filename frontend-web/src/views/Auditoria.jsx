@@ -197,6 +197,7 @@ const Auditoria = () => {
           }
         } else {
           const mensajeError = extraerMensajeErrorAuditoria(resultadoBitacora.reason);
+          setRegistrosAuditoria([]);
           setErrorBitacora(mensajeError);
           if (esRefrescoManual) {
             showToast(mensajeError, 'error');

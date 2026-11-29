@@ -20,6 +20,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from './prisma.service';
@@ -466,6 +467,10 @@ export class ActivosService {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  private permiteFallbackMemoriaEnPruebas(): boolean {
+    return process.env.NODE_ENV === 'test';
+  }
+
   async listarMantenimientos(filtros?: { startDate?: string; endDate?: string; id_activo?: string }) {
     let fechaInicio: Date | undefined;
     let fechaFin: Date | undefined;
@@ -494,9 +499,9 @@ export class ActivosService {
       throw new BadRequestException('La fecha de inicio no puede ser posterior a la fecha de fin.');
     }
 
-    try {
-      if (this.prisma?.mantenimiento) {
-        const where: any = {};
+    if (this.prisma?.mantenimiento) {
+      try {
+        const where: Record<string, any> = {};
         if (filtros?.id_activo) {
           where.id_activo = filtros.id_activo;
         }
@@ -524,39 +529,49 @@ export class ActivosService {
           take: 50,
         });
 
-        if (dbMantenimientos && dbMantenimientos.length > 0) {
-          return {
-            valido: true,
-            mensaje: 'Mantenimientos obtenidos exitosamente desde base de datos',
-            total: dbMantenimientos.length,
-            filtrosAplicados: {
-              startDate: filtros?.startDate || null,
-              endDate: filtros?.endDate || null,
-              id_activo: filtros?.id_activo || null,
-            },
-            datos: dbMantenimientos,
-          };
+        const listaReal = Array.isArray(dbMantenimientos) ? dbMantenimientos : [];
+        return {
+          valido: true,
+          mensaje: 'Mantenimientos obtenidos exitosamente desde base de datos',
+          total: listaReal.length,
+          filtrosAplicados: {
+            startDate: filtros?.startDate || null,
+            endDate: filtros?.endDate || null,
+            id_activo: filtros?.id_activo || null,
+          },
+          datos: listaReal,
+        };
+      } catch {
+        if (!this.permiteFallbackMemoriaEnPruebas()) {
+          throw new ServiceUnavailableException(
+            'Base de datos de mantenimientos no disponible temporalmente.',
+          );
         }
       }
-    } catch {
-      // Fallback transparente a memoria
+    } else if (!this.permiteFallbackMemoriaEnPruebas()) {
+      throw new ServiceUnavailableException(
+        'Base de datos de mantenimientos no disponible temporalmente.',
+      );
     }
 
     let mantenimientos = [...this.mantenimientosEnMemoria];
 
     if (filtros?.id_activo) {
-      mantenimientos = mantenimientos.filter((m) => m.id_activo === filtros.id_activo);
+      mantenimientos = mantenimientos.filter((item) => item.id_activo === filtros.id_activo);
     }
 
     if (fechaInicio) {
-      mantenimientos = mantenimientos.filter((m) => new Date(m.fecha_programada) >= fechaInicio!);
+      mantenimientos = mantenimientos.filter((item) => new Date(item.fecha_programada) >= fechaInicio!);
     }
 
     if (fechaFin) {
-      mantenimientos = mantenimientos.filter((m) => new Date(m.fecha_programada) <= fechaFin!);
+      mantenimientos = mantenimientos.filter((item) => new Date(item.fecha_programada) <= fechaFin!);
     }
 
-    mantenimientos.sort((a, b) => new Date(a.fecha_programada).getTime() - new Date(b.fecha_programada).getTime());
+    mantenimientos.sort(
+      (primero, segundo) =>
+        new Date(primero.fecha_programada).getTime() - new Date(segundo.fecha_programada).getTime(),
+    );
 
     return {
       valido: true,
@@ -580,19 +595,27 @@ export class ActivosService {
     }
 
     let activoExiste: any = null;
-    try {
-      if (this.prisma?.activo) {
+    if (this.prisma?.activo) {
+      try {
         activoExiste = await this.prisma.activo.findUnique({
           where: { id: dto.id_activo },
         });
+      } catch {
+        if (!this.permiteFallbackMemoriaEnPruebas()) {
+          throw new ServiceUnavailableException(
+            'Base de datos de activos no disponible temporalmente.',
+          );
+        }
       }
-    } catch {
-      // Fallback
+    } else if (!this.permiteFallbackMemoriaEnPruebas()) {
+      throw new ServiceUnavailableException(
+        'Base de datos de activos no disponible temporalmente.',
+      );
     }
 
-    if (!activoExiste) {
+    if (!activoExiste && this.permiteFallbackMemoriaEnPruebas()) {
       activoExiste = this.activosEnMemoria.find(
-        (a) => a.id === dto.id_activo || a.codigoQr === dto.id_activo,
+        (activo) => activo.id === dto.id_activo || activo.codigoQr === dto.id_activo,
       );
     }
 
@@ -621,8 +644,8 @@ export class ActivosService {
     );
 
     let mantenimientoDuplicado: any = null;
-    try {
-      if (this.prisma?.mantenimiento?.findFirst) {
+    if (this.prisma?.mantenimiento?.findFirst) {
+      try {
         mantenimientoDuplicado = await this.prisma.mantenimiento.findFirst({
           where: {
             id_activo: idActivoCanonico,
@@ -632,18 +655,22 @@ export class ActivosService {
             },
           },
         });
+      } catch {
+        if (!this.permiteFallbackMemoriaEnPruebas()) {
+          throw new ServiceUnavailableException(
+            'Base de datos de mantenimientos no disponible temporalmente.',
+          );
+        }
       }
-    } catch {
-      // Fallback a validación en memoria si Prisma no está conectado
     }
 
-    if (!mantenimientoDuplicado) {
-      mantenimientoDuplicado = this.mantenimientosEnMemoria.find((m) => {
-        if (m.id_activo !== idActivoCanonico && m.id_activo !== dto.id_activo) {
+    if (!mantenimientoDuplicado && this.permiteFallbackMemoriaEnPruebas()) {
+      mantenimientoDuplicado = this.mantenimientosEnMemoria.find((item) => {
+        if (item.id_activo !== idActivoCanonico && item.id_activo !== dto.id_activo) {
           return false;
         }
-        const f = new Date(m.fecha_programada);
-        return f >= inicioDia && f <= finDia;
+        const fechaItem = new Date(item.fecha_programada);
+        return fechaItem >= inicioDia && fechaItem <= finDia;
       });
     }
 
@@ -654,23 +681,28 @@ export class ActivosService {
     }
 
     let nuevoMantenimiento: any = null;
-    try {
-      if (this.prisma?.mantenimiento) {
+    if (this.prisma?.mantenimiento) {
+      try {
         nuevoMantenimiento = await this.prisma.mantenimiento.create({
           data: {
             id_activo: dto.id_activo,
             fecha_programada: new Date(dto.fecha_programada),
-
-
-
           },
         });
+      } catch {
+        if (!this.permiteFallbackMemoriaEnPruebas()) {
+          throw new ServiceUnavailableException(
+            'No fue posible persistir el mantenimiento en la base de datos.',
+          );
+        }
       }
-    } catch {
-      // Fallback
+    } else if (!this.permiteFallbackMemoriaEnPruebas()) {
+      throw new ServiceUnavailableException(
+        'Base de datos de mantenimientos no disponible temporalmente.',
+      );
     }
 
-    if (!nuevoMantenimiento) {
+    if (!nuevoMantenimiento && this.permiteFallbackMemoriaEnPruebas()) {
       const idGenerado = `mant-${Date.now()}`;
       nuevoMantenimiento = {
         id: idGenerado,

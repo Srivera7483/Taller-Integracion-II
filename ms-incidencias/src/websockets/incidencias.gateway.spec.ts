@@ -197,10 +197,78 @@ describe('IncidenciasGateway', () => {
       expect(spoofClient.join).not.toHaveBeenCalledWith('coordinadores');
 
       const joinAttempt = securedGateway.handleJoinRoom(spoofClient, {
-        rooms: ['coordinadores', 'incidencia_42'],
+        rooms: ['coordinadores', 'incidencia_42', 'sala_arbitraria'],
       });
       expect(joinAttempt.rooms).toEqual(['incidencia_42']);
       expect((joinAttempt as any).denied).toContain('coordinadores');
+      expect((joinAttempt as any).denied).toContain('sala_arbitraria');
+    });
+
+    it('exige tokenUse access, respeta PBAC ante permisos revocados y soporta reauth en caliente', () => {
+      const mockJwtService = {
+        verify: jest.fn((token: string) => {
+          if (token === 'token-sin-use') {
+            return { sub: 'usr-1', rol: 'SUPERVISOR', permissions: ['incidencias:ver'] };
+          }
+          if (token === 'supervisor-sin-permisos') {
+            return { sub: 'usr-2', rol: 'SUPERVISOR', permissions: [], tokenUse: 'access' };
+          }
+          if (token === 'supervisor-renovado') {
+            return {
+              sub: 'usr-2',
+              rol: 'SUPERVISOR',
+              permissions: ['incidencias:ver', 'ordenes:asignar'],
+              tokenUse: 'access',
+            };
+          }
+          throw new Error('invalid token');
+        }),
+      } as any;
+
+      const securedGateway = new IncidenciasGateway(mockJwtService);
+      let middlewareFn: any = null;
+      securedGateway.afterInit({
+        use: (fn: any) => {
+          middlewareFn = fn;
+        },
+      } as any);
+
+      // CA-1: Rechazar token sin tokenUse='access'
+      let errorSinTokenUse: any = null;
+      middlewareFn({ handshake: { auth: { token: 'token-sin-use' } } }, (err?: any) => {
+        errorSinTokenUse = err;
+      });
+      expect(errorSinTokenUse?.data?.code).toBe(4401);
+
+      // CA-2: Usuario con permissions=[] (revocados en BD) no entra a coordinadores ni incidencia_*
+      const revokedClient: any = {
+        id: 'sock-revoked',
+        handshake: {
+          auth: { token: 'supervisor-sin-permisos' },
+          query: { incidencia: '99' },
+        },
+        data: {},
+        join: jest.fn(),
+        disconnect: jest.fn(),
+      };
+      middlewareFn(revokedClient, (err?: any) => {
+        expect(err).toBeUndefined();
+      });
+      securedGateway.handleConnection(revokedClient);
+      expect(revokedClient.join).not.toHaveBeenCalledWith('coordinadores');
+      expect(revokedClient.join).not.toHaveBeenCalledWith('incidencia_99');
+
+      // CA-3: reauth en caliente actualiza claims sin desconectar
+      const resultadoReauth = securedGateway.handleReauth(revokedClient, {
+        token: 'supervisor-renovado',
+      });
+      expect(resultadoReauth).toEqual({ ok: true });
+      const intentoTrasReauth = securedGateway.handleJoinRoom(revokedClient, {
+        rooms: ['coordinadores', 'incidencia_99'],
+      });
+      expect(intentoTrasReauth.rooms).toEqual(
+        expect.arrayContaining(['coordinadores', 'incidencia_99']),
+      );
     });
   });
 });

@@ -158,11 +158,18 @@ export class IncidenciasController {
   async clasificarPrioridad(
     @Param('id_incidencia', ParseUUIDPipe) idIncidencia: string,
     @Body() body: ClasificarPrioridadDto,
+    @Headers('authorization') authHeader?: string,
   ) {
-    return this.incidenciasService.clasificarPrioridad(
-      idIncidencia,
-      body.prioridad,
-    );
+    return authHeader
+      ? this.incidenciasService.clasificarPrioridad(
+          idIncidencia,
+          body.prioridad,
+          authHeader,
+        )
+      : this.incidenciasService.clasificarPrioridad(
+          idIncidencia,
+          body.prioridad,
+        );
   }
 
   /**
@@ -175,11 +182,18 @@ export class IncidenciasController {
   async clasificarPrioridadAlias(
     @Param('id_incidencia', ParseUUIDPipe) idIncidencia: string,
     @Body() body: ClasificarPrioridadDto,
+    @Headers('authorization') authHeader?: string,
   ) {
-    return this.incidenciasService.clasificarPrioridad(
-      idIncidencia,
-      body.prioridad,
-    );
+    return authHeader
+      ? this.incidenciasService.clasificarPrioridad(
+          idIncidencia,
+          body.prioridad,
+          authHeader,
+        )
+      : this.incidenciasService.clasificarPrioridad(
+          idIncidencia,
+          body.prioridad,
+        );
   }
 
   @Patch(':id_incidencia/resolver')

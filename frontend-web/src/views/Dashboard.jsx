@@ -25,6 +25,9 @@ import {
 import api from '../services/api';
 import { getUsuarioActual, hasPermission } from '../services/authService';
 
+const obtenerClaveIncidencia = (incidencia) =>
+  incidencia?.id_incidencia || incidencia?.id || null;
+
 const Dashboard = () => {
   const { showToast } = useToast();
 
@@ -75,13 +78,9 @@ const Dashboard = () => {
     void cargarResumenGlobal();
   }, [cargarResumenGlobal]);
 
-  // LLamada HTTP alineada a la especificación de la tarea TAL-112
   const fetchIncidenciasCallback = useCallback(async (page, limit) => {
     try {
-      // Usar los parámetros page y limit incorporados en TAL-112
-      const response = await api.get(`/incidencias?page=${page}&limit=${limit}`);
-      
-      // Dependiendo de si tu backend devuelve el array directo o paginado tipo { datos: [], total: ... }
+      const response = await api.get(`/incidencias?pagina=${page}&limite=${limit}`);
       const data = response.data.datos || response.data.data || response.data;
       return Array.isArray(data) ? data : [];
     } catch (error) {
@@ -103,7 +102,8 @@ const Dashboard = () => {
     reset: recargarListadoIncidencias,
   } = useInfiniteScroll({
     fetchFunction: fetchIncidenciasCallback,
-    limit: 15, // Límite estipulado en TAL-112
+    limit: 15,
+    getItemKey: obtenerClaveIncidencia,
   });
 
   const [filasRecientesWs, setFilasRecientesWs] = useState({});

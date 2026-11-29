@@ -48,7 +48,11 @@ export class JwtAuthGuard implements CanActivate {
       return true;
     }
 
-    if (context.getType() === 'ws') {
+    // Algunos mocks unitarios HTTP no implementan getType(), por lo que se valida antes de invocarlo.
+    const tipoContexto =
+      typeof context.getType === 'function' ? context.getType() : 'http';
+
+    if (tipoContexto === 'ws') {
       const client = context.switchToWs().getClient<any>();
       if (client?.data?.user?.sub && client?.data?.user?.rol) {
         return true;
@@ -61,22 +65,23 @@ export class JwtAuthGuard implements CanActivate {
 
       try {
         const payload = this.jwtService.verify(wsToken);
-        if (payload?.tokenUse && payload.tokenUse !== 'access') {
+        if (payload?.tokenUse !== 'access') {
           throw new Error('Se requiere un access token');
         }
-        const id = payload.sub || payload.userId;
+        const identificador = payload.sub || payload.userId;
         const rol = payload.rol || payload.role;
-        if (typeof id !== 'string' || !id || typeof rol !== 'string' || !rol) {
+        if (typeof identificador !== 'string' || !identificador || typeof rol !== 'string' || !rol) {
           throw new Error('JWT claims incompletos');
         }
         client.data = client.data || {};
         client.data.user = {
-          sub: id,
+          sub: identificador,
           rol,
-          userId: id,
+          userId: identificador,
           role: rol,
           ...(typeof payload.email === 'string' ? { email: payload.email } : {}),
           permissions: Array.isArray(payload.permissions) ? payload.permissions : [],
+          hasExplicitPermissions: Array.isArray(payload.permissions),
         };
         return true;
       } catch {

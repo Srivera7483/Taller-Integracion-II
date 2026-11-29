@@ -59,7 +59,7 @@ const SelectorTecnicoSesion = () => {
               <FiShield className="w-3.5 h-3.5 text-indigo-600" />
               Simular Perfil Técnico
             </span>
-            <p className="text-[10px] text-gray-400 mt-0.5">
+            <p className="text-[10px] text-gray-600 mt-0.5">
               Prueba cómo cambia el acceso al formulario finalizativo según la asignación:
             </p>
           </div>
@@ -73,7 +73,7 @@ const SelectorTecnicoSesion = () => {
                   tec.nombre === tecnico?.nombre
                     ? 'bg-primary-50 text-primary-950 font-semibold border border-primary-200'
                     : 'text-gray-700 hover:bg-gray-50'
-                } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
+                } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
               >
                 <div className="flex items-center gap-2">
                   <div className="w-6 h-6 rounded bg-gray-100 text-gray-700 flex items-center justify-center font-bold text-[10px]">
@@ -81,7 +81,7 @@ const SelectorTecnicoSesion = () => {
                   </div>
                   <div>
                     <span className="block">{tec.nombre}</span>
-                    <span className="text-[10px] text-gray-400">{tec.especialidad}</span>
+                    <span className="text-[10px] text-gray-600">{tec.especialidad}</span>
                   </div>
                 </div>
                 {tec.nombre === tecnico?.nombre && (

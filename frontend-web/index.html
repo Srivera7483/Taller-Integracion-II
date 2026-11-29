@@ -15,13 +15,21 @@
     <meta name="apple-mobile-web-app-title" content="InfraManager" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
-    <!-- Google Fonts: Inter (sin manejador inline onload para compatibilidad estricta con CSP — TAL-203) -->
+    <!-- Google Fonts: Inter no bloqueante (activado desde main.jsx para compatibilidad estricta con CSP — TAL-203) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
+      id="google-fonts-inter"
       rel="stylesheet"
+      media="print"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
     />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      />
+    </noscript>
   </head>
   <body>
     <div id="root"></div>

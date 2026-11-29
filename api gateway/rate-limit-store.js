@@ -7,6 +7,8 @@ class RateLimitStore {
         const rawMaxKeys = Number(options.maxKeys ?? process.env.RATE_LIMIT_MAX_KEYS ?? 10_000);
         this.maxKeys = Number.isFinite(rawMaxKeys) && rawMaxKeys > 0 ? Math.floor(rawMaxKeys) : 10_000;
         this.counters = new Map();
+        // Agrupa rutas con el mismo groupId para compartir una única cuota por IP (ej. login dual Web/Móvil).
+        this.groupStores = new Map();
         this.cleanupTimer = setInterval(() => this.removeExpiredCounters(), 60_000);
         this.cleanupTimer.unref();
     }
@@ -56,6 +58,20 @@ class RateLimitStore {
     }
 
     child(options) {
+        const groupId = typeof options?.groupId === 'string' && options.groupId.trim()
+            ? options.groupId.trim()
+            : null;
+        if (groupId) {
+            let groupedStore = this.groupStores.get(groupId);
+            if (!groupedStore) {
+                groupedStore = new RateLimitStore({
+                    ...options,
+                    maxKeys: options?.maxKeys ?? this.maxKeys,
+                });
+                this.groupStores.set(groupId, groupedStore);
+            }
+            return groupedStore;
+        }
         return new RateLimitStore({
             ...options,
             maxKeys: options?.maxKeys ?? this.maxKeys,

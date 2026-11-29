@@ -50,15 +50,20 @@ export class ListarIncidenciasQueryDto {
   @Max(50, { message: 'El límite máximo permitido es de 50 registros por petición' })
   limit?: number;
 
+  /**
+   * Sin inicializador `= 1` en clase: con `ValidationPipe({ transform: true })`,
+   * un valor por defecto en `pagina` sobrescribe `undefined` y oculta el alias `page`
+   * cuando el cliente consulta `?page=2`. El respaldo `?? 1` vive en IncidenciasService.listar.
+   */
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'pagina debe ser un número entero' })
   @Min(1, { message: 'pagina debe ser mayor o igual a 1' })
-  pagina?: number = 1;
+  pagina?: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'page debe ser un número entero' })
   @Min(1, { message: 'page debe ser mayor o igual a 1' })
-  page?: number = 1;
+  page?: number;
 }

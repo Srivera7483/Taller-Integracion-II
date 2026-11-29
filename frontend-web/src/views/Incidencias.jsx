@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import StatusBadge from '../components/StatusBadge';
 import StatusFilter from '../components/StatusFilter';
@@ -12,6 +12,10 @@ import {
   aplicarNuevaIncidenciaEnVivo,
 } from '../utils/realtimeIncidencias';
 import {
+  construirSugerenciasIncidencias,
+  normalizarTextoBusqueda,
+} from '../utils/incidenciasAutocompletado';
+import {
   FiSearch,
   FiPlus,
   FiBox,
@@ -21,7 +25,9 @@ import {
   FiCheckCircle,
   FiLock,
   FiExternalLink,
-  FiAlertTriangle
+  FiAlertTriangle,
+  FiX,
+  FiFileText,
 } from 'react-icons/fi';
 import { useToast } from '../context/ToastContext';
 import api from '../services/api';
@@ -36,6 +42,9 @@ const Incidencias = () => {
   const [totalGlobal, setTotalGlobal] = useState(null);
   const [loading, setLoading] = useState(true);
   const [terminoBusqueda, setTerminoBusqueda] = useState('');
+  const [autocompletadoAbierto, setAutocompletadoAbierto] = useState(false);
+  const [indiceSugerenciaActiva, setIndiceSugerenciaActiva] = useState(-1);
+  const contenedorBuscadorRef = useRef(null);
   const [filtroEstado, setFiltroEstado] = useState('Todas');
   const [filtroPrioridad, setFiltroPrioridad] = useState('Todas');
   
@@ -59,8 +68,10 @@ const Incidencias = () => {
     usuarioAutenticado?.id_usuario ||
     usuarioAutenticado?.id ||
     usuarioAutenticado?.userId ||
+    usuarioAutenticado?.sub ||
     null;
   const nombreUsuarioActual = `${usuarioAutenticado?.nombre || ''} ${usuarioAutenticado?.apellido || ''}`.trim();
+  const puedeCrearIncidencias = hasPermission('incidencias:crear');
   const puedeAsignar = hasPermission('ordenes:asignar');
   const puedeExportar = hasPermission('reportes:exportar');
   const puedeResolver = hasPermission('incidencias:resolver');
@@ -92,6 +103,17 @@ const Incidencias = () => {
       idUsuarioActual &&
       idTecnicoOrden &&
       String(idTecnicoOrden).toLowerCase() ===
+        String(idUsuarioActual).toLowerCase()
+    );
+  };
+
+  const esIncidenciaReportadaPorMi = (incidencia) => {
+    const idReportante = incidencia?.id_reportante ?? null;
+
+    return Boolean(
+      idUsuarioActual &&
+      idReportante &&
+      String(idReportante).toLowerCase() ===
         String(idUsuarioActual).toLowerCase()
     );
   };
@@ -213,20 +235,30 @@ const Incidencias = () => {
     return raw;
   };
 
-  // Calcular contadores por los 4 estados oficiales
   const counts = incidencias.reduce(
     (acc, inc) => {
       const estadoStr = getNombreEstado(inc.estado);
       acc[estadoStr] = (acc[estadoStr] || 0) + 1;
       acc['Todas'] = (acc['Todas'] || 0) + 1;
 
-      // Mis Asignadas (Exclusivamente incidencias con orden de trabajo asignada al usuario actual)
+      if (esIncidenciaReportadaPorMi(inc)) {
+        acc['Mis Incidencias'] = (acc['Mis Incidencias'] || 0) + 1;
+      }
+
       if (esIncidenciaAsignadaAMi(inc)) {
         acc['Mis Asignadas'] = (acc['Mis Asignadas'] || 0) + 1;
       }
       return acc;
     },
-    { Todas: 0, 'Mis Asignadas': 0, Reportada: 0, Asignada: 0, Resuelta: 0, Rechazada: 0 }
+    {
+      Todas: 0,
+      'Mis Incidencias': 0,
+      'Mis Asignadas': 0,
+      Reportada: 0,
+      Asignada: 0,
+      Resuelta: 0,
+      Rechazada: 0,
+    }
   );
 
   if (typeof totalGlobal === 'number' && totalGlobal > counts.Todas) {
@@ -234,30 +266,97 @@ const Incidencias = () => {
   }
 
   // Filtrado reactivo en tiempo real
+  const { sugerenciasActivos, sugerenciasTitulos, listaPlana: sugerenciasAutocompletado } = useMemo(
+    () =>
+      construirSugerenciasIncidencias({
+        terminoBusqueda,
+        incidencias,
+        mapaActivos,
+      }),
+    [terminoBusqueda, incidencias, mapaActivos],
+  );
+
+  const mostrarDesplegableSugerencias =
+    autocompletadoAbierto && sugerenciasAutocompletado.length > 0;
+
+  useEffect(() => {
+    const cerrarAlHacerClicFuera = (evento) => {
+      if (
+        contenedorBuscadorRef.current &&
+        !contenedorBuscadorRef.current.contains(evento.target)
+      ) {
+        setAutocompletadoAbierto(false);
+        setIndiceSugerenciaActiva(-1);
+      }
+    };
+
+    document.addEventListener('mousedown', cerrarAlHacerClicFuera);
+    return () => document.removeEventListener('mousedown', cerrarAlHacerClicFuera);
+  }, []);
+
+  const seleccionarSugerencia = (sugerencia) => {
+    setTerminoBusqueda(sugerencia.valorBusqueda);
+    setAutocompletadoAbierto(false);
+    setIndiceSugerenciaActiva(-1);
+  };
+
+  const manejarTecladoBuscador = (evento) => {
+    if (!mostrarDesplegableSugerencias) {
+      if (evento.key === 'Escape' && autocompletadoAbierto) {
+        setAutocompletadoAbierto(false);
+      }
+      return;
+    }
+
+    if (evento.key === 'ArrowDown') {
+      evento.preventDefault();
+      setIndiceSugerenciaActiva((indiceActual) =>
+        indiceActual + 1 >= sugerenciasAutocompletado.length ? 0 : indiceActual + 1,
+      );
+    } else if (evento.key === 'ArrowUp') {
+      evento.preventDefault();
+      setIndiceSugerenciaActiva((indiceActual) =>
+        indiceActual <= 0 ? sugerenciasAutocompletado.length - 1 : indiceActual - 1,
+      );
+    } else if (evento.key === 'Enter' && indiceSugerenciaActiva >= 0) {
+      evento.preventDefault();
+      const sugerenciaElegida = sugerenciasAutocompletado[indiceSugerenciaActiva];
+      if (sugerenciaElegida) {
+        seleccionarSugerencia(sugerenciaElegida);
+      }
+    } else if (evento.key === 'Escape') {
+      evento.preventDefault();
+      setAutocompletadoAbierto(false);
+      setIndiceSugerenciaActiva(-1);
+    }
+  };
+
   const incidenciasFiltradas = incidencias.filter((inc) => {
-    const texto = terminoBusqueda.toLowerCase();
+    const texto = normalizarTextoBusqueda(terminoBusqueda);
     const idActivo = inc.id_activo || '';
     const activoCatalogo = mapaActivos[idActivo];
     const nombreActivo = inc.nombre_activo || activoCatalogo?.nombre || '';
     const codigoQrActivo = inc.codigo_qr_activo || activoCatalogo?.codigoQr || '';
     const nombreTecnico = obtenerNombreTecnicoReal(inc) || '';
     const idInc = inc.id_incidencia || '';
-    
-    const coincideTitulo = inc.titulo?.toLowerCase().includes(texto);
+
+    const coincideTitulo = normalizarTextoBusqueda(inc.titulo).includes(texto);
     const coincideActivo =
-      idActivo.toLowerCase().includes(texto) ||
-      nombreActivo.toLowerCase().includes(texto) ||
-      codigoQrActivo.toLowerCase().includes(texto);
-    const coincideTecnico = nombreTecnico.toLowerCase().includes(texto);
-    const coincideId = idInc.toLowerCase().includes(texto);
-    
-    const matchBusqueda = coincideTitulo || coincideActivo || coincideTecnico || coincideId;
+      normalizarTextoBusqueda(idActivo).includes(texto) ||
+      normalizarTextoBusqueda(nombreActivo).includes(texto) ||
+      normalizarTextoBusqueda(codigoQrActivo).includes(texto);
+    const coincideTecnico = normalizarTextoBusqueda(nombreTecnico).includes(texto);
+    const coincideId = normalizarTextoBusqueda(idInc).includes(texto);
+
+    const matchBusqueda = !texto || coincideTitulo || coincideActivo || coincideTecnico || coincideId;
 
     const incEstado = getNombreEstado(inc.estado);
     let matchEstado = true;
 
     if (filtroEstado === 'Todas') {
       matchEstado = true;
+    } else if (filtroEstado === 'Mis Incidencias') {
+      matchEstado = esIncidenciaReportadaPorMi(inc);
     } else if (filtroEstado === 'Mis Asignadas') {
       matchEstado = esIncidenciaAsignadaAMi(inc);
     } else {
@@ -308,16 +407,130 @@ const Incidencias = () => {
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row justify-between items-stretch md:items-center gap-4">
-        <div className="relative flex-1 max-w-md">
-          <FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" aria-hidden="true" />
+        <div ref={contenedorBuscadorRef} className="relative flex-1 max-w-md">
+          <FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" aria-hidden="true" />
           <input
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={mostrarDesplegableSugerencias}
+            aria-controls="lista-sugerencias-incidencias"
+            aria-activedescendant={
+              mostrarDesplegableSugerencias && indiceSugerenciaActiva >= 0
+                ? `sugerencia-incidencia-${indiceSugerenciaActiva}`
+                : undefined
+            }
             value={terminoBusqueda}
-            onChange={(e) => setTerminoBusqueda(e.target.value)}
+            onFocus={() => setAutocompletadoAbierto(true)}
+            onChange={(evento) => {
+              setTerminoBusqueda(evento.target.value);
+              setAutocompletadoAbierto(true);
+              setIndiceSugerenciaActiva(-1);
+            }}
+            onKeyDown={manejarTecladoBuscador}
             placeholder="Buscar por título, ID o activo..."
             aria-label="Buscar incidencias por título, ID o activo"
-            className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none transition-all text-sm bg-white shadow-2xs"
+            className={`w-full pl-10 ${terminoBusqueda ? 'pr-9' : 'pr-4'} py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none transition-all text-sm bg-white shadow-2xs`}
           />
+          {terminoBusqueda && (
+            <button
+              type="button"
+              onClick={() => {
+                setTerminoBusqueda('');
+                setAutocompletadoAbierto(false);
+                setIndiceSugerenciaActiva(-1);
+              }}
+              aria-label="Limpiar búsqueda de incidencias"
+              title="Limpiar búsqueda"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-500 hover:text-gray-800 hover:bg-gray-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <FiX className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
+
+          {mostrarDesplegableSugerencias && (
+            <ul
+              id="lista-sugerencias-incidencias"
+              role="listbox"
+              aria-label="Sugerencias de activos y títulos de incidencias"
+              className="absolute z-30 mt-1.5 w-full bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden divide-y divide-gray-100 max-h-80 overflow-y-auto"
+            >
+              {sugerenciasActivos.length > 0 && (
+                <li role="presentation" className="py-1.5">
+                  <div className="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-gray-600 bg-gray-50/70">
+                    Activos
+                  </div>
+                  <ul role="group" aria-label="Activos">
+                    {sugerenciasActivos.map((sugerencia, indiceLocal) => {
+                      const esActiva = indiceSugerenciaActiva === indiceLocal;
+                      return (
+                        <li
+                          key={sugerencia.clave}
+                          id={`sugerencia-incidencia-${indiceLocal}`}
+                          role="option"
+                          aria-selected={esActiva}
+                          onMouseDown={(evento) => {
+                            evento.preventDefault();
+                            seleccionarSugerencia(sugerencia);
+                          }}
+                          onMouseEnter={() => setIndiceSugerenciaActiva(indiceLocal)}
+                          className={`px-3 py-2 cursor-pointer flex items-center gap-2.5 text-sm transition-colors ${
+                            esActiva ? 'bg-primary-50 text-primary' : 'text-gray-800 hover:bg-gray-50'
+                          }`}
+                        >
+                          <FiBox className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold truncate">{sugerencia.etiquetaPrincipal}</p>
+                            <p className="text-xs font-mono text-gray-600 truncate">
+                              {sugerencia.etiquetaSecundaria}
+                            </p>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              )}
+
+              {sugerenciasTitulos.length > 0 && (
+                <li role="presentation" className="py-1.5">
+                  <div className="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-gray-600 bg-gray-50/70">
+                    Títulos de incidencias
+                  </div>
+                  <ul role="group" aria-label="Títulos de incidencias">
+                    {sugerenciasTitulos.map((sugerencia, indiceLocal) => {
+                      const indiceGlobal = sugerenciasActivos.length + indiceLocal;
+                      const esActiva = indiceSugerenciaActiva === indiceGlobal;
+                      return (
+                        <li
+                          key={sugerencia.clave}
+                          id={`sugerencia-incidencia-${indiceGlobal}`}
+                          role="option"
+                          aria-selected={esActiva}
+                          onMouseDown={(evento) => {
+                            evento.preventDefault();
+                            seleccionarSugerencia(sugerencia);
+                          }}
+                          onMouseEnter={() => setIndiceSugerenciaActiva(indiceGlobal)}
+                          className={`px-3 py-2 cursor-pointer flex items-center gap-2.5 text-sm transition-colors ${
+                            esActiva ? 'bg-primary-50 text-primary' : 'text-gray-800 hover:bg-gray-50'
+                          }`}
+                        >
+                          <FiFileText className="w-4 h-4 text-gray-500 shrink-0" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium truncate">{sugerencia.etiquetaPrincipal}</p>
+                            <p className="text-xs text-gray-600 truncate">
+                              {sugerencia.etiquetaSecundaria}
+                            </p>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              )}
+            </ul>
+          )}
         </div>
 
         {(puedeAsignar || hasPermission('incidencias:crear')) && (
@@ -348,6 +561,7 @@ const Incidencias = () => {
           <StatusFilter
             options={[
               'Todas',
+              ...(puedeCrearIncidencias ? ['Mis Incidencias'] : []),
               ...(puedeResolver ? ['Mis Asignadas'] : []),
               'Reportada',
               'Asignada',

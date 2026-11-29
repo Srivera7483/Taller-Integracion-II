@@ -2100,6 +2100,10 @@ components:
         url_evidencia:
           type: string
           description: Direccion del archivo en Cloudinary (columna url_cloudinary).
+        url_cloudinary:
+          type: string
+          format: uri
+          description: Alias canonico de la columna url_cloudinary del MER Definitivo.
         fecha_creacion:
           type: string
           format: date-time

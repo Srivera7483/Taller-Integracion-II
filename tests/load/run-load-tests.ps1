@@ -4,7 +4,8 @@ param(
     [string]$RabbitUser = "inframanager",
     [string]$RabbitPass = "inframanager-local",
     [string]$SeedEmail = "",
-    [string]$SeedPassword = ""
+    [string]$SeedPassword = "",
+    [switch]$CleanAfter
 )
 
 $ErrorActionPreference = "Stop"
@@ -109,8 +110,22 @@ $rabbitAfter | Format-Table -AutoSize
 $rabbitAfter | ConvertTo-Json | Out-File -FilePath (Join-Path $ReportsDir "rabbitmq-after.json") -Encoding utf8
 
 Write-Host "`n=== Pruebas de estres TAL-10 finalizadas. Reportes en $ReportsDir ===" -ForegroundColor Green
-Write-Host "Nota: cada corrida inserta incidencias tituladas 'Prueba estres TAL-10 #N'; eliminelas de incidencias_db si la BD no es desechable." -ForegroundColor Yellow
+if ($CleanAfter) {
+    Write-Host "Limpiando incidencias de prueba ('Prueba estres TAL-10%') en incidencias_db..." -ForegroundColor Cyan
+    try {
+        docker exec scgi-incidencias-db psql -U postgres -d incidencias_db -c "DELETE FROM \"INCIDENCIAS\" WHERE titulo LIKE 'Prueba estres TAL-10%';" | Out-Null
+        Write-Host "Limpieza completada en incidencias_db." -ForegroundColor Green
+    } catch {
+        Write-Warning "No se pudo ejecutar la limpieza automatica en incidencias_db: $($_.Exception.Message)"
+    }
+} else {
+    Write-Host "Nota: cada corrida inserta incidencias tituladas 'Prueba estres TAL-10 #N'; ejecute con -CleanAfter para eliminarlas automaticamente." -ForegroundColor Yellow
+}
 if ($concurrenciaExit -ne 0) {
     Write-Host "FALLO: el escenario de concurrencia supero los umbrales (errores 5xx / tasa de error). Codigo: $concurrenciaExit" -ForegroundColor Red
     exit $concurrenciaExit
+}
+if ($rateLimitExit -ne 0) {
+    Write-Host "FALLO: el escenario de Rate Limit devolvio respuestas inesperadas. Codigo: $rateLimitExit" -ForegroundColor Red
+    exit $rateLimitExit
 }

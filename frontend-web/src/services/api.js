@@ -12,6 +12,7 @@ import {
   eliminarAccionOffline,
   limpiarDatosOffline,
 } from './storage/offlineDb.js';
+import { limpiarActivoTrazabilidadSesion } from '../utils/trazabilidadSessionStorage.js';
 
 export const MAX_RETRIES = 3;
 export const RETRY_DELAYS = [1000, 2000, 4000]; // 1s, 2s, 4s de backoff exponencial
@@ -710,6 +711,7 @@ api.interceptors.response.use(
           localStorage.removeItem('refresh_token');
           localStorage.removeItem('usuario');
         }
+        limpiarActivoTrazabilidadSesion();
         void limpiarDatosOffline().catch(() => {});
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new Event('tecnico-cambiado'));

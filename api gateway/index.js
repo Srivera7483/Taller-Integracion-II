@@ -128,7 +128,7 @@ const verifyJWT = (token, jwtSecret) => {
         throw err;
     }
 
-    if (payload?.tokenUse && payload.tokenUse !== 'access') {
+    if (payload?.tokenUse !== 'access') {
         const err = new Error('Tipo de token inválido para WebSocket: se requiere access token');
         err.data = { code: 4401 };
         throw err;
@@ -156,7 +156,8 @@ const ROLES_AUTENTICADOS_INCIDENCIAS = new Set([
 const esUsuarioCoordinador = (user) => {
     if (!user) return false;
     const perms = Array.isArray(user.permissions) ? user.permissions : [];
-    if (perms.length > 0) {
+    // Si el JWT incluye explícitamente el arreglo permissions (incluso vacío tras revocación en BD), PBAC prevalece sobre el rol.
+    if (user.hasExplicitPermissions || perms.length > 0) {
         return (
             perms.includes('COORDINADOR') ||
             perms.includes('ordenes:asignar') ||
@@ -170,7 +171,7 @@ const esUsuarioCoordinador = (user) => {
 const tieneAccesoLecturaIncidencias = (user) => {
     if (!user) return false;
     const perms = Array.isArray(user.permissions) ? user.permissions : [];
-    if (perms.length > 0) {
+    if (user.hasExplicitPermissions || perms.length > 0) {
         return perms.includes('incidencias:ver');
     }
     const rol = normalizarRolSinTildes(user.rol);
@@ -191,8 +192,9 @@ const esSalaAutorizadaPBAC = (roomName, user) => {
     }
 
     if (cleanRoom.startsWith('rol_')) {
-        const targetRol = cleanRoom.slice(4).toUpperCase();
-        return Boolean(user?.rol) && String(user.rol).toUpperCase() === targetRol;
+        const targetRol = normalizarRolSinTildes(cleanRoom.slice(4));
+        const userRol = normalizarRolSinTildes(user?.rol);
+        return Boolean(userRol) && userRol === targetRol;
     }
 
     if (cleanRoom === 'incidencias') {
@@ -274,11 +276,39 @@ const buildGateway = (options = {}) => {
     });
 
     const rawGlobalMax = Number(
-        options.globalRateLimitMax ?? process.env.RATE_LIMIT_GLOBAL_MAX ?? 300
+        options.globalRateLimitMax ?? process.env.RATE_LIMIT_GLOBAL_MAX ?? 200
     );
     const rawGlobalWindowMs = Number(
-        options.globalRateLimitWindowMs ?? process.env.RATE_LIMIT_GLOBAL_WINDOW_MS ?? 15 * 60 * 1000
+        options.globalRateLimitWindowMs ?? process.env.RATE_LIMIT_GLOBAL_WINDOW_MS ?? 60 * 1000
     );
+
+    const gatewayJwtSecret =
+        options.jwtSecret ||
+        process.env.JWT_SECRET ||
+        (process.env.NODE_ENV === 'production' ? '' : 'super_secret_key_change_me');
+
+    const resolveGlobalRateLimitKey = (request) => {
+        const authorizationHeader = request?.headers?.authorization;
+        if (
+            gatewayJwtSecret &&
+            typeof authorizationHeader === 'string' &&
+            /^Bearer\s+/i.test(authorizationHeader)
+        ) {
+            const bearerToken = authorizationHeader.replace(/^Bearer\s+/i, '').trim();
+            if (bearerToken) {
+                try {
+                    const payload = verifyJWT(bearerToken, gatewayJwtSecret);
+                    const subjectId = payload?.sub || payload?.userId;
+                    if (subjectId) {
+                        return `user:${subjectId}`;
+                    }
+                } catch {
+                    // Token inválido o expirado: recurre al límite por IP para evitar evasión con tokens forjados.
+                }
+            }
+        }
+        return `ip:${request.ip}`;
+    };
 
     const buildRateLimitErrorResponse = (request, context) => {
         const retrySecs = Math.max(1, Math.ceil((context?.ttl || 60_000) / 1000));
@@ -294,12 +324,16 @@ const buildGateway = (options = {}) => {
         };
     };
 
-    // TAL-19: Rate Limiting base por IP (con cuotas compartidas para login dual en TAL-126 / TAL-10)
+    // Cuota global en ventana corta por usuario autenticado (o IP si es anónimo), manteniendo el login estricto por IP.
     fastify.register(rateLimit, {
         global: true,
-        max: Number.isFinite(rawGlobalMax) && rawGlobalMax > 0 ? rawGlobalMax : 300,
-        timeWindow: Number.isFinite(rawGlobalWindowMs) && rawGlobalWindowMs > 0 ? rawGlobalWindowMs : 15 * 60 * 1000,
+        max: Number.isFinite(rawGlobalMax) && rawGlobalMax > 0 ? rawGlobalMax : 200,
+        timeWindow: Number.isFinite(rawGlobalWindowMs) && rawGlobalWindowMs > 0 ? rawGlobalWindowMs : 60 * 1000,
+        keyGenerator: resolveGlobalRateLimitKey,
         allowList: (request) => {
+            if (request.method === 'OPTIONS') {
+                return true;
+            }
             const url = request.raw?.url || request.url || '';
             return (
                 url === '/' ||
@@ -410,6 +444,7 @@ const buildGateway = (options = {}) => {
     fastify.register(fastifyCors, {
         origin: true,
         credentials: true,
+        maxAge: 600,
         exposedHeaders: ['Content-Disposition', 'X-Kill-Switch'],
     });
 
@@ -471,10 +506,13 @@ const buildGateway = (options = {}) => {
     });
 
     const authUrl = options.authUrl || process.env.MS_AUTH_URL || 'http://localhost:3001';
-    const sharedLoginRateLimitStore = new RateLimitStore();
-    function SharedLoginStoreAdapter() {
-        return sharedLoginRateLimitStore;
-    }
+    const loginRateLimitConfig = {
+        max: 5,
+        timeWindow: 15 * 60 * 1000,
+        groupId: 'auth-login-dual',
+        keyGenerator: (request) => request.ip,
+        errorResponseBuilder: buildRateLimitErrorResponse,
+    };
 
     fastify.register(proxy, {
         upstream: authUrl,
@@ -483,12 +521,7 @@ const buildGateway = (options = {}) => {
         httpMethods: ['POST'],
         rewritePrefix: '/auth',
         config: {
-            rateLimit: {
-                max: 5,
-                timeWindow: 15 * 60 * 1000,
-                store: SharedLoginStoreAdapter,
-                errorResponseBuilder: buildRateLimitErrorResponse,
-            },
+            rateLimit: loginRateLimitConfig,
         },
         replyOptions: { onError: handleProxyError }
     });
@@ -507,12 +540,7 @@ const buildGateway = (options = {}) => {
         httpMethods: ['POST'],
         rewritePrefix: '/autenticacion',
         config: {
-            rateLimit: {
-                max: 5,
-                timeWindow: 15 * 60 * 1000,
-                store: SharedLoginStoreAdapter,
-                errorResponseBuilder: buildRateLimitErrorResponse,
-            },
+            rateLimit: loginRateLimitConfig,
         },
         replyOptions: { onError: handleProxyError }
     });
@@ -548,6 +576,11 @@ const buildGateway = (options = {}) => {
         },
         transports: ['websocket', 'polling'],
         allowEIO3: true,
+        // Recupera paquetes emitidos durante micro-cortes manteniendo obligatorio el middleware JWT.
+        connectionStateRecovery: {
+            maxDisconnectionDuration: 2 * 60 * 1000,
+            skipMiddlewares: false,
+        },
     });
 
     // 1. Middleware CORS del lado de Socket.io sincronizado con HTTP (rechazo perimetral inmediato)
@@ -562,11 +595,6 @@ const buildGateway = (options = {}) => {
     });
 
     // 2. Middleware de autenticación JWT y extracción de claims PBAC en handshake (TAL-184)
-    const gatewayJwtSecret =
-        options.jwtSecret ||
-        process.env.JWT_SECRET ||
-        (process.env.NODE_ENV === 'production' ? '' : 'super_secret_key_change_me');
-
     io.use((socket, next) => {
         try {
             if (!gatewayJwtSecret) {
@@ -585,6 +613,7 @@ const buildGateway = (options = {}) => {
                 email: payload.email,
                 rol: normalizedRol,
                 permissions: Array.isArray(payload.permissions) ? payload.permissions : [],
+                hasExplicitPermissions: Array.isArray(payload.permissions),
                 userId: payload.userId || payload.sub,
                 tokenUse: payload.tokenUse || 'access',
                 exp: payload.exp,
@@ -605,6 +634,7 @@ const buildGateway = (options = {}) => {
     });
 
     let upstreamSocket = null;
+    let bridgeReauthTimer = null;
     if (options.enableUpstreamSocket) {
         const incidenciasWsUrl = options.incidenciasUrl || process.env.MS_INCIDENCIAS_URL || 'http://localhost:3002';
         const signBridgeJwt = () =>
@@ -631,8 +661,18 @@ const buildGateway = (options = {}) => {
                 const bridgeToken = signBridgeJwt();
                 cb(bridgeToken ? { token: bridgeToken, bearer: `Bearer ${bridgeToken}` } : {});
             },
-            query: { rol: 'COORDINADOR', userId: 'api-gateway-bridge' },
         });
+
+        // Renueva el JWT del puente antes de los 15 minutos sin interrumpir la conexión hacia ms-incidencias.
+        bridgeReauthTimer = setInterval(() => {
+            if (upstreamSocket?.connected) {
+                const freshBridgeToken = signBridgeJwt();
+                if (freshBridgeToken) {
+                    upstreamSocket.emit('reauth', { token: freshBridgeToken });
+                }
+            }
+        }, 12 * 60 * 1000);
+        bridgeReauthTimer.unref();
 
         const eventosActualizadasRecientes = new Set();
         const emitirIncidenciaActualizadaBridge = (payload) => {
@@ -752,7 +792,7 @@ const buildGateway = (options = {}) => {
                     solicitadas.add(`edificio_${data.id_edificio}`);
                 }
                 if (data.rol) {
-                    const rolSolicitado = String(data.rol).trim().toUpperCase();
+                    const rolSolicitado = normalizarRolSinTildes(data.rol);
                     solicitadas.add(`rol_${rolSolicitado}`);
                     if (ROLES_COORDINADORES.has(rolSolicitado)) {
                         solicitadas.add('coordinadores');
@@ -883,6 +923,7 @@ const buildGateway = (options = {}) => {
                     email: newPayload.email,
                     rol: updatedRol,
                     permissions: Array.isArray(newPayload.permissions) ? newPayload.permissions : [],
+                    hasExplicitPermissions: Array.isArray(newPayload.permissions),
                     userId: newPayload.userId || newPayload.sub,
                     tokenUse: newPayload.tokenUse || 'access',
                     exp: newPayload.exp,
@@ -937,6 +978,10 @@ const buildGateway = (options = {}) => {
     };
 
     fastify.addHook('onClose', async () => {
+        if (bridgeReauthTimer) {
+            clearInterval(bridgeReauthTimer);
+            bridgeReauthTimer = null;
+        }
         if (upstreamSocket) {
             upstreamSocket.removeAllListeners();
             upstreamSocket.disconnect();

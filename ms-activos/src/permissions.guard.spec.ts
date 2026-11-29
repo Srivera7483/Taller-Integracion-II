@@ -22,9 +22,9 @@ describe('PermissionsGuard de activos', () => {
 
   beforeEach(() => {
     reflector = {
-      getAllAndOverride: jest.fn((key: unknown) => {
-        if (key === IS_PUBLIC_KEY) return false;
-        if (key === PERMISSIONS_KEY) return ['activos:gestionar'];
+      getAllAndOverride: jest.fn().mockImplementation((metadataKey: unknown) => {
+        if (metadataKey === IS_PUBLIC_KEY) return false;
+        if (metadataKey === PERMISSIONS_KEY) return ['activos:gestionar'];
         return undefined;
       }),
     };

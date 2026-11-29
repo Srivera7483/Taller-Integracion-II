@@ -171,6 +171,44 @@ describe('SanitizeXssPipe - TAL-140 Sanitización de Entradas (XSS)', () => {
       expect(pipe.transform(null)).toBeNull();
       expect(pipe.transform(undefined)).toBeUndefined();
     });
+
+    it('omite parámetros con metadata custom (ej. @ConnectedSocket) y objetos circulares sin desbordar la pila', () => {
+      const socketSimulado: Record<string, any> = {
+        id: 'socket-123',
+        emit: () => true,
+        on: () => true,
+        join: () => undefined,
+      };
+      socketSimulado.self = socketSimulado;
+
+      const metadataCustom: ArgumentMetadata = { type: 'custom' };
+      expect(pipe.transform(socketSimulado, metadataCustom)).toBe(socketSimulado);
+      expect(pipe.transform(socketSimulado)).toBe(socketSimulado);
+
+      const objetoCircular: Record<string, any> = {
+        descripcion: 'Falla <script>alert(1)</script>',
+      };
+      objetoCircular.referencia = objetoCircular;
+
+      const resultadoCircular = pipe.transform(objetoCircular);
+      expect(resultadoCircular.descripcion).toBe('Falla alert(1)');
+      expect(resultadoCircular.referencia).toBe(objetoCircular);
+    });
+
+    it('preserva el prototipo de instancias DTO al sanitizar sus campos', () => {
+      class EjemploDto {
+        titulo = '';
+        descripcion = '';
+      }
+
+      const instancia = new EjemploDto();
+      instancia.titulo = 'Falla <script>alert(1)</script>';
+      instancia.descripcion = 'Texto seguro';
+
+      const resultado = pipe.transform(instancia, { type: 'body' });
+      expect(resultado).toBeInstanceOf(EjemploDto);
+      expect(resultado.titulo).toBe('Falla alert(1)');
+    });
   });
 });
 

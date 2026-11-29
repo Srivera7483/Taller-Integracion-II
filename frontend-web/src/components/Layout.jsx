@@ -5,6 +5,7 @@ import Header from './Header';
 import CriticalAlertBanner from './CriticalAlertBanner';
 import FabNuevaIncidencia from './FabNuevaIncidencia';
 import ErrorBoundary from './ErrorBoundary';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { haCompletadoRecorrido } from '../utils/userTourStorage';
 import { useColaSincronizacion } from '../hooks/useColaSincronizacion';
 import { cerrarSesion, getUsuarioActual, hasPermission } from '../services/authService';
@@ -102,6 +103,12 @@ const Layout = () => {
     navigate('/login', { replace: true });
   };
 
+  // Trampa de foco en el menú lateral móvil cuando se abre de forma independiente del tour guiado.
+  const sidebarMovilRef = useFocusTrap(Boolean(isMobileMenuOpen && !estaAbiertoTour), {
+    onClose: () => setIsMobileMenuOpen(false),
+    closeOnEscape: true,
+  });
+
   // TAL-204: Cerrar menú móvil con tecla Escape
   useEffect(() => {
     if (!isMobileMenuOpen) return undefined;
@@ -154,7 +161,9 @@ const Layout = () => {
 
       {/* Sidebar */}
       <aside
+        ref={sidebarMovilRef}
         id="sidebar-navegacion"
+        tabIndex={-1}
         aria-label="Menú lateral de navegación"
         className={`
           fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-gray-200 flex flex-col flex-shrink-0 transform transition-transform duration-300 ease-in-out lg:static lg:translate-x-0
@@ -244,6 +253,7 @@ const Layout = () => {
             type="button"
             onClick={() => {
               setIsMobileMenuOpen(false);
+              setEstaAbiertoTour(false);
               setEstaAbiertoModalCola(true);
             }}
             data-tour="cola-sincronizacion"
@@ -306,6 +316,7 @@ const Layout = () => {
             type="button"
             onClick={() => {
               setIsMobileMenuOpen(false);
+              setEstaAbiertoModalCola(false);
               setClaveReinicioTour((previo) => previo + 1);
               setEstaAbiertoTour(true);
             }}
@@ -343,6 +354,7 @@ const Layout = () => {
           <button
             type="button"
             onClick={() => {
+              setEstaAbiertoModalCola(false);
               setClaveReinicioTour((previo) => previo + 1);
               setEstaAbiertoTour(true);
             }}
@@ -358,7 +370,10 @@ const Layout = () => {
           {/* Acceso a la Cola de Sincronización con Badge Numérico en Header (TAL-198 Criterio 1) */}
           <button
             type="button"
-            onClick={() => setEstaAbiertoModalCola(true)}
+            onClick={() => {
+              setEstaAbiertoTour(false);
+              setEstaAbiertoModalCola(true);
+            }}
             data-testid="boton-cola-sincronizacion-header"
             className="relative p-2 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             title={`Cola de sincronización: ${cantidadPendientes} ${cantidadPendientes === 1 ? 'pendiente' : 'pendientes'}`}

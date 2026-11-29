@@ -1,6 +1,7 @@
 import api from './api.js';
 import axios from 'axios';
 import { limpiarDatosOffline } from './storage/offlineDb.js';
+import { limpiarActivoTrazabilidadSesion } from '../utils/trazabilidadSessionStorage.js';
 
 /**
  * Servicio de gestión de autenticación, almacenamiento de tokens y control de sesión.
@@ -113,6 +114,7 @@ export const limpiarSesion = () => {
   localStorage.removeItem('refreshToken');
   localStorage.removeItem('refresh_token');
   localStorage.removeItem('usuario');
+  limpiarActivoTrazabilidadSesion();
 
   const limpiezaPromise = limpiarDatosOffline().catch(() => false);
 

@@ -803,6 +803,31 @@ test('TAL-184 (CA-1): Rechaza conexiones WebSocket anónimas, con firma inválid
     // 4. Refresh token intentando abrir WebSocket
     const refreshTok = signTestWsToken({ tokenUse: 'refresh' });
     await assertRejected4401({ auth: { token: refreshTok } });
+    // 5. Token sin claim tokenUse explícito
+    const tokenSinTipo = jwt.sign(
+        { sub: 'usr-sin-tipo', rol: 'REPORTANTE', permissions: ['incidencias:ver'] },
+        TEST_WS_JWT_SECRET,
+        { algorithm: 'HS256', expiresIn: '5m' }
+    );
+    await assertRejected4401({ auth: { token: tokenSinTipo } });
+    // 6. Prefijo bearer en minúsculas (RFC 6750) debe aceptarse
+    const tokenValido = signTestWsToken({ sub: 'usr-bearer-lower', rol: 'TECNICO' });
+    await new Promise((resolve, reject) => {
+        const clienteBearer = createSocketClient(`http://127.0.0.1:${port}`, {
+            auth: { token: `bearer ${tokenValido}` },
+            transports: ['websocket'],
+            reconnection: false,
+            extraHeaders: { origin: 'http://localhost:5173' },
+        });
+        clienteBearer.on('connect_error', (errorConexion) => {
+            clienteBearer.close();
+            reject(errorConexion);
+        });
+        clienteBearer.on('connect', () => {
+            clienteBearer.close();
+            resolve();
+        });
+    });
 });
 
 test('TAL-184 (CA-2): Asigna salas usando únicamente claims del JWT e impide spoofing de rol o sala coordinadores', async (t) => {
@@ -860,6 +885,65 @@ test('TAL-184 (CA-2): Asigna salas usando únicamente claims del JWT e impide sp
     assert.equal(serverSocket.rooms.has('coordinadores'), false);
 
     client.disconnect();
+
+    // PBAC estricto: rol con permisos revocados (permissions: []) no debe ingresar a coordinadores ni incidencias
+    const supervisorSinPermisos = createSocketClient(`http://127.0.0.1:${port}`, {
+        auth: {
+            token: signTestWsToken({
+                sub: 'usr-revocado-1',
+                rol: 'SUPERVISOR',
+                permissions: [],
+            }),
+        },
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { origin: 'http://localhost:5173' },
+    });
+
+    await new Promise((resolve, reject) => {
+        supervisorSinPermisos.on('connect_error', reject);
+        supervisorSinPermisos.on('connect', resolve);
+    });
+
+    const socketRevocado = app.io.sockets.sockets.get(supervisorSinPermisos.id);
+    assert.equal(socketRevocado.rooms.has('coordinadores'), false);
+    assert.equal(socketRevocado.rooms.has('incidencias'), false);
+
+    const ackRevocado = await new Promise((resolve) => {
+        supervisorSinPermisos.emit(
+            'join_room',
+            { rooms: ['coordinadores', 'incidencias', 'incidencia_55'] },
+            resolve
+        );
+    });
+    assert.deepEqual(ackRevocado.rooms, []);
+    assert.ok(ackRevocado.denied.includes('coordinadores'));
+    assert.ok(ackRevocado.denied.includes('incidencias'));
+    assert.ok(ackRevocado.denied.includes('incidencia_55'));
+    supervisorSinPermisos.disconnect();
+
+    // Normalización de tildes en rol: 'TÉCNICO' debe resolverse igual que 'TECNICO'
+    const tecnicoConTilde = createSocketClient(`http://127.0.0.1:${port}`, {
+        auth: {
+            token: signTestWsToken({
+                sub: 'usr-tec-tilde',
+                rol: 'TÉCNICO',
+                permissions: ['incidencias:ver'],
+            }),
+        },
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { origin: 'http://localhost:5173' },
+    });
+    await new Promise((resolve, reject) => {
+        tecnicoConTilde.on('connect_error', reject);
+        tecnicoConTilde.on('connect', resolve);
+    });
+    const ackTilde = await new Promise((resolve) => {
+        tecnicoConTilde.emit('join_room', { rol: 'TÉCNICO' }, resolve);
+    });
+    assert.ok(ackTilde.rooms.includes('rol_TECNICO'));
+    tecnicoConTilde.disconnect();
 });
 
 test('TAL-184 (CA-3): Emite proactivamente token_expirado antes del vencimiento del JWT y limpia temporizadores al desconectar', async (t) => {
@@ -1298,11 +1382,9 @@ test('TAL-178 (CA-2 & CA-3): GET /api/v1/auditoria aplica autorización PBAC (40
     assert.equal(bodyFiltrado.servicios, undefined);
 });
 
-test('TAL-184 (CA-3 Extendido) & TAL-10: reauth en caliente sin pérdida de conexión, desconexión al vencer JWT y cuota compartida en login dual (máx. 5 intentos combinados)', async (t) => {
-    const auth = await startTarget({ service: 'auth-shared' });
+test('TAL-184 (CA-3 Extendido): reauth en caliente conserva socket y recibe eventos sin cortes, y el servidor desconecta sockets vencidos', async (t) => {
     const app = buildGateway({
         ...unavailableServices,
-        authUrl: auth.url,
         jwtSecret: TEST_WS_JWT_SECRET,
         tokenExpiryLeadMs: 900,
         tokenHardExpiryGraceMs: 250,
@@ -1312,40 +1394,10 @@ test('TAL-184 (CA-3 Extendido) & TAL-10: reauth en caliente sin pérdida de cone
 
     t.after(async () => {
         await app.close();
-        auth.server.close();
     });
 
-    // 1. Cuota compartida entre /api/v1/auth/login y /api/v1/autenticacion/inicio-sesion (máximo 5 en total)
-    const ipAtacante = '203.0.113.77';
-    for (let i = 0; i < 3; i += 1) {
-        const r = await app.inject({
-            method: 'POST',
-            url: '/api/v1/auth/login',
-            remoteAddress: ipAtacante,
-            payload: { email: 'test@uct.cl', password: 'bad' },
-        });
-        assert.notEqual(r.statusCode, 429);
-    }
-    for (let i = 0; i < 2; i += 1) {
-        const r = await app.inject({
-            method: 'POST',
-            url: '/api/v1/autenticacion/inicio-sesion',
-            remoteAddress: ipAtacante,
-            payload: { correo: 'test@uct.cl', contrasena: 'bad' },
-        });
-        assert.notEqual(r.statusCode, 429);
-    }
-    const sextoIntento = await app.inject({
-        method: 'POST',
-        url: '/api/v1/autenticacion/inicio-sesion',
-        remoteAddress: ipAtacante,
-        payload: { correo: 'test@uct.cl', contrasena: 'bad' },
-    });
-    assert.equal(sextoIntento.statusCode, 429);
-    assert.ok(sextoIntento.json().mensaje);
-
-    // 2. Socket con reauth en caliente mantiene el mismo socket.id sin desconexión
-    const shortToken = signTestWsToken({ sub: 'usr-reauth' }, { expiresIn: '1s' });
+    // 1. Socket con reauth en caliente mantiene el mismo socket.id y sigue recibiendo eventos sin pérdida
+    const shortToken = signTestWsToken({ sub: 'usr-reauth' }, { expiresIn: '2s' });
     const reauthClient = createSocketClient(`http://127.0.0.1:${port}`, {
         auth: { token: shortToken },
         transports: ['websocket'],
@@ -1363,9 +1415,18 @@ test('TAL-184 (CA-3 Extendido) & TAL-10: reauth en caliente sin pérdida de cone
     });
     assert.equal(reauthAck.ok, true);
     assert.equal(reauthClient.id, originalId);
+
+    const eventoPosterior = await new Promise((resolve) => {
+        reauthClient.once('incidencia_actualizada', resolve);
+        app.io.emitIncidencias('incidencia_actualizada', {
+            id_incidencia: 'inc-reauth-1',
+            nuevo_estado: 'EN_PROCESO',
+        });
+    });
+    assert.equal(eventoPosterior.id_incidencia, 'inc-reauth-1');
     reauthClient.disconnect();
 
-    // 3. Socket que ignora token_expirado es desconectado forzosamente por el servidor al expirar
+    // 2. Socket que ignora token_expirado es desconectado forzosamente por el servidor al expirar
     const zombieToken = signTestWsToken({ sub: 'usr-zombie' }, { expiresIn: '1s' });
     const zombieClient = createSocketClient(`http://127.0.0.1:${port}`, {
         auth: { token: zombieToken },
@@ -1378,4 +1439,265 @@ test('TAL-184 (CA-3 Extendido) & TAL-10: reauth en caliente sin pérdida de cone
         zombieClient.on('disconnect', (reason) => resolve(reason));
     });
     assert.equal(disconnectReason, 'io server disconnect');
+});
+
+test('TAL-10: cuota compartida en login dual (máx. 5 intentos combinados)', async (t) => {
+    const auth = await startTarget({ service: 'auth-shared' });
+    const app = buildGateway({
+        ...unavailableServices,
+        authUrl: auth.url,
+        jwtSecret: TEST_WS_JWT_SECRET,
+    });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+
+    t.after(async () => {
+        await app.close();
+        auth.server.close();
+    });
+
+    const ipAtacante = '203.0.113.77';
+    for (let indice = 0; indice < 3; indice += 1) {
+        const respuesta = await app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/login',
+            remoteAddress: ipAtacante,
+            payload: { email: 'test@uct.cl', password: 'bad' },
+        });
+        assert.notEqual(respuesta.statusCode, 429);
+    }
+    for (let indice = 0; indice < 2; indice += 1) {
+        const respuesta = await app.inject({
+            method: 'POST',
+            url: '/api/v1/autenticacion/inicio-sesion',
+            remoteAddress: ipAtacante,
+            payload: { correo: 'test@uct.cl', contrasena: 'bad' },
+        });
+        assert.notEqual(respuesta.statusCode, 429);
+    }
+    const sextoIntento = await app.inject({
+        method: 'POST',
+        url: '/api/v1/autenticacion/inicio-sesion',
+        remoteAddress: ipAtacante,
+        payload: { correo: 'test@uct.cl', contrasena: 'bad' },
+    });
+    assert.equal(sextoIntento.statusCode, 429);
+    assert.ok(sextoIntento.json().mensaje);
+});
+
+test('TAL-199 (CA-1 y CA-2): Contrato único openapi.yaml alineado 1:1 y flujo móvil extremo a extremo a través del API Gateway', async (t) => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const repoRoot = path.resolve(__dirname, '..');
+
+    // CA-1: Un único openapi.yaml canónico en la raíz, sin copias obsoletas ni rutas inexistentes/descartadas
+    const rootOpenApiPath = path.join(repoRoot, 'openapi.yaml');
+    assert.equal(fs.existsSync(rootOpenApiPath), true);
+    assert.equal(fs.existsSync(path.join(repoRoot, 'docs', 'openapi.yaml')), false);
+    assert.equal(
+        fs.existsSync(path.join(repoRoot, 'frontend-web', 'src', 'services', 'openapi.yaml')),
+        false
+    );
+
+    const openApiContent = fs.readFileSync(rootOpenApiPath, 'utf8');
+    const rutasEsperadas = [
+        '/auth/login:',
+        '/auth/refresh:',
+        '/autenticacion/inicio-sesion:',
+        '/autenticacion/renovar-token:',
+        '/activos/validar-qr:',
+        '/activos/codigo-qr/{codigo_qr}:',
+        '/activos/redireccion-incidencia:',
+        '/activos/{id_activo}/trazabilidad:',
+        '/incidencias/{id_incidencia}/clasificacion:',
+        '/ordenes-trabajo:',
+    ];
+    for (const ruta of rutasEsperadas) {
+        assert.ok(openApiContent.includes(`  ${ruta}`), `openapi.yaml debe declarar ${ruta}`);
+    }
+    const rutasDescartadas = ['/roles:', '/edificios:', '/ubicaciones:', '/categorias:', '/estados-activo:'];
+    for (const ruta of rutasDescartadas) {
+        assert.equal(
+            openApiContent.includes(`  ${ruta}`),
+            false,
+            `openapi.yaml no debe declarar la ruta ajena al MER ${ruta}`
+        );
+    }
+
+    // CA-2: Enrutamiento extremo a extremo del flujo móvil completo vía API Gateway
+    const authTarget = await startTarget({ service: 'ms-auth' });
+    const activosTarget = await startTarget({ service: 'ms-activos' });
+    const incidenciasTarget = await startTarget({ service: 'ms-incidencias' });
+    const app = buildGateway({
+        ...unavailableServices,
+        authUrl: authTarget.url,
+        activosUrl: activosTarget.url,
+        incidenciasUrl: incidenciasTarget.url,
+        jwtSecret: TEST_WS_JWT_SECRET,
+    });
+    t.after(async () => {
+        await app.close();
+        authTarget.server.close();
+        activosTarget.server.close();
+        incidenciasTarget.server.close();
+    });
+
+    const tokenMovil = signTestWsToken({
+        sub: 'usr-movil-1',
+        rol: 'SUPERVISOR',
+        permissions: ['incidencias:crear', 'incidencias:ver', 'evidencias:subir', 'ordenes:asignar'],
+    });
+    const headersAuth = { authorization: `Bearer ${tokenMovil}` };
+
+    const resLogin = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        headers: { 'x-client-type': 'mobile' },
+        remoteAddress: '198.51.100.199',
+        payload: { email: 'movil@uct.cl', password: 'password123' },
+    });
+    assert.equal(resLogin.statusCode, 200);
+    assert.equal(resLogin.json().path, '/auth/login');
+
+    const resRefresh = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/refresh',
+        payload: { refreshToken: 'refresh-mobile-demo' },
+    });
+    assert.equal(resRefresh.statusCode, 200);
+    assert.equal(resRefresh.json().path, '/auth/refresh');
+
+    const resValidarQr = await app.inject({
+        method: 'GET',
+        url: '/api/v1/activos/validar-qr?codigoQr=ACT-2026-0001',
+        headers: headersAuth,
+    });
+    assert.equal(resValidarQr.statusCode, 200);
+    assert.equal(resValidarQr.json().service, 'ms-activos');
+
+    const resCodigoQr = await app.inject({
+        method: 'GET',
+        url: '/api/v1/activos/codigo-qr/ACT-2026-0001',
+        headers: headersAuth,
+    });
+    assert.equal(resCodigoQr.statusCode, 200);
+    assert.equal(resCodigoQr.json().path, '/api/v1/activos/codigo-qr/ACT-2026-0001');
+
+    const resCrearInc = await app.inject({
+        method: 'POST',
+        url: '/api/v1/incidencias',
+        headers: headersAuth,
+        payload: { id_activo: 'c2834b9d-472e-4e44-8d99-52e85e282570', titulo: 'Falla móvil', descripcion: 'Detalle', prioridad: 'alta' },
+    });
+    assert.equal(resCrearInc.statusCode, 200);
+    assert.equal(resCrearInc.json().service, 'ms-incidencias');
+
+    const resEvidencia = await app.inject({
+        method: 'POST',
+        url: '/api/v1/incidencias/c2834b9d-472e-4e44-8d99-52e85e282570/evidencias',
+        headers: headersAuth,
+        payload: { id_tipo_evidencia: 1, url_cloudinary: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg' },
+    });
+    assert.equal(resEvidencia.statusCode, 200);
+    assert.equal(resEvidencia.json().service, 'ms-incidencias');
+
+    const resConsulta = await app.inject({
+        method: 'GET',
+        url: '/api/v1/incidencias?prioridad=ALTA&id_activo=c2834b9d-472e-4e44-8d99-52e85e282570',
+        headers: headersAuth,
+    });
+    assert.equal(resConsulta.statusCode, 200);
+    assert.equal(resConsulta.json().service, 'ms-incidencias');
+
+    const resOrden = await app.inject({
+        method: 'POST',
+        url: '/api/v1/ordenes-trabajo',
+        headers: headersAuth,
+        payload: { id_incidencia: 'c2834b9d-472e-4e44-8d99-52e85e282570', id_tecnico: '11111111-2222-3333-4444-555555555555' },
+    });
+    assert.equal(resOrden.statusCode, 200);
+    assert.equal(resOrden.json().path, '/api/v1/ordenes-trabajo');
+});
+
+test('Rate Limit global aísla cuota por usuario autenticado (JWT sub), excluye preflight OPTIONS y aplica maxAge CORS', async (t) => {
+    const auth = await startTarget({ service: 'ms-auth' });
+    const app = buildGateway({
+        ...unavailableServices,
+        authUrl: auth.url,
+        jwtSecret: TEST_WS_JWT_SECRET,
+        globalRateLimitMax: 2,
+        globalRateLimitWindowMs: 60_000,
+    });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+
+    t.after(async () => {
+        await app.close();
+        auth.server.close();
+    });
+
+    const ipCompartida = '198.51.100.50';
+    const tokenAdmin = signTestWsToken({ sub: 'usuario-admin-1', rol: 'ADMINISTRADOR' });
+    const tokenSupervisor = signTestWsToken({ sub: 'usuario-supervisor-2', rol: 'SUPERVISOR' });
+
+    for (let indice = 0; indice < 4; indice += 1) {
+        const preflight = await app.inject({
+            method: 'OPTIONS',
+            url: '/api/v1/usuarios',
+            remoteAddress: ipCompartida,
+            headers: {
+                origin: 'http://localhost:5173',
+                'access-control-request-method': 'GET',
+                'access-control-request-headers': 'authorization',
+            },
+        });
+        assert.equal(preflight.statusCode, 204);
+        assert.equal(preflight.headers['access-control-max-age'], '600');
+    }
+
+    const primeraAdmin = await app.inject({
+        method: 'GET',
+        url: '/api/v1/usuarios',
+        remoteAddress: ipCompartida,
+        headers: { authorization: `Bearer ${tokenAdmin}` },
+    });
+    const segundaAdmin = await app.inject({
+        method: 'GET',
+        url: '/api/v1/usuarios',
+        remoteAddress: ipCompartida,
+        headers: { authorization: `Bearer ${tokenAdmin}` },
+    });
+    const terceraAdminBloqueada = await app.inject({
+        method: 'GET',
+        url: '/api/v1/usuarios',
+        remoteAddress: ipCompartida,
+        headers: { authorization: `Bearer ${tokenAdmin}` },
+    });
+
+    assert.equal(primeraAdmin.statusCode, 200);
+    assert.equal(segundaAdmin.statusCode, 200);
+    assert.equal(terceraAdminBloqueada.statusCode, 429);
+
+    const peticionSupervisorMismaIp = await app.inject({
+        method: 'GET',
+        url: '/api/v1/usuarios',
+        remoteAddress: ipCompartida,
+        headers: { authorization: `Bearer ${tokenSupervisor}` },
+    });
+    assert.equal(peticionSupervisorMismaIp.statusCode, 200);
+
+    for (let indice = 0; indice < 2; indice += 1) {
+        const peticionTokenForjado = await app.inject({
+            method: 'GET',
+            url: '/api/v1/usuarios',
+            remoteAddress: ipCompartida,
+            headers: { authorization: `Bearer token-invalido-${indice}` },
+        });
+        assert.equal(peticionTokenForjado.statusCode, 200);
+    }
+    const terceraForjadaBloqueada = await app.inject({
+        method: 'GET',
+        url: '/api/v1/usuarios',
+        remoteAddress: ipCompartida,
+        headers: { authorization: 'Bearer token-invalido-tercero' },
+    });
+    assert.equal(terceraForjadaBloqueada.statusCode, 429);
 });

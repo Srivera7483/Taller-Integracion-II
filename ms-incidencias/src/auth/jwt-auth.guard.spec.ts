@@ -1,5 +1,6 @@
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { WsException } from '@nestjs/websockets';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
 describe('JwtAuthGuard', () => {
@@ -73,5 +74,56 @@ describe('JwtAuthGuard', () => {
       role: 'TECNICO',
       email: 'tecnico@uct.cl',
     }));
+  });
+
+  it('valida contexto WebSocket con token access válido e inyecta client.data.user', () => {
+    const clienteSocket: any = {
+      handshake: { auth: { token: 'bearer token-ws-valido' } },
+      data: {},
+    };
+    const contextoWs = {
+      getType: () => 'ws',
+      switchToWs: () => ({
+        getClient: () => clienteSocket,
+      }),
+    } as unknown as ExecutionContext;
+
+    (jwtService.verify as jest.Mock).mockReturnValue({
+      sub: 'usr-ws-1',
+      rol: 'SUPERVISOR',
+      email: 'supervisor@uct.cl',
+      permissions: ['incidencias:ver', 'ordenes:asignar'],
+      tokenUse: 'access',
+    });
+
+    expect(guard.canActivate(contextoWs)).toBe(true);
+    expect(clienteSocket.data.user).toEqual(
+      expect.objectContaining({
+        sub: 'usr-ws-1',
+        rol: 'SUPERVISOR',
+        permissions: ['incidencias:ver', 'ordenes:asignar'],
+      }),
+    );
+  });
+
+  it('rechaza contexto WebSocket con WsException 4401 si falta tokenUse access', () => {
+    const clienteSocket: any = {
+      handshake: { auth: { token: 'token-sin-token-use' } },
+      data: {},
+    };
+    const contextoWs = {
+      getType: () => 'ws',
+      switchToWs: () => ({
+        getClient: () => clienteSocket,
+      }),
+    } as unknown as ExecutionContext;
+
+    (jwtService.verify as jest.Mock).mockReturnValue({
+      sub: 'usr-ws-2',
+      rol: 'REPORTANTE',
+      permissions: ['incidencias:ver'],
+    });
+
+    expect(() => guard.canActivate(contextoWs)).toThrow(WsException);
   });
 });

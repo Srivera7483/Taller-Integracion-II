@@ -96,34 +96,68 @@ export class IncidenciasGateway
       .toUpperCase();
   }
 
+  private verificarYConstruirUsuario(token: string) {
+    const payload: any = this.jwtService!.verify(token);
+    if (payload?.tokenUse !== 'access') {
+      throw new Error('Se requiere un access token');
+    }
+    const identificador = payload.sub || payload.userId;
+    const rol = this.normalizarRol(payload.rol || payload.role);
+    if (typeof identificador !== 'string' || !identificador || !rol) {
+      throw new Error('Claims del JWT incompletos');
+    }
+    return {
+      sub: identificador,
+      rol,
+      permissions: Array.isArray(payload.permissions) ? payload.permissions : [],
+      hasExplicitPermissions: Array.isArray(payload.permissions),
+    };
+  }
+
   private autenticarSocketConJwt(client: Socket): any | null {
     if (!this.jwtService) {
       return null;
     }
     const token = this.extraerTokenHandshake(client);
     if (!token) {
-      const err: any = new Error('Token de acceso requerido en handshake WebSocket');
-      err.data = { code: 4401 };
-      throw err;
+      const errorAutenticacion: any = new Error('Token de acceso requerido en handshake WebSocket');
+      errorAutenticacion.data = { code: 4401 };
+      throw errorAutenticacion;
     }
     try {
-      const payload: any = this.jwtService.verify(token);
-      if (payload?.tokenUse && payload.tokenUse !== 'access') {
-        throw new Error('Se requiere un access token');
-      }
-      const user = {
-        sub: payload.sub || payload.userId,
-        rol: this.normalizarRol(payload.rol || payload.role),
-        permissions: Array.isArray(payload.permissions) ? payload.permissions : [],
-      };
+      const usuarioVerificado = this.verificarYConstruirUsuario(token);
       client.data = client.data || {};
-      client.data.user = user;
-      return user;
+      client.data.user = usuarioVerificado;
+      return usuarioVerificado;
     } catch {
-      const err: any = new Error('Token JWT inválido o expirado en handshake WebSocket');
-      err.data = { code: 4401 };
-      throw err;
+      const errorAutenticacion: any = new Error('Token JWT inválido o expirado en handshake WebSocket');
+      errorAutenticacion.data = { code: 4401 };
+      throw errorAutenticacion;
     }
+  }
+
+  private esUsuarioCoordinador(usuario: any): boolean {
+    if (!usuario) return false;
+    const permisos: string[] = Array.isArray(usuario.permissions) ? usuario.permissions : [];
+    if (usuario.hasExplicitPermissions || permisos.length > 0) {
+      return (
+        permisos.includes('COORDINADOR') ||
+        permisos.includes('ordenes:asignar') ||
+        permisos.includes('usuarios:gestionar')
+      );
+    }
+    const rol = this.normalizarRol(usuario.rol);
+    return ['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rol);
+  }
+
+  private tieneAccesoLecturaIncidencias(usuario: any): boolean {
+    if (!usuario) return false;
+    const permisos: string[] = Array.isArray(usuario.permissions) ? usuario.permissions : [];
+    if (usuario.hasExplicitPermissions || permisos.length > 0) {
+      return permisos.includes('incidencias:ver');
+    }
+    const rol = this.normalizarRol(usuario.rol);
+    return ['REPORTANTE', 'TECNICO', 'SUPERVISOR', 'COORDINADOR', 'ADMINISTRADOR'].includes(rol);
   }
 
   afterInit(server?: Server) {
@@ -155,15 +189,19 @@ export class IncidenciasGateway
     const query = client.handshake?.query;
 
     if (query?.incidencia) {
-      const room = `incidencia_${query.incidencia}`;
-      client.join(room);
-      this.logger.log(`[WS] Cliente ${client.id} auto-unido a sala ${room}`);
+      const salaIncidencia = `incidencia_${query.incidencia}`;
+      if (this.esSalaPermitida(salaIncidencia, client)) {
+        client.join(salaIncidencia);
+        this.logger.log(`[WS] Cliente ${client.id} auto-unido a sala ${salaIncidencia}`);
+      }
     }
 
     if (query?.edificio) {
-      const room = `edificio_${query.edificio}`;
-      client.join(room);
-      this.logger.log(`[WS] Cliente ${client.id} auto-unido a sala ${room}`);
+      const salaEdificio = `edificio_${query.edificio}`;
+      if (this.esSalaPermitida(salaEdificio, client)) {
+        client.join(salaEdificio);
+        this.logger.log(`[WS] Cliente ${client.id} auto-unido a sala ${salaEdificio}`);
+      }
     }
 
     const rolConfiable = this.jwtService
@@ -171,9 +209,12 @@ export class IncidenciasGateway
       : verifiedUser?.rol || (query?.rol ? this.normalizarRol(String(query.rol)) : '');
 
     if (rolConfiable) {
-      const roomRol = `rol_${rolConfiable}`;
-      client.join(roomRol);
-      if (['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolConfiable)) {
+      const salaRol = `rol_${rolConfiable}`;
+      client.join(salaRol);
+      const debeUnirseACoordinadores = this.jwtService
+        ? this.esUsuarioCoordinador(verifiedUser)
+        : ['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolConfiable);
+      if (debeUnirseACoordinadores) {
         client.join('coordinadores');
         this.logger.log(
           `[WS] Cliente ${client.id} auto-unido a sala coordinadores`,
@@ -207,21 +248,61 @@ export class IncidenciasGateway
 
   private esSalaPermitida(roomName: string, client: Socket): boolean {
     if (!this.jwtService) return true;
-    const user = client?.data?.user;
-    if (!user) return false;
-    const rol = this.normalizarRol(user.rol);
-    const perms: string[] = Array.isArray(user.permissions) ? user.permissions : [];
-    const esCoord =
-      ['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rol) ||
-      perms.includes('ordenes:asignar') ||
-      perms.includes('usuarios:gestionar');
+    const usuario = client?.data?.user;
+    if (!usuario) return false;
+    const salaLimpia = String(roomName || '').trim();
+    if (!salaLimpia) return false;
 
-    if (roomName === 'coordinadores') return esCoord;
-    if (roomName.startsWith('rol_')) {
-      const targetRol = this.normalizarRol(roomName.slice(4));
-      return esCoord || (Boolean(rol) && rol === targetRol);
+    const rol = this.normalizarRol(usuario.rol);
+    const esCoord = this.esUsuarioCoordinador(usuario);
+
+    if (salaLimpia === 'coordinadores') return esCoord;
+    if (salaLimpia.startsWith('rol_')) {
+      const rolDestino = this.normalizarRol(salaLimpia.slice(4));
+      return esCoord || (Boolean(rol) && rol === rolDestino);
     }
-    return true;
+    if (salaLimpia === 'incidencias') {
+      return this.tieneAccesoLecturaIncidencias(usuario);
+    }
+    if (salaLimpia.startsWith('incidencia_') || salaLimpia.startsWith('edificio_')) {
+      const sufijo = salaLimpia.slice(salaLimpia.indexOf('_') + 1).trim();
+      return Boolean(sufijo) && this.tieneAccesoLecturaIncidencias(usuario);
+    }
+    return false;
+  }
+
+  @SubscribeMessage('reauth')
+  handleReauth(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: string | { token?: string },
+  ) {
+    if (!this.jwtService) {
+      return { ok: true };
+    }
+    const tokenCrudo =
+      typeof data === 'string'
+        ? data.trim()
+        : typeof data?.token === 'string'
+          ? data.token.trim()
+          : '';
+    const tokenLimpio = /^Bearer\s+/i.test(tokenCrudo)
+      ? tokenCrudo.replace(/^Bearer\s+/i, '').trim()
+      : tokenCrudo;
+
+    if (!tokenLimpio) {
+      client.disconnect?.(true);
+      return { ok: false, code: 4401, message: 'Token de acceso requerido' };
+    }
+
+    try {
+      const usuarioActualizado = this.verificarYConstruirUsuario(tokenLimpio);
+      client.data = client.data || {};
+      client.data.user = usuarioActualizado;
+      return { ok: true };
+    } catch {
+      client.disconnect?.(true);
+      return { ok: false, code: 4401, message: 'Token JWT inválido o expirado' };
+    }
   }
 
   @SubscribeMessage('join_room')
