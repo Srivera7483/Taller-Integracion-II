@@ -797,7 +797,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
         {/* Campo: Adjuntar Evidencias Fotográficas (hasta 5 fotos) */}
         <div>
           <span className="block text-sm font-medium text-gray-700 mb-1.5">
-            Evidencias Fotográficas o Archivos de Registro <span className="text-xs text-gray-600 font-normal">(Opcional — Máx. {MAX_EVIDENCIAS} fotos, 5MB c/u)</span>
+            Evidencias Fotográficas <span className="text-xs text-gray-600 font-normal">(Opcional — Máx. {MAX_EVIDENCIAS} fotos, 5MB c/u)</span>
           </span>
 
           <ImageUploader
