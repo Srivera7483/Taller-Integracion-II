@@ -8,6 +8,7 @@ import {
   FiAlertTriangle,
   FiEye,
   FiEyeOff,
+  FiRefreshCw,
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
 import SkeletonTable from '../components/SkeletonTable';
@@ -25,6 +26,14 @@ import { formatearFechaChile } from '../utils/fechaChile';
 
 const ROLES_SISTEMA = ['ADMINISTRADOR', 'SUPERVISOR', 'TECNICO', 'REPORTANTE'];
 const SEGUNDOS_CONFIRMACION_BAJA = 5;
+const REGEX_CORREO_UCT = /^[^\s@]+@uct\.cl$/i;
+
+const normalizarTexto = (valor) =>
+  String(valor || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
 
 const getNombreUsuario = (usr) =>
   `${usr?.nombre || ''} ${usr?.apellido || ''}`.trim() || 'Usuario';
@@ -74,6 +83,9 @@ const Usuarios = () => {
     setMostrarConfirmarContrasena(false);
   }, [creando]);
 
+  const correoInvalidoUct =
+    nuevoUsuario.email.trim().length > 0 && !REGEX_CORREO_UCT.test(nuevoUsuario.email.trim());
+
   const contrasenasNoCoinciden =
     confirmarContrasena.length > 0 && confirmarContrasena !== nuevoUsuario.password;
   const contrasenasCoinciden =
@@ -121,13 +133,24 @@ const Usuarios = () => {
 
   const fetchUsuariosCallback = useCallback(async (page, limit) => {
     try {
-      const data = await fetchUsuarios({ page, limit });
+      const data = await fetchUsuarios({
+        page,
+        limit,
+        rol: filtroRol !== 'Todos' ? filtroRol : undefined,
+      });
       return data;
     } catch (error) {
-      showToast('Error al conectar con el servicio de usuarios', 'error');
+      showToast(
+        error?.response?.data?.message ||
+          error?.response?.data?.mensaje ||
+          'Error al conectar con el servicio de usuarios',
+        'error',
+      );
       throw error;
     }
-  }, [showToast]);
+  }, [filtroRol, showToast]);
+
+  const obtenerClaveUsuario = useCallback((usr) => usr?.id_usuario || usr?.id || usr?.rut_o_id, []);
 
   const {
     items: usuarios,
@@ -135,13 +158,16 @@ const Usuarios = () => {
     loading,
     loadingMore,
     hasMore,
+    error: errorCargaUsuarios,
     containerRef,
     sentinelRef,
     sentinelIndex,
     handleContainerScroll,
+    reset: recargarUsuarios,
   } = useInfiniteScroll({
     fetchFunction: fetchUsuariosCallback,
     limit: 15,
+    getItemKey: obtenerClaveUsuario,
   });
 
   const getRoleBadgeClass = (rol) => {
@@ -159,21 +185,21 @@ const Usuarios = () => {
   };
 
   const usuariosFiltrados = useMemo(() => {
-    const txt = terminoBusqueda.trim().toLowerCase();
+    const txt = normalizarTexto(terminoBusqueda);
     return usuarios.filter((usr) => {
-      const rolUsr = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
+      const rolUsr = getRolUsuario(usr);
       if (filtroRol !== 'Todos' && rolUsr !== filtroRol) {
         return false;
       }
       if (!txt) return true;
-      const nombreCompleto = `${usr.nombre || ''} ${usr.apellido || ''}`.toLowerCase();
-      const correo = (usr.correo || usr.email || '').toLowerCase();
-      const rut = (usr.rut_o_id || '').toLowerCase();
+      const nombreCompleto = normalizarTexto(getNombreUsuario(usr));
+      const correo = normalizarTexto(getCorreoUsuario(usr));
+      const rut = normalizarTexto(usr.rut_o_id);
       return (
         nombreCompleto.includes(txt) ||
         correo.includes(txt) ||
         rut.includes(txt) ||
-        rolUsr.toLowerCase().includes(txt)
+        normalizarTexto(rolUsr).includes(txt)
       );
     });
   }, [usuarios, terminoBusqueda, filtroRol]);
@@ -255,6 +281,11 @@ const Usuarios = () => {
       return;
     }
 
+    if (!REGEX_CORREO_UCT.test(nuevoUsuario.email.trim())) {
+      showToast('Solo se permiten correos institucionales terminados en @uct.cl.', 'error');
+      return;
+    }
+
     if (nuevoUsuario.password !== confirmarContrasena) {
       showToast('Las contraseñas no coinciden. Verifica ambos campos antes de continuar.', 'error');
       return;
@@ -263,8 +294,22 @@ const Usuarios = () => {
     setCreando(true);
     try {
       const creado = await crearUsuarioAdmin(nuevoUsuario);
-      setUsuarios((estadoAnterior) => [creado, ...estadoAnterior]);
-      showToast(`Usuario ${creado.nombre} (${creado.rol}) registrado exitosamente`, 'success');
+      if (filtroRol !== 'Todos' && filtroRol !== creado.rol) {
+        setFiltroRol('Todos');
+      } else {
+        setUsuarios((estadoAnterior) => {
+          const claveNueva = obtenerClaveUsuario(creado);
+          return [
+            creado,
+            ...estadoAnterior.filter((item) => obtenerClaveUsuario(item) !== claveNueva),
+          ];
+        });
+      }
+      if (creado.advertenciaRol) {
+        showToast(creado.advertenciaRol, 'warning');
+      } else {
+        showToast(`Usuario ${creado.nombre} (${creado.rol}) registrado exitosamente`, 'success');
+      }
       setModalCrearAbierto(false);
       setNuevoUsuario({
         rut_o_id: '',
@@ -302,6 +347,16 @@ const Usuarios = () => {
           <span className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-primary-50 text-primary border border-primary-200">
             {usuariosFiltrados.length} de {usuarios.length} usuarios
           </span>
+          <button
+            type="button"
+            onClick={recargarUsuarios}
+            disabled={loading}
+            title="Refrescar lista de usuarios"
+            aria-label="Refrescar lista de usuarios"
+            className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition border border-gray-200 cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <FiRefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </button>
           {puedeGestionar && (
             <button
               type="button"
@@ -325,8 +380,18 @@ const Usuarios = () => {
             onChange={(e) => setTerminoBusqueda(e.target.value)}
             placeholder="Buscar por nombre, correo o RUT..."
             aria-label="Buscar usuarios por nombre, correo o RUT"
-            className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none"
+            className="w-full pl-9 pr-9 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none"
           />
+          {terminoBusqueda && (
+            <button
+              type="button"
+              onClick={() => setTerminoBusqueda('')}
+              aria-label="Limpiar búsqueda de usuarios"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-500 hover:text-gray-800 hover:bg-gray-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <FiX className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <label htmlFor="filtro-rol-usuarios" className="text-xs font-semibold text-gray-700">
@@ -347,6 +412,35 @@ const Usuarios = () => {
           </select>
         </div>
       </div>
+
+      {errorCargaUsuarios && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <FiAlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <h3 className="text-sm font-bold text-red-900">
+                No fue posible cargar el directorio de usuarios
+              </h3>
+              <p className="text-xs text-red-800">
+                {errorCargaUsuarios?.response?.data?.message ||
+                  errorCargaUsuarios?.response?.data?.mensaje ||
+                  'Verifica tu conexión con el servicio de autenticación e intenta nuevamente.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={recargarUsuarios}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold shadow-xs transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
+          >
+            <FiRefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Reintentar</span>
+          </button>
+        </div>
+      )}
 
       <div className="w-full bg-white/95 shadow-sm rounded-xl border border-gray-200 overflow-hidden">
         <div
@@ -761,7 +855,7 @@ const Usuarios = () => {
 
               <div>
                 <label htmlFor="nuevo-usr-email" className="block text-xs font-bold text-gray-700 mb-1">
-                  Correo Institucional *
+                  Correo Institucional (@uct.cl) *
                 </label>
                 <input
                   id="nuevo-usr-email"
@@ -770,8 +864,23 @@ const Usuarios = () => {
                   value={nuevoUsuario.email}
                   onChange={(e) => setNuevoUsuario((p) => ({ ...p, email: e.target.value }))}
                   placeholder="usuario@uct.cl"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
+                  aria-invalid={correoInvalidoUct ? 'true' : undefined}
+                  aria-describedby={correoInvalidoUct ? 'nuevo-usr-email-error' : undefined}
+                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    correoInvalidoUct
+                      ? 'border-red-400 focus:border-red-500'
+                      : 'border-gray-300 focus:border-primary'
+                  }`}
                 />
+                {correoInvalidoUct && (
+                  <p
+                    id="nuevo-usr-email-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-700"
+                  >
+                    Debe ser un correo institucional terminado en @uct.cl.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -900,7 +1009,7 @@ const Usuarios = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={creando || contrasenasNoCoinciden}
+                  disabled={creando || contrasenasNoCoinciden || correoInvalidoUct}
                   className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
                 >
                   {creando ? 'Registrando...' : 'Crear Usuario'}

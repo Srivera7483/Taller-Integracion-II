@@ -55,7 +55,9 @@ export class IncidenciasService {
   private readonly activosUrl =
     process.env.MS_ACTIVOS_URL ?? 'http://localhost:3003';
   private readonly authUrl =
-    process.env.MS_AUTH_URL ?? 'http://localhost:3001';
+    process.env.MS_AUTH_URL ??
+    process.env.AUTH_SERVICE_URL ??
+    'http://localhost:3001';
   private readonly edificioPorActivoCache = new Map<string, string>();
 
   constructor(
@@ -618,20 +620,34 @@ export class IncidenciasService {
     return resultado.incidencia;
   }
 
-  async listarHistorial(id: string) {
+  async listarHistorial(id: string, authHeader?: string) {
     await this.assertIncidenciaExists(id);
-    const historial = await this.prisma.historialEstados.findMany({
-      where: { id_incidencia: id },
-      include: { estado: { select: { id_estado: true, nombre_estado: true } } },
-      orderBy: [{ fecha_creacion: 'asc' }, { id_historial: 'asc' }],
+    const [historial, usuariosPorId] = await Promise.all([
+      this.prisma.historialEstados.findMany({
+        where: { id_incidencia: id },
+        include: { estado: { select: { id_estado: true, nombre_estado: true } } },
+        orderBy: [{ fecha_creacion: 'asc' }, { id_historial: 'asc' }],
+      }),
+      this.resolverUsuarios(authHeader),
+    ]);
+    return historial.map((evento) => {
+      const usuario = evento.id_usuario_cambio
+        ? usuariosPorId.get(evento.id_usuario_cambio)
+        : undefined;
+      const nombreUsuario = usuario
+        ? `${usuario.nombre || ''} ${usuario.apellido || ''}`.trim() ||
+          usuario.email ||
+          null
+        : null;
+      return {
+        id_historial: evento.id_historial,
+        id_incidencia: evento.id_incidencia,
+        estado: evento.estado,
+        id_usuario_cambio: evento.id_usuario_cambio,
+        nombre_usuario: nombreUsuario,
+        fecha_creacion: evento.fecha_creacion,
+      };
     });
-    return historial.map((evento) => ({
-      id_historial: evento.id_historial,
-      id_incidencia: evento.id_incidencia,
-      estado: evento.estado,
-      id_usuario_cambio: evento.id_usuario_cambio,
-      fecha_creacion: evento.fecha_creacion,
-    }));
   }
 
   async listarEvidencias(id: string) {
@@ -1215,7 +1231,8 @@ export class IncidenciasService {
       >;
     },
   ) {
-    const estado = incidencia.historial_estados?.[0]?.estado;
+    const ultimoHistorial = incidencia.historial_estados?.[0] ?? null;
+    const estado = ultimoHistorial?.estado;
     const calculo =
       this.prioridadDinamicaService.calcularPrioridadRelativa(incidencia);
     const ordenActiva = incidencia.ordenes_trabajo?.[0] ?? null;
@@ -1230,6 +1247,8 @@ export class IncidenciasService {
 
     const nombreTecnico = formatearUsuario(idTecnico);
     const nombreReportante = formatearUsuario(incidencia.id_reportante);
+    const idUsuarioUltimoCambio = ultimoHistorial?.id_usuario_cambio ?? null;
+    const nombreUsuarioUltimoCambio = formatearUsuario(idUsuarioUltimoCambio);
     const infoActivo = resolutores?.activosPorId?.get(incidencia.id_activo);
 
     const historialAsignaciones = (incidencia.ordenes_trabajo ?? []).map((ot, index) => ({
@@ -1269,6 +1288,9 @@ export class IncidenciasService {
       titulo: incidencia.titulo,
       descripcion: incidencia.descripcion,
       estado: estado || null,
+      id_usuario_ultimo_cambio: idUsuarioUltimoCambio,
+      nombre_usuario_ultimo_cambio: nombreUsuarioUltimoCambio,
+      fecha_ultimo_cambio: ultimoHistorial?.fecha_creacion ?? null,
       evidencias: incidencia.evidencias?.map((e) => this.toApiEvidencia(e as any)) || [],
       fecha_creacion: incidencia.fecha_creacion,
       prioridad: incidencia.prioridad ?? calculo.prioridad_relativa,
@@ -1467,30 +1489,41 @@ export class IncidenciasService {
       string,
       { nombre: string; apellido?: string; email?: string }
     >();
-    try {
-      if (typeof this.httpService?.get === 'function') {
-        const resp = await firstValueFrom(
-          this.httpService.get(`${this.authUrl}/auth/usuarios?limit=50`, {
-            timeout: 1500,
-            ...(authHeader ? { headers: { Authorization: authHeader } } : {}),
-          }),
-        );
-        const items = resp?.data?.datos || resp?.data;
-        if (Array.isArray(items)) {
-          for (const item of items) {
-            const id = item?.id_usuario || item?.id || item?.userId;
-            if (id) {
-              mapa.set(id, {
-                nombre: item.nombre || 'Usuario',
-                apellido: item.apellido,
-                email: item.email || item.correo,
-              });
-            }
-          }
+    const poblarDesdeRespuesta = (data: any) => {
+      const items = data?.datos || data?.usuarios || data;
+      if (!Array.isArray(items)) return;
+      for (const item of items) {
+        const id = item?.id_usuario || item?.id || item?.userId;
+        if (id) {
+          mapa.set(id, {
+            nombre: item.nombre || 'Usuario',
+            apellido: item.apellido,
+            email: item.email || item.correo,
+          });
         }
       }
-    } catch {
-      // Continúa a consulta de respaldo en BD compartida si ms-auth no responde o restringe por rol
+    };
+
+    if (typeof this.httpService?.get === 'function') {
+      const rutasAuth = [
+        `${this.authUrl}/auth/usuarios/resumen`,
+        `${this.authUrl}/auth/usuarios?limit=50`,
+      ];
+
+      for (const url of rutasAuth) {
+        if (mapa.size > 0) break;
+        try {
+          const resp = await firstValueFrom(
+            this.httpService.get(url, {
+              timeout: 1500,
+              ...(authHeader ? { headers: { Authorization: authHeader } } : {}),
+            }),
+          );
+          poblarDesdeRespuesta(resp?.data);
+        } catch {
+          // Intentar siguiente ruta o fallback SQL si ms-auth restringe o no responde
+        }
+      }
     }
 
     if (
