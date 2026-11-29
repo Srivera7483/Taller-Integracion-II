@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import StatusBadge from '../components/StatusBadge';
 import SkeletonTable from '../components/SkeletonTable';
@@ -8,17 +8,19 @@ import {
   FiPlus,
   FiAlertCircle,
   FiActivity,
-  FiRefreshCw,
   FiCalendar,
   FiEdit2,
   FiTrash2,
   FiX,
   FiBox,
   FiAlertTriangle,
+  FiBarChart2,
+  FiChevronDown,
 } from 'react-icons/fi';
 import api from '../services/api';
 import { useToast } from '../context/ToastContext';
 import { hasPermission } from '../services/authService';
+import { puedeVerEstadisticasActivos } from '../services/estadisticasService';
 import { guardarActivosOffline, obtenerActivosOffline } from '../services/storage/offlineDb';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
@@ -38,18 +40,30 @@ const ESTADOS_ACTIVO = [
   { value: 'DADO_DE_BAJA', label: 'Dado de Baja' },
 ];
 
-const EQUIPOS_BASE = [
-  {
-    id: 'ACT-2026-0001',
-    codigoQr: 'UCT-PRJ-01',
-    nombre: 'Proyector Epson PowerLite',
-    categoria: 'AUDIOVISUAL',
-    modelo: 'L210W',
-    numeroSerie: 'SN-UCT-PRJ-01',
-    ubicacion: 'Edificio C - Sala C101',
-    estado: 'OPERATIVO',
-  },
-];
+const extraerMensajeErrorInventario = (error) => {
+  const codigoEstado = error?.response?.status ?? 0;
+  const cuerpo = error?.response?.data;
+  const mensajeBackend = Array.isArray(cuerpo?.message)
+    ? cuerpo.message.join('; ')
+    : cuerpo?.mensaje || cuerpo?.message || '';
+
+  if (codigoEstado === 401) {
+    return mensajeBackend || 'Tu sesión expiró. Inicia sesión nuevamente para consultar el inventario.';
+  }
+  if (codigoEstado === 403) {
+    return mensajeBackend || 'No cuentas con permisos para consultar el inventario de activos.';
+  }
+  if (codigoEstado === 429) {
+    return mensajeBackend || 'Demasiadas solicitudes. Intenta nuevamente en unos segundos.';
+  }
+  if (codigoEstado === 502 || codigoEstado === 503 || codigoEstado === 504) {
+    return mensajeBackend || 'El servicio de inventario no está disponible temporalmente. Intenta nuevamente.';
+  }
+  if (!error?.response) {
+    return 'No fue posible conectar con el servidor de inventario. Verifica tu conexión e intenta nuevamente.';
+  }
+  return mensajeBackend || 'No fue posible cargar el listado de activos del inventario.';
+};
 
 const normalizarEstado = (estado) => {
   if (!estado) return 'Operativo';
@@ -77,13 +91,17 @@ const Inventario = () => {
   const puedeGestionarActivos = hasPermission('activos:gestionar');
   const puedePlanificarMantenimiento = hasPermission('mantenimientos:crear');
   const puedeReportarFalla = hasPermission('incidencias:crear');
+  const puedeVerEstadisticas = puedeVerEstadisticasActivos();
 
-  const [equipos, setEquipos] = useState(EQUIPOS_BASE);
+  const [equipos, setEquipos] = useState([]);
   const [terminoBusqueda, setTerminoBusqueda] = useState('');
   const [filtroCategoria, setFiltroCategoria] = useState('Todas');
   const [filtroEstado, setFiltroEstado] = useState('Todos');
   const [cargando, setCargando] = useState(true);
+  const [errorCargaEquipos, setErrorCargaEquipos] = useState('');
+  const [usandoCacheOffline, setUsandoCacheOffline] = useState(false);
   const [estadisticasRefreshTick, setEstadisticasRefreshTick] = useState(0);
+  const [mostrarEstadisticasActivos, setMostrarEstadisticasActivos] = useState(false);
 
   const [modalEquipoAbierto, setModalEquipoAbierto] = useState(false);
   const [equipoEditando, setEquipoEditando] = useState(null);
@@ -105,42 +123,86 @@ const Inventario = () => {
     },
   });
 
-  const cargarEquipos = async () => {
+  const cargarEquipos = useCallback(async () => {
     setCargando(true);
+    setErrorCargaEquipos('');
     try {
-      const resp = await api.get('/activos?limit=50');
-      const data = resp.data?.datos || (Array.isArray(resp.data) ? resp.data : []);
-      if (Array.isArray(data) && data.length > 0) {
-        setEquipos(data);
-        if (!resp.fromOfflineCache) {
-          void guardarActivosOffline(data).catch(() => {});
-        }
-      } else {
-        const offlineActivos = await obtenerActivosOffline().catch(() => []);
-        if (offlineActivos.length > 0) {
-          setEquipos(offlineActivos);
-        }
+      const respuesta = await api.get('/activos?limit=50', {
+        skipGlobalErrorHandler: true,
+      });
+      const datosRecibidos =
+        respuesta.data?.datos ||
+        respuesta.data?.data ||
+        (Array.isArray(respuesta.data) ? respuesta.data : []);
+      const listaActivos = Array.isArray(datosRecibidos) ? datosRecibidos : [];
+
+      setEquipos(listaActivos);
+      setUsandoCacheOffline(Boolean(respuesta.fromOfflineCache));
+      if (!respuesta.fromOfflineCache && listaActivos.length > 0) {
+        void guardarActivosOffline(listaActivos).catch(() => {});
       }
-    } catch {
+    } catch (error) {
       const offlineActivos = await obtenerActivosOffline().catch(() => []);
       if (offlineActivos.length > 0) {
         setEquipos(offlineActivos);
+        setUsandoCacheOffline(true);
+        setErrorCargaEquipos('');
       } else {
-        setEquipos(EQUIPOS_BASE);
+        setEquipos([]);
+        setUsandoCacheOffline(false);
+        setErrorCargaEquipos(extraerMensajeErrorInventario(error));
       }
     } finally {
       setCargando(false);
     }
-  };
-
-  useEffect(() => {
-    void cargarEquipos();
   }, []);
 
-  const handleActualizarInventario = () => {
-    setEstadisticasRefreshTick((prev) => prev + 1);
-    void cargarEquipos();
-  };
+  useEffect(() => {
+    let cancelado = false;
+
+    const inicializarInventario = async () => {
+      try {
+        const respuesta = await api.get('/activos?limit=50', {
+          skipGlobalErrorHandler: true,
+        });
+        if (cancelado) return;
+        const datosRecibidos =
+          respuesta.data?.datos ||
+          respuesta.data?.data ||
+          (Array.isArray(respuesta.data) ? respuesta.data : []);
+        const listaActivos = Array.isArray(datosRecibidos) ? datosRecibidos : [];
+
+        setEquipos(listaActivos);
+        setErrorCargaEquipos('');
+        setUsandoCacheOffline(Boolean(respuesta.fromOfflineCache));
+        if (!respuesta.fromOfflineCache && listaActivos.length > 0) {
+          void guardarActivosOffline(listaActivos).catch(() => {});
+        }
+      } catch (error) {
+        if (cancelado) return;
+        const offlineActivos = await obtenerActivosOffline().catch(() => []);
+        if (cancelado) return;
+        if (offlineActivos.length > 0) {
+          setEquipos(offlineActivos);
+          setUsandoCacheOffline(true);
+          setErrorCargaEquipos('');
+        } else {
+          setEquipos([]);
+          setUsandoCacheOffline(false);
+          setErrorCargaEquipos(extraerMensajeErrorInventario(error));
+        }
+      } finally {
+        if (!cancelado) {
+          setCargando(false);
+        }
+      }
+    };
+
+    void inicializarInventario();
+    return () => {
+      cancelado = true;
+    };
+  }, []);
 
   const abrirModalNuevo = () => {
     setEquipoEditando(null);
@@ -294,22 +356,10 @@ const Inventario = () => {
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleActualizarInventario}
-              disabled={cargando}
-              aria-label="Actualizar inventario"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors font-medium text-xs disabled:opacity-50 cursor-pointer"
-              title="Actualizar listado de inventario"
-            >
-              <FiRefreshCw className={`w-3.5 h-3.5 ${cargando ? 'animate-spin text-primary' : ''}`} aria-hidden="true" />
-              <span>{cargando ? 'Cargando...' : 'Actualizar'}</span>
-            </button>
-
             {puedePlanificarMantenimiento && (
               <Link
                 to="/mantenimientos/planificar"
-                className="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 transition-colors font-semibold text-xs shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                className="btn-hover-emerald inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 font-semibold text-xs shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
                 title="Agendar nuevo mantenimiento preventivo"
               >
                 <FiCalendar className="w-3.5 h-3.5" aria-hidden="true" />
@@ -317,19 +367,11 @@ const Inventario = () => {
               </Link>
             )}
 
-            <Link
-              to="/trazabilidad"
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-primary-50 border border-primary-200 text-primary rounded-lg hover:bg-primary-100 transition-colors font-semibold text-xs shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              <FiActivity className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-              <span>Módulo de Trazabilidad</span>
-            </Link>
-
             {puedeGestionarActivos && (
               <button
                 type="button"
                 onClick={abrirModalNuevo}
-                className="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg transition-all font-semibold text-xs shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                className="btn-hover-primary inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg font-semibold text-xs shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
               >
                 <FiPlus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Añadir Equipo</span>
@@ -339,18 +381,97 @@ const Inventario = () => {
         </div>
       </div>
 
-      {/* Resumen analítico de activos */}
-      <PanelEstadisticasAnalitica soloActivos refreshTrigger={estadisticasRefreshTick} />
+      {puedeVerEstadisticas && (
+        <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setMostrarEstadisticasActivos((visibleActual) => !visibleActual)}
+            aria-expanded={mostrarEstadisticasActivos}
+            aria-controls="panel-estadisticas-parque-activos"
+            className={`w-full bg-white hover:bg-gray-50/80 px-5 py-4 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+              mostrarEstadisticasActivos ? 'border-b border-gray-100' : ''
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-9 h-9 rounded-lg bg-primary-50 text-primary border border-primary-200 flex items-center justify-center shrink-0">
+                <FiBarChart2 className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block text-sm font-bold text-gray-900">
+                  Estadísticas del Parque de Activos
+                </span>
+                <span className="block text-xs text-gray-600">
+                  {mostrarEstadisticasActivos
+                    ? 'Haz clic para ocultar el resumen analítico de activos'
+                    : 'Haz clic para desplegar el resumen por estado, categoría y ubicación'}
+                </span>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary shrink-0">
+              <span>{mostrarEstadisticasActivos ? 'Ocultar' : 'Mostrar'}</span>
+              <FiChevronDown
+                className={`w-4 h-4 transition-transform duration-200 ${
+                  mostrarEstadisticasActivos ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </span>
+          </button>
 
-      {/* Tabla de Equipos e Inventario */}
+          {mostrarEstadisticasActivos && (
+            <div id="panel-estadisticas-parque-activos" className="bg-white">
+              <PanelEstadisticasAnalitica soloActivos refreshTrigger={estadisticasRefreshTick} />
+            </div>
+          )}
+        </div>
+      )}
+
+      {usandoCacheOffline && !errorCargaEquipos && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs"
+        >
+          <FiAlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="font-medium">
+            Mostrando el catálogo de activos desde el respaldo local sin conexión (IndexedDB).
+          </p>
+        </div>
+      )}
+
+      {errorCargaEquipos ? (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <FiAlertCircle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-red-900">
+                No fue posible cargar el inventario
+              </h3>
+              <p className="text-xs text-red-800">{errorCargaEquipos}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void cargarEquipos()}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold shadow-xs transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
+          >
+            <span>Reintentar</span>
+          </button>
+        </div>
+      ) : (
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
         {/* Vista Móvil (< md) */}
         <div className="md:hidden p-3 sm:p-4 space-y-3">
           {cargando && equipos.length === 0 ? (
             <SkeletonTable modo="tarjetas" filas={4} />
           ) : equiposFiltrados.length === 0 ? (
-            <div className="py-10 text-center text-gray-500 text-sm">
-              No se encontraron equipos que coincidan con los filtros seleccionados.
+            <div className="py-10 text-center text-gray-600 text-sm">
+              {equipos.length === 0
+                ? 'No hay equipos registrados en el inventario.'
+                : 'No se encontraron equipos que coincidan con los filtros seleccionados.'}
             </div>
           ) : (
             equiposFiltrados.map((item) => {
@@ -365,8 +486,8 @@ const Inventario = () => {
                   className="bg-white rounded-xl p-4 border border-gray-200 shadow-2xs space-y-3"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="font-bold text-gray-900 text-sm leading-snug">{item.nombre}</h3>
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-gray-900 text-sm leading-snug break-words">{item.nombre}</h3>
                       <span className="font-mono text-xs font-semibold text-primary">{idPrincipal}</span>
                     </div>
                     <StatusBadge status={estadoLegible} />
@@ -443,8 +564,10 @@ const Inventario = () => {
                 <SkeletonTable soloFilas columnas={5} filas={6} />
               ) : equiposFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan="5" className="px-6 py-8 text-center text-gray-500 text-sm">
-                    No se encontraron equipos que coincidan con la búsqueda.
+                  <td colSpan="5" className="px-6 py-8 text-center text-gray-600 text-sm">
+                    {equipos.length === 0
+                      ? 'No hay equipos registrados en el inventario.'
+                      : 'No se encontraron equipos que coincidan con la búsqueda.'}
                   </td>
                 </tr>
               ) : (
@@ -472,7 +595,7 @@ const Inventario = () => {
                         <div className="font-medium text-gray-800">{item.modelo || 'Estándar'}</div>
                         <div className="font-mono text-[11px] text-gray-500">{numeroSerie}</div>
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="px-6 py-4 whitespace-nowrap">
                         <StatusBadge status={estadoLegible} />
                       </td>
                       <td className="px-6 py-4 text-right">
@@ -543,6 +666,7 @@ const Inventario = () => {
           </table>
         </div>
       </div>
+      )}
 
       {/* Modal Registrar / Modificar Activo */}
       {modalEquipoAbierto && (

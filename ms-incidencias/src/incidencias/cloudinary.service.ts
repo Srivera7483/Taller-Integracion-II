@@ -91,22 +91,36 @@ export class CloudinaryService {
       }
     }
 
-    // Si las credenciales son de placeholder o plantilla (.env.example: tu_cloud_name):
-    this.logger.warn(
-      'Cloudinary no tiene credenciales reales configuradas aún (.env contiene valores de plantilla). Generando URL HTTPS representativa para desarrollo.',
+    this.logger.error(
+      'Cloudinary no está configurado con credenciales reales en el entorno.',
     );
-    const sanitizedName = (file.originalname || 'evidencia.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const mockSecureUrl = `https://res.cloudinary.com/${cloudName || 'tu_cloud_name'}/image/upload/v${Date.now()}/${sanitizedName}`;
-    return mockSecureUrl;
+    throw new BadGatewayException(
+      'Servicio externo de almacenamiento de evidencias (Cloudinary) no configurado.',
+    );
   }
 
   /**
-   * Valida si una URL corresponde a una dirección HTTPS válida de Cloudinary o recurso seguro.
+   * Valida si una URL corresponde a una dirección HTTPS válida de Cloudinary (o dominios permitidos explícitamente).
    */
   validarUrlEvidencia(url: string): boolean {
     if (!url || typeof url !== 'string') return false;
     const trimmed = url.trim();
     if (!trimmed.startsWith('https://')) return false;
-    return true;
+
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      const extraHosts = (process.env.CLOUDINARY_ALLOWED_HOSTS || '')
+        .split(',')
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean);
+      const allowedHosts = ['res.cloudinary.com', 'cloudinary.com', ...extraHosts];
+      return allowedHosts.some(
+        (allowed) => host === allowed || host.endsWith(`.${allowed}`),
+      );
+    } catch {
+      return false;
+    }
   }
 }

@@ -10,27 +10,34 @@ describe('OpenApiExceptionFilter', () => {
   let mockResponse: Record<string, unknown>;
 
   beforeEach(() => {
-    mockHttpAdapter = { reply: jest.fn() };
+    mockHttpAdapter = { reply: jest.fn(), getRequestUrl: jest.fn().mockReturnValue('/api/v1/incidencias') } as any;
     mockAdapterHost = { httpAdapter: mockHttpAdapter as any } as HttpAdapterHost;
     mockResponse = {};
 
     mockArgumentsHost = {
       switchToHttp: jest.fn().mockReturnValue({
         getResponse: jest.fn().mockReturnValue(mockResponse),
+        getRequest: jest.fn().mockReturnValue({ url: '/api/v1/incidencias' }),
       }),
     } as unknown as ArgumentsHost;
 
     filter = new OpenApiExceptionFilter(mockAdapterHost);
   });
 
-  it('debe estructurar el error solo con la propiedad mensaje según el contrato OpenAPI', () => {
+  it('debe estructurar el error con las propiedades obligatorias del esquema Error de OpenAPI', () => {
     const exception = new HttpException('Ocurrió un error', HttpStatus.BAD_REQUEST);
 
     filter.catch(exception, mockArgumentsHost);
 
     expect(mockHttpAdapter.reply).toHaveBeenCalledWith(
       mockResponse,
-      { mensaje: 'Ocurrió un error' },
+      expect.objectContaining({
+        statusCode: HttpStatus.BAD_REQUEST,
+        mensaje: 'Ocurrió un error',
+        message: 'Ocurrió un error',
+        path: '/api/v1/incidencias',
+        timestamp: expect.any(String),
+      }),
       HttpStatus.BAD_REQUEST,
     );
   });
@@ -45,7 +52,12 @@ describe('OpenApiExceptionFilter', () => {
 
     expect(mockHttpAdapter.reply).toHaveBeenCalledWith(
       mockResponse,
-      { mensaje: 'El título es obligatorio; Categoría inválida' },
+      expect.objectContaining({
+        statusCode: HttpStatus.UNPROCESSABLE_ENTITY,
+        mensaje: 'El título es obligatorio; Categoría inválida',
+        message: 'El título es obligatorio; Categoría inválida',
+        path: '/api/v1/incidencias',
+      }),
       HttpStatus.UNPROCESSABLE_ENTITY,
     );
   });

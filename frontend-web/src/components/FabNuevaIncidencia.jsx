@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { FiPlus } from 'react-icons/fi';
 import { hasPermission } from '../services/authService';
+import ErrorBoundary from './ErrorBoundary';
 
 const ModalNuevaIncidenciaMobile = lazy(() => import('./ModalNuevaIncidenciaMobile'));
 
@@ -56,12 +57,24 @@ const FabNuevaIncidencia = () => {
 
       {/* Modal con formulario simplificado adaptado a celulares (carga diferida TAL-203) */}
       {isModalOpen && (
-        <Suspense fallback={null}>
-          <ModalNuevaIncidenciaMobile
-            isOpen={isModalOpen}
-            onClose={() => setIsModalOpen(false)}
-          />
-        </Suspense>
+        <ErrorBoundary modoCompacto onReset={() => setIsModalOpen(false)}>
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-live="polite"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 text-xs font-medium text-white"
+              >
+                Cargando formulario...
+              </div>
+            }
+          >
+            <ModalNuevaIncidenciaMobile
+              isOpen={isModalOpen}
+              onClose={() => setIsModalOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </>
   );

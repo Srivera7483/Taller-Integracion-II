@@ -19,11 +19,15 @@ import {
   fetchMetricasTiempoResolucion,
 } from '../services/estadisticasService';
 
-const EsqueletoTarjeta = () => (
+const EsqueletoTarjeta = ({ sinContenedorExterno = false }) => (
   <div
     role="status"
     aria-label="Cargando métricas analíticas"
-    className="bg-white rounded-xl border border-gray-200 p-5 space-y-4 animate-pulse"
+    className={
+      sinContenedorExterno
+        ? 'space-y-4 animate-pulse'
+        : 'bg-white rounded-xl border border-gray-200 p-5 space-y-4 animate-pulse'
+    }
   >
     <div className="flex items-center justify-between">
       <div className="h-4 w-44 bg-gray-200 rounded" />
@@ -143,57 +147,82 @@ const PanelEstadisticasAnalitica = ({ soloActivos = false, refreshTrigger = 0 })
     <section
       id="panel-analitica-institucional"
       aria-label="Indicadores analíticos de activos y tiempos de resolución"
-      className="space-y-6"
+      className={soloActivos ? 'p-5 space-y-4 bg-white' : 'space-y-6'}
     >
-      {/* Encabezado de la sección analítica */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-lg bg-primary-50 text-primary border border-primary-200">
-            <FiBarChart2 className="w-4 h-4" aria-hidden="true" />
+      {soloActivos ? (
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            {estadisticasActivos?.origenDatos === 'offline_indexeddb' && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                Caché Offline (IndexedDB)
+              </span>
+            )}
           </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-gray-900">
-                {soloActivos
-                  ? 'Estadísticas del Parque de Activos'
-                  : 'Visualización de Métricas y KPIs Operativos'}
-              </h3>
-              {(estadisticasActivos?.origenDatos === 'offline_indexeddb' ||
-                metricasMttr?.origenDatos === 'offline_indexeddb') && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                  Caché Offline (IndexedDB)
-                </span>
-              )}
-              {metricasMttr?.origenDatos === 'fallback_incidencias' && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                  Calculado desde Incidencias
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-gray-500">
-              {autorizadoMttr
-                ? 'Distribución de activos por categoría/ubicación y Tiempo Medio de Resolución (MTTR)'
-                : 'Resumen en tiempo real de operatividad, categorías y distribución por edificio'}
-            </p>
-          </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={handleRecargaManual}
-          disabled={actualizandoManual || cargandoActivos || cargandoMttr}
-          aria-label="Actualizar métricas analíticas"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-300 rounded-lg transition shadow-2xs disabled:opacity-50 cursor-pointer w-fit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          <FiRefreshCw
-            className={`w-3.5 h-3.5 ${
-              actualizandoManual || cargandoActivos || cargandoMttr ? 'animate-spin text-primary' : ''
-            }`}
-            aria-hidden="true"
-          />
-          <span>{actualizandoManual ? 'Actualizando...' : 'Actualizar métricas'}</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={handleRecargaManual}
+            disabled={actualizandoManual || cargandoActivos}
+            aria-label="Actualizar métricas analíticas"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-300 rounded-lg transition shadow-2xs disabled:opacity-50 cursor-pointer w-fit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <FiRefreshCw
+              className={`w-3.5 h-3.5 ${
+                actualizandoManual || cargandoActivos ? 'animate-spin text-primary' : ''
+              }`}
+              aria-hidden="true"
+            />
+            <span>{actualizandoManual ? 'Actualizando...' : 'Actualizar métricas'}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-lg bg-primary-50 text-primary border border-primary-200">
+              <FiBarChart2 className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-bold text-gray-900">
+                  Visualización de Métricas y KPIs Operativos
+                </h3>
+                {(estadisticasActivos?.origenDatos === 'offline_indexeddb' ||
+                  metricasMttr?.origenDatos === 'offline_indexeddb') && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                    Caché Offline (IndexedDB)
+                  </span>
+                )}
+                {metricasMttr?.origenDatos === 'fallback_incidencias' && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                    Calculado desde Incidencias
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-500">
+                {autorizadoMttr
+                  ? 'Distribución de activos por categoría/ubicación y Tiempo Medio de Resolución (MTTR)'
+                  : 'Resumen en tiempo real de operatividad, categorías y distribución por edificio'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleRecargaManual}
+            disabled={actualizandoManual || cargandoActivos || cargandoMttr}
+            aria-label="Actualizar métricas analíticas"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-300 rounded-lg transition shadow-2xs disabled:opacity-50 cursor-pointer w-fit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <FiRefreshCw
+              className={`w-3.5 h-3.5 ${
+                actualizandoManual || cargandoActivos || cargandoMttr ? 'animate-spin text-primary' : ''
+              }`}
+              aria-hidden="true"
+            />
+            <span>{actualizandoManual ? 'Actualizando...' : 'Actualizar métricas'}</span>
+          </button>
+        </div>
+      )}
 
       {/* BLOQUE 1 (TAL-128): Métricas MTTR y Tasa de Resolución — Solo ADMINISTRADOR con estadisticas:ver */}
       {autorizadoMttr && (
@@ -415,9 +444,9 @@ const PanelEstadisticasAnalitica = ({ soloActivos = false, refreshTrigger = 0 })
       {autorizadoActivos && (
         <div>
           {cargandoActivos && !estadisticasActivos ? (
-            <EsqueletoTarjeta />
+            <EsqueletoTarjeta sinContenedorExterno={soloActivos} />
           ) : errorActivos && !estadisticasActivos ? (
-            <div className="bg-white rounded-xl border border-amber-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="bg-amber-50/40 rounded-xl border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 text-xs text-amber-800">
                 <FiAlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" aria-hidden="true" />
                 <span>
@@ -433,7 +462,13 @@ const PanelEstadisticasAnalitica = ({ soloActivos = false, refreshTrigger = 0 })
               </button>
             </div>
           ) : estadisticasActivos ? (
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-5">
+            <div
+              className={
+                soloActivos
+                  ? 'space-y-5'
+                  : 'bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-5'
+              }
+            >
               {/* Resumen superior del inventario */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200/80">

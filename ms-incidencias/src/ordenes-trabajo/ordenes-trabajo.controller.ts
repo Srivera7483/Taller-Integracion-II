@@ -30,6 +30,19 @@ import { OrdenesTrabajoService } from './ordenes-trabajo.service';
 export class OrdenesTrabajoController {
   constructor(private readonly ordenesService: OrdenesTrabajoService) {}
 
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions('ordenes:asignar')
+  async crearOrdenCanonica(
+    @Body() body: AsignarOrdenDto,
+    @CurrentUser() user: JwtUser,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const idUsuario = user.sub || user.userId;
+    if (!idUsuario) throw new UnauthorizedException('Usuario autenticado inválido');
+    return this.ordenesService.asignarOrden(body, idUsuario, authHeader);
+  }
+
   @Post('asignar')
   @HttpCode(HttpStatus.CREATED)
   @RequirePermissions('ordenes:asignar')

@@ -169,9 +169,30 @@ describe('TAL-165: Validación de DTOs en MS-Incidencias (Incidencias)', () => {
       const errors = await validate(dto);
       expect(errors.some((e) => e.property === 'url_evidencia')).toBe(true);
     });
+
+    it('TAL-199: acepta el alias url_cloudinary del MER sin requerir url_evidencia', async () => {
+      const dto = plainToInstance(CrearEvidenciaDto, {
+        id_tipo_evidencia: 1,
+        url_cloudinary: 'https://res.cloudinary.com/demo/image/upload/v1/evidencia.jpg',
+      });
+      const errors = await validate(dto);
+      expect(errors).toHaveLength(0);
+      expect(dto.url_cloudinary).toBe(
+        'https://res.cloudinary.com/demo/image/upload/v1/evidencia.jpg',
+      );
+    });
   });
 
   describe('ListarIncidenciasQueryDto', () => {
+    it('TAL-199: normaliza prioridad en mayúsculas o con tildes (?prioridad=ALTA / Crítica)', async () => {
+      const dtoAlta = plainToInstance(ListarIncidenciasQueryDto, { prioridad: ' ALTA ' });
+      expect(await validate(dtoAlta)).toHaveLength(0);
+      expect(dtoAlta.prioridad).toBe('alta');
+
+      const dtoCritica = plainToInstance(ListarIncidenciasQueryDto, { prioridad: 'Crítica' });
+      expect(await validate(dtoCritica)).toHaveLength(0);
+      expect(dtoCritica.prioridad).toBe('critica');
+    });
     it('asigna valores por defecto y transforma strings numéricos', async () => {
       const dto = plainToInstance(ListarIncidenciasQueryDto, {
         limite: '25',
@@ -181,6 +202,19 @@ describe('TAL-165: Validación de DTOs en MS-Incidencias (Incidencias)', () => {
       expect(errors).toHaveLength(0);
       expect(dto.limite).toBe(25);
       expect(dto.pagina).toBe(3);
+    });
+
+    it('conserva pagina en undefined cuando el cliente envía únicamente el alias page/limit', async () => {
+      const dto = plainToInstance(ListarIncidenciasQueryDto, {
+        page: '2',
+        limit: '15',
+      });
+      const errors = await validate(dto);
+      expect(errors).toHaveLength(0);
+      expect(dto.page).toBe(2);
+      expect(dto.limit).toBe(15);
+      expect(dto.pagina).toBeUndefined();
+      expect(dto.limite).toBeUndefined();
     });
 
     it('falla si limite supera el tope forzado de 50 registros (TAL-139)', async () => {

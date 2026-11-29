@@ -151,6 +151,12 @@ export class SanitizeXssPipe implements PipeTransform<any, any> {
       return value;
     }
 
+    // Los parámetros con decoradores custom (@ConnectedSocket, @CurrentUser, @UploadedFile)
+    // portan instancias de runtime (ej. Socket con referencias circulares) que no deben clonarse.
+    if (metadata?.type === 'custom') {
+      return value;
+    }
+
     if (typeof value === 'string') {
       return sanitizeStringXss(value, {
         mode: this.mode,
@@ -159,45 +165,81 @@ export class SanitizeXssPipe implements PipeTransform<any, any> {
     }
 
     if (typeof value === 'object') {
-      return this.sanitizeObject(value);
+      if (this.debeOmitirObjeto(value)) {
+        return value;
+      }
+      return this.sanitizeObject(value, new WeakSet<object>());
     }
 
     return value;
   }
 
-  private sanitizeObject(obj: any): any {
-    if (Array.isArray(obj)) {
-      return obj.map((item) =>
-        typeof item === 'object' && item !== null
-          ? this.sanitizeObject(item)
-          : typeof item === 'string'
-          ? sanitizeStringXss(item, {
+  private debeOmitirObjeto(valor: any): boolean {
+    if (
+      Buffer.isBuffer(valor) ||
+      valor instanceof Date ||
+      valor instanceof RegExp ||
+      valor instanceof Map ||
+      valor instanceof Set ||
+      valor instanceof Error ||
+      valor instanceof Promise ||
+      ArrayBuffer.isView(valor)
+    ) {
+      return true;
+    }
+
+    // Evita recorrer instancias de Socket.io, Streams o EventEmitters pasadas sin metadata.
+    if (typeof valor.emit === 'function' && typeof valor.on === 'function') {
+      return true;
+    }
+
+    return false;
+  }
+
+  private sanitizeObject(objeto: any, visitados: WeakSet<object>): any {
+    if (this.debeOmitirObjeto(objeto) || visitados.has(objeto)) {
+      return objeto;
+    }
+
+    visitados.add(objeto);
+
+    if (Array.isArray(objeto)) {
+      return objeto.map((elemento) =>
+        typeof elemento === 'object' && elemento !== null
+          ? this.sanitizeObject(elemento, visitados)
+          : typeof elemento === 'string'
+          ? sanitizeStringXss(elemento, {
               mode: this.mode,
               escapeResiduals: this.escapeResiduals,
             })
-          : item,
+          : elemento,
       );
     }
 
-    const result: Record<string, any> = { ...obj };
-    for (const key of Object.keys(result)) {
-      const val = result[key];
-      const shouldSanitize =
+    const prototipo = Object.getPrototypeOf(objeto);
+    const resultado: Record<string, any> =
+      prototipo && prototipo !== Object.prototype
+        ? Object.assign(Object.create(prototipo), objeto)
+        : { ...objeto };
+
+    for (const clave of Object.keys(resultado)) {
+      const valorActual = resultado[clave];
+      const debeSanitizar =
         this.fields.length === 0 ||
         this.fields.includes('*') ||
-        this.fields.includes(key.toLowerCase());
+        this.fields.includes(clave.toLowerCase());
 
-      if (typeof val === 'string' && shouldSanitize) {
-        result[key] = sanitizeStringXss(val, {
+      if (typeof valorActual === 'string' && debeSanitizar) {
+        resultado[clave] = sanitizeStringXss(valorActual, {
           mode: this.mode,
           escapeResiduals: this.escapeResiduals,
         });
-      } else if (this.deep && typeof val === 'object' && val !== null) {
-        result[key] = this.sanitizeObject(val);
+      } else if (this.deep && typeof valorActual === 'object' && valorActual !== null) {
+        resultado[clave] = this.sanitizeObject(valorActual, visitados);
       }
     }
 
-    return result;
+    return resultado;
   }
 }
 

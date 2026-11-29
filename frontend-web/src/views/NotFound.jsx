@@ -91,7 +91,7 @@ const NotFound = () => {
 
         {/* Tarjetas de rescate / Navegación rápida */}
         <div className="mt-12 pt-8 border-t border-gray-200">
-          <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4">
+          <p className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-4">
             Accesos directos recomendados
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
@@ -144,7 +144,7 @@ const NotFound = () => {
       </main>
 
       {/* Pie institucional */}
-      <footer className="max-w-5xl mx-auto w-full text-center py-4 text-xs text-gray-400">
+      <footer className="max-w-5xl mx-auto w-full text-center py-4 text-xs text-gray-600">
         Sistema de Gestión de Mantenimiento e Incidencias TI &copy; {new Date().getFullYear()} Universidad Católica de Temuco.
       </footer>
     </div>

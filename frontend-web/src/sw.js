@@ -87,6 +87,8 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+const EXTENSIONES_ESTATICAS_NO_SPA = /\.(?:txt|json|webmanifest|xml|png|jpg|jpeg|webp|svg|ico|js|mjs|css|map|woff2?)$/i;
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -95,27 +97,50 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
-    if (url.pathname.startsWith('/api')) return;
-    event.respondWith(caches.match(obtenerUrlIndex()).then((cacheada) => cacheada || fetch(request)));
+    if (
+      url.pathname.startsWith('/api') ||
+      EXTENSIONES_ESTATICAS_NO_SPA.test(url.pathname)
+    ) {
+      return;
+    }
+    event.respondWith(
+      caches.match(obtenerUrlIndex()).then(async (cacheada) => {
+        if (cacheada) return cacheada;
+        return fetch(request);
+      }),
+    );
     return;
   }
 
   if (obtenerRutasPrecache().has(url.pathname)) {
-    event.respondWith(caches.match(request).then((cacheada) => cacheada || fetch(request)));
+    event.respondWith(
+      caches.match(request).then(async (cacheada) => {
+        if (cacheada) return cacheada;
+        return fetch(request);
+      }),
+    );
     return;
   }
 
   // TAL-203: Estrategia Cache-First bajo demanda para chunks con hash generados por Vite (/assets/*)
+  // verificando Content-Type para nunca cachear index.html como script JS tras un redespliegue.
   if (url.pathname.startsWith('/assets/') && !url.pathname.endsWith('.map')) {
     event.respondWith(
       caches.open(NOMBRE_CACHE_RUNTIME).then(async (cache) => {
         const cacheada = await cache.match(request);
         if (cacheada) return cacheada;
-        const respuesta = await fetch(request);
-        if (respuesta && respuesta.ok) {
-          void cache.put(request, respuesta.clone());
+        try {
+          const respuesta = await fetch(request);
+          const contentType = respuesta?.headers?.get?.('content-type') || '';
+          if (respuesta && respuesta.ok && !contentType.toLowerCase().includes('text/html')) {
+            void cache.put(request, respuesta.clone());
+          }
+          return respuesta;
+        } catch (err) {
+          const respaldo = await caches.match(request);
+          if (respaldo) return respaldo;
+          throw err;
         }
-        return respuesta;
       }),
     );
   }

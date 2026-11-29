@@ -342,7 +342,7 @@ const NotificacionesDropdown = ({
       onOrdenAsignada: (payload) => procesarEventoWebSocket(payload, 'orden_asignada'),
       onEstadoCambiado: (payload) => procesarEventoWebSocket(payload, 'estado_cambiado'),
     },
-    { autoConnect: true, salas: salasComplementadas },
+    { autoConnect: Boolean(idUsuarioActual), salas: salasComplementadas },
   );
 
   // Sincronización reactiva de la sala coordinadores (TAL-186) ante cambios de sesión

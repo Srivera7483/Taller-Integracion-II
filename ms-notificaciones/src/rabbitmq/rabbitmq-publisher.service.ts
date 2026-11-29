@@ -41,19 +41,28 @@ export class RabbitmqPublisherService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  tieneCanalActivo(): boolean {
+    return Boolean(this.channel);
+  }
+
   async publicarNotificacion(
     routingKey: string,
     payload: NotificacionEventoDto,
   ): Promise<boolean> {
     try {
+      if (!this.channel) {
+        this.logger.warn(
+          `[RABBITMQ] Canal AMQP no disponible al intentar publicar notificación (${routingKey})`,
+        );
+        return false;
+      }
+
       const exchange =
         this.configService.get<string>('RABBITMQ_EXCHANGE') ??
         'uct.activos.events';
       const buffer = Buffer.from(JSON.stringify(payload));
 
-      if (this.channel) {
-        this.channel.publish(exchange, routingKey, buffer, { persistent: true });
-      }
+      this.channel.publish(exchange, routingKey, buffer, { persistent: true });
 
       this.logger.log(`[RABBITMQ] Publicado en ${exchange}:${routingKey}`);
       return true;
@@ -70,14 +79,19 @@ export class RabbitmqPublisherService implements OnModuleInit, OnModuleDestroy {
     payload: AuditoriaEventoDto,
   ): Promise<boolean> {
     try {
+      if (!this.channel) {
+        this.logger.warn(
+          `[RABBITMQ] Canal AMQP no disponible al intentar publicar auditoría (${routingKey})`,
+        );
+        return false;
+      }
+
       const exchange =
         this.configService.get<string>('RABBITMQ_EXCHANGE') ??
         'uct.activos.events';
       const buffer = Buffer.from(JSON.stringify(payload));
 
-      if (this.channel) {
-        this.channel.publish(exchange, routingKey, buffer, { persistent: true });
-      }
+      this.channel.publish(exchange, routingKey, buffer, { persistent: true });
 
       this.logger.log(`[RABBITMQ] Publicado en ${exchange}:${routingKey}`);
       return true;

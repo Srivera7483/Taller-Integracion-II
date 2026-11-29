@@ -4,36 +4,32 @@ import { FiHome, FiAlertCircle, FiBox, FiLogOut, FiUsers, FiX, FiActivity, FiCal
 import Header from './Header';
 import CriticalAlertBanner from './CriticalAlertBanner';
 import FabNuevaIncidencia from './FabNuevaIncidencia';
-import UserTourGuide from './UserTourGuide';
+import ErrorBoundary from './ErrorBoundary';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { haCompletadoRecorrido } from '../utils/userTourStorage';
 import { useColaSincronizacion } from '../hooks/useColaSincronizacion';
 import { cerrarSesion, getUsuarioActual, hasPermission } from '../services/authService';
 import { PERMISOS_AUDITORIA } from '../services/auditoriaService';
 
 const ColaPendientesModal = lazy(() => import('./ColaPendientesModal'));
+const UserTourGuide = lazy(() => import('./UserTourGuide'));
 
 const Layout = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [estaAbiertoModalCola, setEstaAbiertoModalCola] = useState(false);
-  const [estaAbiertoTour, setEstaAbiertoTour] = useState(false);
+  const [estaAbiertoTour, setEstaAbiertoTour] = useState(() => {
+    const sesionInicial = getUsuarioActual();
+    return Boolean(sesionInicial && !haCompletadoRecorrido(sesionInicial));
+  });
   const [claveReinicioTour, setClaveReinicioTour] = useState(0);
   const controladorCola = useColaSincronizacion();
   const { cantidadPendientes, estaSincronizando } = controladorCola;
 
   const usuario = getUsuarioActual();
-  const idUsuarioTour = usuario?.id || usuario?.id_usuario || usuario?.sub || usuario?.correo || usuario?.email || null;
   const rolUsuario = usuario?.rol?.nombre_rol || usuario?.rol || null;
   const nombreUsuario = usuario ? `${usuario.nombre || ''} ${usuario.apellido || ''}`.trim() || usuario.correo : 'Usuario';
-
-  // Activación automática de la Guía Interactiva en el primer inicio de sesión del usuario
-  useEffect(() => {
-    const sesionActual = getUsuarioActual();
-    if (sesionActual && !haCompletadoRecorrido(sesionActual)) {
-      setEstaAbiertoTour(true);
-    }
-  }, [idUsuarioTour]);
 
 
   // Identificación visual del rol del usuario autenticado
@@ -107,6 +103,12 @@ const Layout = () => {
     navigate('/login', { replace: true });
   };
 
+  // Trampa de foco en el menú lateral móvil cuando se abre de forma independiente del tour guiado.
+  const sidebarMovilRef = useFocusTrap(Boolean(isMobileMenuOpen && !estaAbiertoTour), {
+    onClose: () => setIsMobileMenuOpen(false),
+    closeOnEscape: true,
+  });
+
   // TAL-204: Cerrar menú móvil con tecla Escape
   useEffect(() => {
     if (!isMobileMenuOpen) return undefined;
@@ -159,7 +161,9 @@ const Layout = () => {
 
       {/* Sidebar */}
       <aside
+        ref={sidebarMovilRef}
         id="sidebar-navegacion"
+        tabIndex={-1}
         aria-label="Menú lateral de navegación"
         className={`
           fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-gray-200 flex flex-col flex-shrink-0 transform transition-transform duration-300 ease-in-out lg:static lg:translate-x-0
@@ -249,6 +253,7 @@ const Layout = () => {
             type="button"
             onClick={() => {
               setIsMobileMenuOpen(false);
+              setEstaAbiertoTour(false);
               setEstaAbiertoModalCola(true);
             }}
             data-tour="cola-sincronizacion"
@@ -311,6 +316,7 @@ const Layout = () => {
             type="button"
             onClick={() => {
               setIsMobileMenuOpen(false);
+              setEstaAbiertoModalCola(false);
               setClaveReinicioTour((previo) => previo + 1);
               setEstaAbiertoTour(true);
             }}
@@ -348,6 +354,7 @@ const Layout = () => {
           <button
             type="button"
             onClick={() => {
+              setEstaAbiertoModalCola(false);
               setClaveReinicioTour((previo) => previo + 1);
               setEstaAbiertoTour(true);
             }}
@@ -363,7 +370,10 @@ const Layout = () => {
           {/* Acceso a la Cola de Sincronización con Badge Numérico en Header (TAL-198 Criterio 1) */}
           <button
             type="button"
-            onClick={() => setEstaAbiertoModalCola(true)}
+            onClick={() => {
+              setEstaAbiertoTour(false);
+              setEstaAbiertoModalCola(true);
+            }}
             data-testid="boton-cola-sincronizacion-header"
             className="relative p-2 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             title={`Cola de sincronización: ${cantidadPendientes} ${cantidadPendientes === 1 ? 'pendiente' : 'pendientes'}`}
@@ -402,25 +412,43 @@ const Layout = () => {
 
       {/* Modal de Cola de Cambios Pendientes (TAL-198 — carga diferida TAL-203) */}
       {estaAbiertoModalCola && (
-        <Suspense fallback={null}>
-          <ColaPendientesModal
-            estaAbierto={estaAbiertoModalCola}
-            alCerrar={() => setEstaAbiertoModalCola(false)}
-            controladorColaExterno={controladorCola}
-          />
-        </Suspense>
+        <ErrorBoundary modoCompacto onReset={() => setEstaAbiertoModalCola(false)}>
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-live="polite"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 text-xs font-medium text-white"
+              >
+                Cargando cola de sincronización...
+              </div>
+            }
+          >
+            <ColaPendientesModal
+              estaAbierto={estaAbiertoModalCola}
+              alCerrar={() => setEstaAbiertoModalCola(false)}
+              controladorColaExterno={controladorCola}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
-      {/* Guía Visual Interactiva de Usuario (TAL-206) */}
-      <UserTourGuide
-        key={claveReinicioTour}
-        estaAbierto={estaAbiertoTour}
-        alCerrar={() => {
-          setIsMobileMenuOpen(false);
-          setEstaAbiertoTour(false);
-        }}
-        alCambiarEstadoMenuMovil={(abrir) => setIsMobileMenuOpen(abrir)}
-      />
+      {/* Guía Visual Interactiva de Usuario (TAL-206 — carga diferida TAL-203) */}
+      {estaAbiertoTour && (
+        <ErrorBoundary modoSilencioso onReset={() => setEstaAbiertoTour(false)}>
+          <Suspense fallback={null}>
+            <UserTourGuide
+              key={claveReinicioTour}
+              estaAbierto={estaAbiertoTour}
+              alCerrar={() => {
+                setIsMobileMenuOpen(false);
+                setEstaAbiertoTour(false);
+              }}
+              alCambiarEstadoMenuMovil={(abrir) => setIsMobileMenuOpen(abrir)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
     </div>
   );
 };

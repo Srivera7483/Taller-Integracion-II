@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import {
   formatearLatenciaMilisegundos,
   normalizarRespuestaAuditoria,
   normalizarSaludGateway,
+  obtenerEstiloCodigoHttp,
   tienePermisoAuditoria,
 } from './auditoriaService.js';
 
@@ -24,7 +25,7 @@ test('TAL-179: PERMISOS_AUDITORIA y tienePermisoAuditoria validan PBAC sin depen
   assert.equal(tienePermisoAuditoria(['incidencias:ver', 'incidencias:crear']), false);
 });
 
-test('TAL-179: construirParametrosConsultaAuditoria acota paginación y limpia filtros', () => {
+test('TAL-179: construirParametrosConsultaAuditoria acota paginaciÃ³n y limpia filtros', () => {
   const params = construirParametrosConsultaAuditoria({
     pagina: -4,
     limite: 500,
@@ -111,5 +112,14 @@ test('TAL-179 (Kubero & PBAC): Auditoria.jsx y auditoriaService.js no contienen 
   assert.doesNotMatch(vista, /localhost|127\.0\.0\.1/, 'Auditoria.jsx no debe fijar localhost');
   assert.doesNotMatch(servicio, /localhost|127\.0\.0\.1/, 'auditoriaService.js no debe fijar localhost');
   assert.match(app, /requiredPermission=\{PERMISOS_AUDITORIA\}/, 'App.jsx debe proteger /auditoria con PERMISOS_AUDITORIA');
-  assert.match(layout, /path:\s*'\/auditoria'[\s\S]{0,120}requiredPermission:\s*PERMISOS_AUDITORIA/, 'Layout.jsx debe proteger el enlace Auditoría con PBAC');
+  assert.match(layout, /path:\s*'\/auditoria'[\s\S]{0,120}requiredPermission:\s*PERMISOS_AUDITORIA/, 'Layout.jsx debe proteger el enlace AuditorÃ­a con PBAC');
+});
+
+test('TAL-179: codigo HTTP ausente o 0 se muestra como N/D neutral (no como 5xx rojo) y se solicita forceRefresh', () => {
+  assert.equal(obtenerEstiloCodigoHttp(0).codigo, 'N/D');
+  assert.equal(obtenerEstiloCodigoHttp(null).categoria, 'desconocido');
+  assert.equal(obtenerEstiloCodigoHttp(503).categoria, 'servidor');
+  const respuesta = normalizarRespuestaAuditoria({ data: [{ id_auditoria: 'a', status_code: 0 }] });
+  assert.equal(respuesta.registros[0].codigoHttp, null);
+  assert.equal(construirParametrosConsultaAuditoria({ forzarRefresco: true }).forceRefresh, true);
 });

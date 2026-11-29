@@ -417,7 +417,7 @@ const ImageUploader = ({
               </span>{' '}
               o arrastra y suelta aquí
             </div>
-            <p className="text-xs text-gray-400">
+            <p className="text-xs text-gray-600">
               Formatos permitidos: PNG, JPG, WEBP (Máximo {maxFiles} fotos — 5MB por archivo)
             </p>
           </div>

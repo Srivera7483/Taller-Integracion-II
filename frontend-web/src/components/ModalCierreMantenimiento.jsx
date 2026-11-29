@@ -20,6 +20,7 @@ import NetworkStatusContext from '../context/NetworkStatusContext';
 import OfflineActionModal, { ACTION_TYPES } from './OfflineActionModal';
 import api from '../services/api';
 import { hasPermission } from '../services/authService';
+import { encolarAccionSincronizable } from '../services/sync/syncManager';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 // Lista de materiales e insumos comunes para selección rápida táctil en tablets
@@ -389,39 +390,33 @@ const ModalCierreMantenimiento = ({
     });
   };
 
-  const handleConfirmarOffline = () => {
+  const handleConfirmarOffline = async () => {
     setIsOfflineModalOpen(false);
 
     try {
-      const colaLocal = JSON.parse(localStorage.getItem('cola_ordenes_offline') || '[]');
-      colaLocal.push({
-        id_orden: idOrdenBackend || orden.id,
-        accion: pendingActionType,
-        resolucion: resolucion.trim(),
-        horas: horasInvertidas,
-        materiales: materialesUsados,
-        motivoRechazo: motivoRechazo.trim(),
-        timestamp: new Date().toISOString(),
+      await encolarAccionSincronizable({
+        tipo: 'actualizar_estado',
+        payload: {
+          id_incidencia: idIncidenciaBackend,
+          id_estado: pendingActionType === 'RECHAZAR' ? 5 : 3,
+          diagnostico_tecnico:
+            pendingActionType === 'RECHAZAR'
+              ? `[RECHAZADO]: ${motivoRechazo.trim()}`
+              : resolucion.trim(),
+        },
+        id_registro_local: idOrdenBackend || orden.id || null,
       });
-      localStorage.setItem('cola_ordenes_offline', JSON.stringify(colaLocal));
-    } catch {
-      // Manejo seguro si localStorage no está disponible
+
+      showToast(
+        'Estás trabajando sin conexión. Tu acción quedó encolada y se enviará al servidor al recuperar la señal.',
+        'info'
+      );
+      onClose();
+    } catch (err) {
+      const msg = err?.message || 'No fue posible encolar la acción para sincronización offline.';
+      setErrorValidacion(msg);
+      showToast(msg, 'error');
     }
-
-    showToast(
-      'Estás trabajando sin conexión. Tu orden se guardará localmente y se enviará de forma automática al recuperar la señal.',
-      'info'
-    );
-
-    if (onCierreExitoso) {
-      onCierreExitoso({
-        resolucion: resolucion.trim() || `[RECHAZADO]: ${motivoRechazo.trim()}`,
-        estado: pendingActionType === 'RECHAZAR' ? 'Rechazada' : 'Resuelta',
-        esOffline: true,
-      });
-    }
-
-    onClose();
   };
 
   const handleCancelarOffline = () => {

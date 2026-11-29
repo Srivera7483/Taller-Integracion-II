@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { io as createSocketClient } from 'socket.io-client';
+import { limpiarActivoTrazabilidadSesion } from '../utils/trazabilidadSessionStorage.js';
 
 /**
  * @typedef {Object} EstadoCambiadoPayload
@@ -326,6 +327,216 @@ export const normalizarSolicitudSala = (salaOConfig) => {
   return { payload: {}, nombresSalas: [] };
 };
 
+export const aplicarTokenEnSocket = (targetSocket, nuevoToken) => {
+  if (!targetSocket || !nuevoToken) return;
+  targetSocket.auth = {
+    ...(targetSocket.auth || {}),
+    token: nuevoToken,
+    bearer: `Bearer ${nuevoToken}`,
+  };
+  if (targetSocket.io?.opts) {
+    targetSocket.io.opts.query = {
+      ...(targetSocket.io.opts.query || {}),
+      token: nuevoToken,
+    };
+    targetSocket.io.opts.extraHeaders = {
+      ...(targetSocket.io.opts.extraHeaders || {}),
+      Authorization: `Bearer ${nuevoToken}`,
+    };
+  }
+};
+
+export const renovarTokenCompartidoWs = async ({
+  wsUrl,
+  fetchFn = typeof fetch === 'function' ? fetch : null,
+  storage = typeof localStorage !== 'undefined' ? localStorage : null,
+  windowObj = typeof window !== 'undefined' ? window : null,
+  sharedState =
+    globalThis.__SCGI_WS_REFRESH_STATE__ ||
+    (globalThis.__SCGI_WS_REFRESH_STATE__ = { promise: null }),
+} = {}) => {
+  if (sharedState.promise) {
+    return sharedState.promise;
+  }
+
+  sharedState.promise = (async () => {
+    try {
+      if (typeof fetchFn !== 'function' || !storage || typeof storage.getItem !== 'function') {
+        return null;
+      }
+      const refreshToken =
+        storage.getItem('refreshToken') || storage.getItem('refresh_token');
+      const body = JSON.stringify(refreshToken ? { refreshToken } : {});
+      const headers = { 'Content-Type': 'application/json' };
+
+      let respuesta = await fetchFn(`${wsUrl}/api/v1/autenticacion/renovar-token`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body,
+      });
+      if (respuesta.status === 404) {
+        respuesta = await fetchFn(`${wsUrl}/api/v1/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body,
+        });
+      }
+
+      if (!respuesta.ok) {
+        // Solo expulsamos a /login cuando el servidor confirma sesión revocada/expirada (401/403), nunca por caída de red (PWA offline).
+        if (respuesta.status === 401 || respuesta.status === 403) {
+          storage.removeItem?.('token');
+          storage.removeItem?.('refreshToken');
+          storage.removeItem?.('refresh_token');
+          storage.removeItem?.('usuario');
+          limpiarActivoTrazabilidadSesion();
+          if (windowObj && typeof windowObj.dispatchEvent === 'function') {
+            windowObj.dispatchEvent(new Event('tecnico-cambiado'));
+            if (typeof CustomEvent === 'function') {
+              windowObj.dispatchEvent(
+                new CustomEvent('sesion-expirada', {
+                  detail: { motivo: 'refresh_ws_invalido_o_expirado' },
+                }),
+              );
+            }
+          }
+          if (
+            windowObj?.location &&
+            !String(windowObj.location.pathname || '').startsWith('/login')
+          ) {
+            windowObj.location.href = '/login?expirado=true';
+          }
+        }
+        return null;
+      }
+
+      const datos = await respuesta.json();
+      const nuevoToken = datos?.accessToken || datos?.token || datos?.access_token || null;
+      if (nuevoToken) {
+        storage.setItem('token', nuevoToken);
+        if (datos?.refreshToken || datos?.refresh_token) {
+          storage.setItem('refreshToken', datos.refreshToken || datos.refresh_token);
+        }
+        if (windowObj && typeof windowObj.dispatchEvent === 'function') {
+          windowObj.dispatchEvent(new Event('tecnico-cambiado'));
+        }
+      }
+      return nuevoToken;
+    } catch {
+      return null;
+    } finally {
+      sharedState.promise = null;
+    }
+  })();
+
+  return sharedState.promise;
+};
+
+export const procesarTokenExpiradoWs = async ({
+  socket,
+  renovarToken,
+  isUnmounted = () => false,
+  isManualDisconnect = () => false,
+}) => {
+  const nuevoToken = await renovarToken();
+  if (!nuevoToken || isUnmounted() || !socket) {
+    return { renewed: false, mode: 'none' };
+  }
+
+  aplicarTokenEnSocket(socket, nuevoToken);
+
+  if (socket.connected) {
+    socket.emit('reauth', { token: nuevoToken }, (ack) => {
+      if (!ack?.ok && !isUnmounted() && !isManualDisconnect() && socket) {
+        socket.disconnect();
+        socket.connect();
+      }
+    });
+    return { renewed: true, mode: 'reauth', token: nuevoToken };
+  }
+
+  if (!isManualDisconnect()) {
+    socket.connect();
+    return { renewed: true, mode: 'reconnect', token: nuevoToken };
+  }
+
+  return { renewed: true, mode: 'updated_only', token: nuevoToken };
+};
+
+export const procesarErrorConexionWs = async ({
+  error,
+  socket,
+  renovarToken,
+  programarReintento,
+  isUnmounted = () => false,
+  isManualDisconnect = () => false,
+}) => {
+  if (isUnmounted() || isManualDisconnect()) {
+    return { retried: false, refreshed: false };
+  }
+
+  if (error?.data?.code === 4401) {
+    const tokenRenovado = await renovarToken();
+    if (!tokenRenovado) {
+      return { retried: false, refreshed: false };
+    }
+    if (!isUnmounted() && socket) {
+      aplicarTokenEnSocket(socket, tokenRenovado);
+    }
+    if (!isUnmounted() && !isManualDisconnect()) {
+      programarReintento();
+      return { retried: true, refreshed: true, token: tokenRenovado };
+    }
+    return { retried: false, refreshed: true, token: tokenRenovado };
+  }
+
+  programarReintento();
+  return { retried: true, refreshed: false };
+};
+
+export const procesarCambioSesionWs = ({
+  socket,
+  storage = typeof localStorage !== 'undefined' ? localStorage : null,
+  limpiarTimerReconexion = () => {},
+  resetearIntentos = () => {},
+  setDesconectado = () => {},
+  isUnmounted = () => false,
+  isManualDisconnect = () => false,
+}) => {
+  if (isUnmounted() || !socket) return 'ignored';
+  const { token: nuevoToken } = resolveSocketAuthContext(storage);
+  if (!nuevoToken) {
+    limpiarTimerReconexion();
+    socket.auth = {};
+    socket.disconnect?.();
+    setDesconectado();
+    return 'disconnected';
+  }
+
+  const tokenAnterior = socket.auth?.token;
+  aplicarTokenEnSocket(socket, nuevoToken);
+  if (tokenAnterior !== nuevoToken) {
+    if (socket.connected) {
+      socket.emit('reauth', { token: nuevoToken }, (ack) => {
+        if (!ack?.ok && !isUnmounted() && !isManualDisconnect() && socket) {
+          socket.disconnect?.();
+          socket.connect?.();
+        }
+      });
+      return 'reauth';
+    }
+    if (!isManualDisconnect()) {
+      limpiarTimerReconexion();
+      resetearIntentos();
+      socket.connect?.();
+      return 'reconnected';
+    }
+  }
+  return 'unchanged';
+};
+
 /**
  * Hook personalizado `useWebSocket` (TAL-186):
  * - CA-1: Conexión automática al montar con inyección de JWT y desconexión limpia al desmontar.
@@ -534,9 +745,10 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
     if (token) query.token = token;
 
     const sock = socketFactory(wsUrl, {
-      autoConnect: true,
+      autoConnect: Boolean(token),
       transports: ['websocket', 'polling'],
-      reconnection: true,
+      // Desactivar reconexión paralela nativa para que programarReintentoConBackoff sea la única fuente con jitter
+      reconnection: false,
       reconnectionAttempts: maxRetries,
       reconnectionDelay: baseDelayMs,
       reconnectionDelayMax: maxDelayMs,
@@ -547,6 +759,8 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
     });
 
     socketRef.current = sock;
+
+    const renovarTokenSesionActiva = () => renovarTokenCompartidoWs({ wsUrl });
 
     const eventosRecientesRef = new Map();
 
@@ -622,14 +836,19 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
       }
     });
 
-    sock.on('connect_error', (err) => {
+    sock.on('connect_error', async (errorConexion) => {
       if (unmountedRef.current) return;
       if (typeof callbacksRef.current?.onError === 'function') {
-        callbacksRef.current.onError(err);
+        callbacksRef.current.onError(errorConexion);
       }
-      if (!manualDisconnectRef.current) {
-        programarReintentoConBackoff();
-      }
+      await procesarErrorConexionWs({
+        error: errorConexion,
+        socket: socketRef.current,
+        renovarToken: renovarTokenSesionActiva,
+        programarReintento: programarReintentoConBackoff,
+        isUnmounted: () => unmountedRef.current,
+        isManualDisconnect: () => manualDisconnectRef.current,
+      });
     });
 
     sock.on(WS_EVENTS.INCIDENCIA_ACTUALIZADA, (payload) =>
@@ -648,7 +867,6 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
       registrarEventoRecibido(WS_EVENTS.NUEVA_INCIDENCIA_LEGACY, payload),
     );
 
-    // TAL-184: Renovación transparente y reconexión limpia ante aviso proactivo 'token_expirado'
     let renovandoTokenWs = false;
     sock.on(WS_EVENTS.TOKEN_EXPIRADO, async (payload) => {
       if (unmountedRef.current || renovandoTokenWs) return;
@@ -659,69 +877,31 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
       }
 
       try {
-        if (typeof fetch === 'function' && typeof localStorage !== 'undefined') {
-          const refreshToken = localStorage.getItem('refreshToken');
-          const body = JSON.stringify(refreshToken ? { refreshToken } : {});
-          const headers = { 'Content-Type': 'application/json' };
-
-          let res = await fetch(`${wsUrl}/api/v1/autenticacion/renovar-token`, {
-            method: 'POST',
-            credentials: 'include',
-            headers,
-            body,
-          });
-          if (res.status === 404) {
-            res = await fetch(`${wsUrl}/api/v1/auth/refresh`, {
-              method: 'POST',
-              credentials: 'include',
-              headers,
-              body,
-            });
-          }
-
-          if (res.ok) {
-            const data = await res.json();
-            const nuevoToken = data?.accessToken || data?.token || data?.access_token;
-            if (nuevoToken && !unmountedRef.current && socketRef.current) {
-              localStorage.setItem('token', nuevoToken);
-              if (data?.refreshToken || data?.refresh_token) {
-                localStorage.setItem('refreshToken', data.refreshToken || data.refresh_token);
-              }
-              socketRef.current.auth = {
-                ...(socketRef.current.auth || {}),
-                token: nuevoToken,
-                bearer: `Bearer ${nuevoToken}`,
-              };
-              if (socketRef.current.io?.opts) {
-                socketRef.current.io.opts.query = {
-                  ...(socketRef.current.io.opts.query || {}),
-                  token: nuevoToken,
-                };
-              }
-              socketRef.current.disconnect();
-              if (!unmountedRef.current && !manualDisconnectRef.current) {
-                socketRef.current.connect();
-              }
-            }
-          }
-        }
-      } catch {
-        // Si falla el refresh proactivo, el flujo HTTP 401/reconexión estándar tomará control
+        await procesarTokenExpiradoWs({
+          socket: socketRef.current,
+          renovarToken: renovarTokenSesionActiva,
+          isUnmounted: () => unmountedRef.current,
+          isManualDisconnect: () => manualDisconnectRef.current,
+        });
       } finally {
         renovandoTokenWs = false;
       }
     });
 
     const handleSessionChange = () => {
-      if (unmountedRef.current || !socketRef.current) return;
-      const { token: nuevoToken } = resolveSocketAuthContext();
-      if (nuevoToken) {
-        socketRef.current.auth = {
-          ...(socketRef.current.auth || {}),
-          token: nuevoToken,
-          bearer: `Bearer ${nuevoToken}`,
-        };
-      }
+      procesarCambioSesionWs({
+        socket: socketRef.current,
+        limpiarTimerReconexion,
+        resetearIntentos: () => {
+          retryCountRef.current = 0;
+        },
+        setDesconectado: () => {
+          setIsConnected(false);
+          setSocketId(null);
+        },
+        isUnmounted: () => unmountedRef.current,
+        isManualDisconnect: () => manualDisconnectRef.current,
+      });
     };
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {

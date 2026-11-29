@@ -1,5 +1,8 @@
 config:
   target: "http://localhost:3000"
+  processor: "./processor.js"
+  plugins:
+    expect: {}
   phases:
     - duration: 5
       arrivalRate: 4
@@ -11,18 +14,29 @@ config:
 scenarios:
   - name: "Brute force POST /api/v1/auth/login"
     weight: 50
+    beforeScenario: "prepararCredencialesRateLimit"
     flow:
       - post:
           url: "/api/v1/auth/login"
           json:
-            correo: "reportante@uct.cl"
-            password: "password_incorrecto_tal10"
+            email: "{{ email_prueba }}"
+            password: "{{ password_incorrecta }}"
+          expect:
+            # Solo se aceptan 401 (credenciales invalidas) o 429 (limite alcanzado): nunca 5xx
+            - statusCode:
+                - 401
+                - 429
 
   - name: "Brute force POST /api/v1/autenticacion/inicio-sesion"
     weight: 50
+    beforeScenario: "prepararCredencialesRateLimit"
     flow:
       - post:
           url: "/api/v1/autenticacion/inicio-sesion"
           json:
-            correo: "reportante@uct.cl"
-            password: "password_incorrecto_tal10"
+            correo: "{{ email_prueba }}"
+            contrasena: "{{ password_incorrecta }}"
+          expect:
+            - statusCode:
+                - 401
+                - 429

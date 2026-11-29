@@ -9,7 +9,8 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 
 export interface IncidenciaActualizadaPayload {
   id_incidencia: string;
@@ -65,31 +66,155 @@ export class IncidenciasGateway
 
   private readonly logger = new Logger(IncidenciasGateway.name);
 
-  afterInit() {
+  constructor(@Optional() private readonly jwtService?: JwtService) {}
+
+  private extraerTokenHandshake(socket: Socket): string | null {
+    const handshake: any = socket?.handshake || {};
+    if (typeof handshake.auth?.token === 'string' && handshake.auth.token.trim()) {
+      const raw = handshake.auth.token.trim();
+      return /^Bearer\s+/i.test(raw) ? raw.replace(/^Bearer\s+/i, '').trim() : raw;
+    }
+    const authHeader = handshake.headers?.authorization;
+    if (typeof authHeader === 'string' && /^Bearer\s+/i.test(authHeader)) {
+      const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
+      if (bearer) return bearer;
+    }
+    const queryToken = Array.isArray(handshake.query?.token)
+      ? handshake.query.token[0]
+      : handshake.query?.token;
+    if (typeof queryToken === 'string' && queryToken.trim()) {
+      return queryToken.trim();
+    }
+    return null;
+  }
+
+  private normalizarRol(rolRaw?: string | null): string {
+    return String(rolRaw || '')
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase();
+  }
+
+  private verificarYConstruirUsuario(token: string) {
+    const payload: any = this.jwtService!.verify(token);
+    if (payload?.tokenUse !== 'access') {
+      throw new Error('Se requiere un access token');
+    }
+    const identificador = payload.sub || payload.userId;
+    const rol = this.normalizarRol(payload.rol || payload.role);
+    if (typeof identificador !== 'string' || !identificador || !rol) {
+      throw new Error('Claims del JWT incompletos');
+    }
+    return {
+      sub: identificador,
+      rol,
+      permissions: Array.isArray(payload.permissions) ? payload.permissions : [],
+      hasExplicitPermissions: Array.isArray(payload.permissions),
+    };
+  }
+
+  private autenticarSocketConJwt(client: Socket): any | null {
+    if (!this.jwtService) {
+      return null;
+    }
+    const token = this.extraerTokenHandshake(client);
+    if (!token) {
+      const errorAutenticacion: any = new Error('Token de acceso requerido en handshake WebSocket');
+      errorAutenticacion.data = { code: 4401 };
+      throw errorAutenticacion;
+    }
+    try {
+      const usuarioVerificado = this.verificarYConstruirUsuario(token);
+      client.data = client.data || {};
+      client.data.user = usuarioVerificado;
+      return usuarioVerificado;
+    } catch {
+      const errorAutenticacion: any = new Error('Token JWT inválido o expirado en handshake WebSocket');
+      errorAutenticacion.data = { code: 4401 };
+      throw errorAutenticacion;
+    }
+  }
+
+  private esUsuarioCoordinador(usuario: any): boolean {
+    if (!usuario) return false;
+    const permisos: string[] = Array.isArray(usuario.permissions) ? usuario.permissions : [];
+    if (usuario.hasExplicitPermissions || permisos.length > 0) {
+      return (
+        permisos.includes('COORDINADOR') ||
+        permisos.includes('ordenes:asignar') ||
+        permisos.includes('usuarios:gestionar')
+      );
+    }
+    const rol = this.normalizarRol(usuario.rol);
+    return ['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rol);
+  }
+
+  private tieneAccesoLecturaIncidencias(usuario: any): boolean {
+    if (!usuario) return false;
+    const permisos: string[] = Array.isArray(usuario.permissions) ? usuario.permissions : [];
+    if (usuario.hasExplicitPermissions || permisos.length > 0) {
+      return permisos.includes('incidencias:ver');
+    }
+    const rol = this.normalizarRol(usuario.rol);
+    return ['REPORTANTE', 'TECNICO', 'SUPERVISOR', 'COORDINADOR', 'ADMINISTRADOR'].includes(rol);
+  }
+
+  afterInit(server?: Server) {
     this.logger.log('[WS] IncidenciasGateway inicializado para WebSockets');
+    if (server && typeof server.use === 'function' && this.jwtService) {
+      server.use((socket, next) => {
+        try {
+          this.autenticarSocketConJwt(socket);
+          next();
+        } catch (err: any) {
+          next(err);
+        }
+      });
+    }
   }
 
   handleConnection(client: Socket) {
+    let verifiedUser = client?.data?.user || null;
+    if (this.jwtService && !verifiedUser) {
+      try {
+        verifiedUser = this.autenticarSocketConJwt(client);
+      } catch {
+        client.disconnect?.(true);
+        return;
+      }
+    }
+
     this.logger.log(`[WS] Cliente conectado: ${client.id}`);
     const query = client.handshake?.query;
 
     if (query?.incidencia) {
-      const room = `incidencia_${query.incidencia}`;
-      client.join(room);
-      this.logger.log(`[WS] Cliente ${client.id} auto-unido a sala ${room}`);
+      const salaIncidencia = `incidencia_${query.incidencia}`;
+      if (this.esSalaPermitida(salaIncidencia, client)) {
+        client.join(salaIncidencia);
+        this.logger.log(`[WS] Cliente ${client.id} auto-unido a sala ${salaIncidencia}`);
+      }
     }
 
     if (query?.edificio) {
-      const room = `edificio_${query.edificio}`;
-      client.join(room);
-      this.logger.log(`[WS] Cliente ${client.id} auto-unido a sala ${room}`);
+      const salaEdificio = `edificio_${query.edificio}`;
+      if (this.esSalaPermitida(salaEdificio, client)) {
+        client.join(salaEdificio);
+        this.logger.log(`[WS] Cliente ${client.id} auto-unido a sala ${salaEdificio}`);
+      }
     }
 
-    if (query?.rol) {
-      const rolUpper = String(query.rol).toUpperCase();
-      const roomRol = `rol_${rolUpper}`;
-      client.join(roomRol);
-      if (['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolUpper)) {
+    const rolConfiable = this.jwtService
+      ? verifiedUser?.rol
+      : verifiedUser?.rol || (query?.rol ? this.normalizarRol(String(query.rol)) : '');
+
+    if (rolConfiable) {
+      const salaRol = `rol_${rolConfiable}`;
+      client.join(salaRol);
+      const debeUnirseACoordinadores = this.jwtService
+        ? this.esUsuarioCoordinador(verifiedUser)
+        : ['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolConfiable);
+      if (debeUnirseACoordinadores) {
         client.join('coordinadores');
         this.logger.log(
           `[WS] Cliente ${client.id} auto-unido a sala coordinadores`,
@@ -121,6 +246,65 @@ export class IncidenciasGateway
     return this.handleJoinRoom(client, data);
   }
 
+  private esSalaPermitida(roomName: string, client: Socket): boolean {
+    if (!this.jwtService) return true;
+    const usuario = client?.data?.user;
+    if (!usuario) return false;
+    const salaLimpia = String(roomName || '').trim();
+    if (!salaLimpia) return false;
+
+    const rol = this.normalizarRol(usuario.rol);
+    const esCoord = this.esUsuarioCoordinador(usuario);
+
+    if (salaLimpia === 'coordinadores') return esCoord;
+    if (salaLimpia.startsWith('rol_')) {
+      const rolDestino = this.normalizarRol(salaLimpia.slice(4));
+      return esCoord || (Boolean(rol) && rol === rolDestino);
+    }
+    if (salaLimpia === 'incidencias') {
+      return this.tieneAccesoLecturaIncidencias(usuario);
+    }
+    if (salaLimpia.startsWith('incidencia_') || salaLimpia.startsWith('edificio_')) {
+      const sufijo = salaLimpia.slice(salaLimpia.indexOf('_') + 1).trim();
+      return Boolean(sufijo) && this.tieneAccesoLecturaIncidencias(usuario);
+    }
+    return false;
+  }
+
+  @SubscribeMessage('reauth')
+  handleReauth(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: string | { token?: string },
+  ) {
+    if (!this.jwtService) {
+      return { ok: true };
+    }
+    const tokenCrudo =
+      typeof data === 'string'
+        ? data.trim()
+        : typeof data?.token === 'string'
+          ? data.token.trim()
+          : '';
+    const tokenLimpio = /^Bearer\s+/i.test(tokenCrudo)
+      ? tokenCrudo.replace(/^Bearer\s+/i, '').trim()
+      : tokenCrudo;
+
+    if (!tokenLimpio) {
+      client.disconnect?.(true);
+      return { ok: false, code: 4401, message: 'Token de acceso requerido' };
+    }
+
+    try {
+      const usuarioActualizado = this.verificarYConstruirUsuario(tokenLimpio);
+      client.data = client.data || {};
+      client.data.user = usuarioActualizado;
+      return { ok: true };
+    } catch {
+      client.disconnect?.(true);
+      return { ok: false, code: 4401, message: 'Token JWT inválido o expirado' };
+    }
+  }
+
   @SubscribeMessage('join_room')
   handleJoinRoom(
     @ConnectedSocket() client: Socket,
@@ -137,16 +321,14 @@ export class IncidenciasGateway
           rol?: string;
         },
   ) {
-    const salasUnidas: string[] = [];
+    const candidatas = new Set<string>();
 
-    if (typeof data === 'string') {
-      client.join(data);
-      salasUnidas.push(data);
-    } else if (data) {
+    if (typeof data === 'string' && data.trim()) {
+      candidatas.add(data.trim());
+    } else if (data && typeof data === 'object') {
       const roomName = data.room || data.sala;
       if (roomName) {
-        client.join(roomName);
-        salasUnidas.push(roomName);
+        candidatas.add(roomName);
       }
       const roomList = Array.isArray(data.rooms)
         ? data.rooms
@@ -155,33 +337,41 @@ export class IncidenciasGateway
           : [];
       for (const r of roomList) {
         if (r) {
-          client.join(r);
-          salasUnidas.push(r);
+          candidatas.add(r);
         }
       }
       if (data.id_incidencia) {
-        const roomInc = `incidencia_${data.id_incidencia}`;
-        client.join(roomInc);
-        salasUnidas.push(roomInc);
+        candidatas.add(`incidencia_${data.id_incidencia}`);
       }
       if (data.id_edificio) {
-        const roomEd = `edificio_${data.id_edificio}`;
-        client.join(roomEd);
-        salasUnidas.push(roomEd);
+        candidatas.add(`edificio_${data.id_edificio}`);
       }
       if (data.rol) {
-        const rolUpper = String(data.rol).toUpperCase();
-        const roomRol = `rol_${rolUpper}`;
-        client.join(roomRol);
-        salasUnidas.push(roomRol);
+        const rolUpper = this.normalizarRol(String(data.rol));
+        candidatas.add(`rol_${rolUpper}`);
         if (['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolUpper)) {
-          client.join('coordinadores');
-          salasUnidas.push('coordinadores');
+          candidatas.add('coordinadores');
         }
       }
     }
 
-    return { status: 'joined', rooms: salasUnidas };
+    const salasUnidas: string[] = [];
+    const salasDenegadas: string[] = [];
+
+    for (const sala of candidatas) {
+      if (this.esSalaPermitida(sala, client)) {
+        client.join(sala);
+        salasUnidas.push(sala);
+      } else {
+        salasDenegadas.push(sala);
+      }
+    }
+
+    return {
+      status: 'joined',
+      rooms: salasUnidas,
+      ...(salasDenegadas.length > 0 ? { denied: salasDenegadas } : {}),
+    };
   }
 
   @SubscribeMessage('dejar_sala')

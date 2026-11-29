@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import {
   FiSearch,
   FiPlus,
@@ -6,6 +6,8 @@ import {
   FiX,
   FiShield,
   FiAlertTriangle,
+  FiEye,
+  FiEyeOff,
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
 import SkeletonTable from '../components/SkeletonTable';
@@ -21,6 +23,15 @@ import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 const ROLES_SISTEMA = ['ADMINISTRADOR', 'SUPERVISOR', 'TECNICO', 'REPORTANTE'];
+const SEGUNDOS_CONFIRMACION_BAJA = 5;
+
+const getNombreUsuario = (usr) =>
+  `${usr?.nombre || ''} ${usr?.apellido || ''}`.trim() || 'Usuario';
+
+const getCorreoUsuario = (usr) => usr?.correo || usr?.email || 'sin correo';
+
+const getRolUsuario = (usr) =>
+  String(usr?.rol?.nombre_rol || usr?.rol || 'REPORTANTE').toUpperCase();
 
 const Usuarios = () => {
   const { showToast } = useToast();
@@ -32,8 +43,10 @@ const Usuarios = () => {
   const [terminoBusqueda, setTerminoBusqueda] = useState('');
   const [filtroRol, setFiltroRol] = useState('Todos');
   const [actualizandoRolId, setActualizandoRolId] = useState(null);
+  const [cambioRolPendiente, setCambioRolPendiente] = useState(null);
   const [usuarioAEliminar, setUsuarioAEliminar] = useState(null);
   const [eliminando, setEliminando] = useState(false);
+  const [segundosEsperaBaja, setSegundosEsperaBaja] = useState(0);
 
   const [modalCrearAbierto, setModalCrearAbierto] = useState(false);
   const [creando, setCreando] = useState(false);
@@ -45,17 +58,64 @@ const Usuarios = () => {
     password: '',
     rol: 'REPORTANTE',
   });
+  const [confirmarContrasena, setConfirmarContrasena] = useState('');
+  const [mostrarContrasena, setMostrarContrasena] = useState(false);
+  const [mostrarConfirmarContrasena, setMostrarConfirmarContrasena] = useState(false);
+  const clicInicioEnFondoModalCrearRef = useRef(false);
+  const clicInicioEnFondoModalCambioRolRef = useRef(false);
+  const clicInicioEnFondoModalEliminarRef = useRef(false);
+
+  const cerrarModalCrearUsuario = useCallback(() => {
+    if (creando) return;
+    setModalCrearAbierto(false);
+    setConfirmarContrasena('');
+    setMostrarContrasena(false);
+    setMostrarConfirmarContrasena(false);
+  }, [creando]);
+
+  const contrasenasNoCoinciden =
+    confirmarContrasena.length > 0 && confirmarContrasena !== nuevoUsuario.password;
+  const contrasenasCoinciden =
+    nuevoUsuario.password.length >= 6 && confirmarContrasena === nuevoUsuario.password;
 
   const modalCrearRef = useFocusTrap(modalCrearAbierto, {
-    onClose: () => {
-      if (!creando) setModalCrearAbierto(false);
-    },
+    onClose: cerrarModalCrearUsuario,
   });
 
+  const cerrarModalCambioRol = useCallback(() => {
+    if (actualizandoRolId) return;
+    setCambioRolPendiente(null);
+  }, [actualizandoRolId]);
+
+  const modalCambioRolRef = useFocusTrap(Boolean(cambioRolPendiente), {
+    onClose: cerrarModalCambioRol,
+  });
+
+  const abrirModalEliminarUsuario = useCallback((usuarioSeleccionado) => {
+    setUsuarioAEliminar(usuarioSeleccionado);
+    setSegundosEsperaBaja(SEGUNDOS_CONFIRMACION_BAJA);
+  }, []);
+
+  const cerrarModalEliminarUsuario = useCallback(() => {
+    if (eliminando) return;
+    setUsuarioAEliminar(null);
+    setSegundosEsperaBaja(0);
+  }, [eliminando]);
+
+  useEffect(() => {
+    if (!usuarioAEliminar) return undefined;
+
+    const temporizador = setInterval(() => {
+      setSegundosEsperaBaja((segundosRestantes) =>
+        segundosRestantes > 1 ? segundosRestantes - 1 : 0,
+      );
+    }, 1000);
+
+    return () => clearInterval(temporizador);
+  }, [usuarioAEliminar]);
+
   const modalEliminarRef = useFocusTrap(Boolean(usuarioAEliminar), {
-    onClose: () => {
-      if (!eliminando) setUsuarioAEliminar(null);
-    },
+    onClose: cerrarModalEliminarUsuario,
   });
 
   const fetchUsuariosCallback = useCallback(async (page, limit) => {
@@ -117,10 +177,22 @@ const Usuarios = () => {
     });
   }, [usuarios, terminoBusqueda, filtroRol]);
 
-  const handleCambioRol = async (usr, nuevoRol) => {
+  const solicitarCambioRol = (usr, nuevoRol) => {
     const idTarget = usr.id_usuario || usr.id;
-    const rolAnterior = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
+    const rolAnterior = getRolUsuario(usr);
     if (!idTarget || nuevoRol === rolAnterior) return;
+    setCambioRolPendiente({ usr, nuevoRol });
+  };
+
+  const confirmarCambioRol = async () => {
+    if (!cambioRolPendiente) return;
+    const { usr, nuevoRol } = cambioRolPendiente;
+    const idTarget = usr.id_usuario || usr.id;
+    const rolAnterior = getRolUsuario(usr);
+    if (!idTarget || nuevoRol === rolAnterior) {
+      setCambioRolPendiente(null);
+      return;
+    }
 
     setActualizandoRolId(idTarget);
     try {
@@ -133,6 +205,7 @@ const Usuarios = () => {
         )
       );
       showToast(`Rol de ${usr.nombre || usr.correo} actualizado a ${nuevoRol}`, 'success');
+      setCambioRolPendiente(null);
     } catch (err) {
       showToast(
         err.response?.data?.message || err.response?.data?.mensaje || 'No fue posible actualizar el rol del usuario',
@@ -144,7 +217,7 @@ const Usuarios = () => {
   };
 
   const confirmarEliminacionUsuario = async () => {
-    if (!usuarioAEliminar) return;
+    if (!usuarioAEliminar || segundosEsperaBaja > 0) return;
     const idTarget = usuarioAEliminar.id_usuario || usuarioAEliminar.id;
     setEliminando(true);
     try {
@@ -155,6 +228,7 @@ const Usuarios = () => {
         'success'
       );
       setUsuarioAEliminar(null);
+      setSegundosEsperaBaja(0);
     } catch (err) {
       showToast(
         err.response?.data?.message || err.response?.data?.mensaje || 'Error al eliminar el usuario',
@@ -165,8 +239,8 @@ const Usuarios = () => {
     }
   };
 
-  const handleCrearUsuario = async (e) => {
-    e.preventDefault();
+  const handleCrearUsuario = async (evento) => {
+    evento.preventDefault();
     if (creando) return;
 
     if (
@@ -180,10 +254,15 @@ const Usuarios = () => {
       return;
     }
 
+    if (nuevoUsuario.password !== confirmarContrasena) {
+      showToast('Las contraseñas no coinciden. Verifica ambos campos antes de continuar.', 'error');
+      return;
+    }
+
     setCreando(true);
     try {
       const creado = await crearUsuarioAdmin(nuevoUsuario);
-      setUsuarios((prev) => [creado, ...prev]);
+      setUsuarios((estadoAnterior) => [creado, ...estadoAnterior]);
       showToast(`Usuario ${creado.nombre} (${creado.rol}) registrado exitosamente`, 'success');
       setModalCrearAbierto(false);
       setNuevoUsuario({
@@ -194,11 +273,14 @@ const Usuarios = () => {
         password: '',
         rol: 'REPORTANTE',
       });
-    } catch (err) {
-      const msg = Array.isArray(err.response?.data?.message)
-        ? err.response.data.message.join(', ')
-        : err.response?.data?.message || err.response?.data?.mensaje || 'Error al registrar el usuario';
-      showToast(msg, 'error');
+      setConfirmarContrasena('');
+      setMostrarContrasena(false);
+      setMostrarConfirmarContrasena(false);
+    } catch (error) {
+      const mensajeError = Array.isArray(error.response?.data?.message)
+        ? error.response.data.message.join(', ')
+        : error.response?.data?.mensaje || error.response?.data?.message || 'Error al registrar el usuario';
+      showToast(mensajeError, 'error');
     } finally {
       setCreando(false);
     }
@@ -223,7 +305,7 @@ const Usuarios = () => {
             <button
               type="button"
               onClick={() => setModalCrearAbierto(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              className="btn-hover-primary inline-flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-bold shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
             >
               <FiPlus className="w-4 h-4" aria-hidden="true" />
               <span>Nuevo Usuario</span>
@@ -327,7 +409,7 @@ const Usuarios = () => {
                           aria-label={`Cambiar rol de ${nombreCompleto}`}
                           disabled={esMiCuenta || actualizandoRolId === idUsr}
                           value={rolActual}
-                          onChange={(e) => void handleCambioRol(usr, e.target.value)}
+                          onChange={(e) => solicitarCambioRol(usr, e.target.value)}
                           className="flex-1 px-2.5 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg bg-white text-gray-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
                           {ROLES_SISTEMA.map((r) => (
@@ -339,7 +421,7 @@ const Usuarios = () => {
                         <button
                           type="button"
                           disabled={esMiCuenta}
-                          onClick={() => setUsuarioAEliminar(usr)}
+                          onClick={() => abrirModalEliminarUsuario(usr)}
                           aria-label={`Eliminar usuario ${nombreCompleto}`}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                           title={esMiCuenta ? 'No puedes eliminar tu propia cuenta activa' : 'Eliminar usuario'}
@@ -439,7 +521,7 @@ const Usuarios = () => {
                                 aria-label={`Cambiar rol de ${nombreCompleto}`}
                                 disabled={esMiCuenta || actualizandoRolId === idUsr}
                                 value={rolActual}
-                                onChange={(e) => void handleCambioRol(usr, e.target.value)}
+                                onChange={(e) => solicitarCambioRol(usr, e.target.value)}
                                 title={
                                   esMiCuenta
                                     ? 'No puedes modificar el rol de tu propia sesión activa'
@@ -473,7 +555,7 @@ const Usuarios = () => {
                             <button
                               type="button"
                               disabled={esMiCuenta}
-                              onClick={() => setUsuarioAEliminar(usr)}
+                              onClick={() => abrirModalEliminarUsuario(usr)}
                               title={
                                 esMiCuenta
                                   ? 'No puedes eliminar tu propia cuenta activa'
@@ -510,6 +592,69 @@ const Usuarios = () => {
         </div>
       </div>
 
+      {/* Modal Confirmar Cambio de Rol */}
+      {cambioRolPendiente && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-modal-cambiar-rol"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
+          onMouseDown={(evento) => {
+            clicInicioEnFondoModalCambioRolRef.current = evento.target === evento.currentTarget;
+          }}
+          onClick={(evento) => {
+            const inicioEnFondo = clicInicioEnFondoModalCambioRolRef.current;
+            clicInicioEnFondoModalCambioRolRef.current = false;
+            if (inicioEnFondo && evento.target === evento.currentTarget) {
+              cerrarModalCambioRol();
+            }
+          }}
+        >
+          <div
+            ref={modalCambioRolRef}
+            tabIndex={-1}
+            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-md p-6 space-y-4 focus:outline-none"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-primary-50 text-primary flex items-center justify-center flex-shrink-0">
+                <FiShield className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2
+                  id="titulo-modal-cambiar-rol"
+                  className="text-base font-bold text-gray-900 leading-snug"
+                >
+                  {`¿Desea asignar el rol ${cambioRolPendiente.nuevoRol} a ${getNombreUsuario(
+                    cambioRolPendiente.usr,
+                  )} (${getCorreoUsuario(cambioRolPendiente.usr)})?`}
+                </h2>
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  <strong className="text-amber-700 font-bold">Atención:</strong> Esta acción modificará de inmediato los permisos de acceso de la cuenta en el sistema.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={Boolean(actualizandoRolId)}
+                onClick={cerrarModalCambioRol}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(actualizandoRolId)}
+                onClick={() => void confirmarCambioRol()}
+                className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+              >
+                {actualizandoRolId ? 'Asignando...' : 'Asignar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modal Crear Nuevo Usuario */}
       {modalCrearAbierto && (
         <div
@@ -517,8 +662,15 @@ const Usuarios = () => {
           aria-modal="true"
           aria-labelledby="titulo-modal-nuevo-usuario"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !creando) setModalCrearAbierto(false);
+          onMouseDown={(evento) => {
+            clicInicioEnFondoModalCrearRef.current = evento.target === evento.currentTarget;
+          }}
+          onClick={(evento) => {
+            const inicioEnFondo = clicInicioEnFondoModalCrearRef.current;
+            clicInicioEnFondoModalCrearRef.current = false;
+            if (inicioEnFondo && evento.target === evento.currentTarget) {
+              cerrarModalCrearUsuario();
+            }
           }}
         >
           <div
@@ -535,7 +687,7 @@ const Usuarios = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setModalCrearAbierto(false)}
+                onClick={cerrarModalCrearUsuario}
                 disabled={creando}
                 aria-label="Cerrar modal de nuevo usuario"
                 className="p-1.5 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
@@ -629,31 +781,129 @@ const Usuarios = () => {
                 <label htmlFor="nuevo-usr-pass" className="block text-xs font-bold text-gray-700 mb-1">
                   Contraseña Inicial (mín. 6 caracteres) *
                 </label>
-                <input
-                  id="nuevo-usr-pass"
-                  type="password"
-                  required
-                  minLength={6}
-                  autoComplete="new-password"
-                  value={nuevoUsuario.password}
-                  onChange={(e) => setNuevoUsuario((p) => ({ ...p, password: e.target.value }))}
-                  placeholder="••••••••"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
-                />
+                <div className="relative">
+                  <input
+                    id="nuevo-usr-pass"
+                    type={mostrarContrasena ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={nuevoUsuario.password}
+                    onChange={(evento) =>
+                      setNuevoUsuario((estadoAnterior) => ({
+                        ...estadoAnterior,
+                        password: evento.target.value,
+                      }))
+                    }
+                    placeholder="••••••••"
+                    className="w-full pl-3 pr-10 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMostrarContrasena((visibleActual) => !visibleActual)}
+                    title={mostrarContrasena ? 'Ocultar contraseña' : 'Ver contraseña'}
+                    aria-label={mostrarContrasena ? 'Ocultar contraseña' : 'Ver contraseña'}
+                    aria-pressed={mostrarContrasena}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-600 hover:text-gray-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    {mostrarContrasena ? (
+                      <FiEyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <FiEye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="nuevo-usr-confirmar-pass"
+                  className="block text-xs font-bold text-gray-700 mb-1"
+                >
+                  Confirmar Contraseña *
+                </label>
+                <div className="relative">
+                  <input
+                    id="nuevo-usr-confirmar-pass"
+                    type={mostrarConfirmarContrasena ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={confirmarContrasena}
+                    onChange={(evento) => setConfirmarContrasena(evento.target.value)}
+                    placeholder="••••••••"
+                    aria-invalid={contrasenasNoCoinciden ? 'true' : undefined}
+                    aria-describedby={
+                      contrasenasNoCoinciden
+                        ? 'nuevo-usr-confirmar-error'
+                        : contrasenasCoinciden
+                          ? 'nuevo-usr-confirmar-ok'
+                          : undefined
+                    }
+                    className={`w-full pl-3 pr-10 py-2 border rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      contrasenasNoCoinciden
+                        ? 'border-red-400 focus:border-red-500'
+                        : 'border-gray-300 focus:border-primary'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMostrarConfirmarContrasena((visibleActual) => !visibleActual)
+                    }
+                    title={
+                      mostrarConfirmarContrasena
+                        ? 'Ocultar confirmación de contraseña'
+                        : 'Ver confirmación de contraseña'
+                    }
+                    aria-label={
+                      mostrarConfirmarContrasena
+                        ? 'Ocultar confirmación de contraseña'
+                        : 'Ver confirmación de contraseña'
+                    }
+                    aria-pressed={mostrarConfirmarContrasena}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-600 hover:text-gray-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    {mostrarConfirmarContrasena ? (
+                      <FiEyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <FiEye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                {contrasenasNoCoinciden && (
+                  <p
+                    id="nuevo-usr-confirmar-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-700"
+                  >
+                    Las contraseñas no coinciden.
+                  </p>
+                )}
+                {contrasenasCoinciden && (
+                  <p
+                    id="nuevo-usr-confirmar-ok"
+                    role="status"
+                    aria-live="polite"
+                    className="mt-1 text-xs font-medium text-emerald-700"
+                  >
+                    Las contraseñas coinciden.
+                  </p>
+                )}
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   disabled={creando}
-                  onClick={() => setModalCrearAbierto(false)}
+                  onClick={cerrarModalCrearUsuario}
                   className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  disabled={creando}
+                  disabled={creando || contrasenasNoCoinciden}
                   className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
                 >
                   {creando ? 'Registrando...' : 'Crear Usuario'}
@@ -671,8 +921,15 @@ const Usuarios = () => {
           aria-modal="true"
           aria-labelledby="titulo-modal-eliminar-usuario"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !eliminando) setUsuarioAEliminar(null);
+          onMouseDown={(evento) => {
+            clicInicioEnFondoModalEliminarRef.current = evento.target === evento.currentTarget;
+          }}
+          onClick={(evento) => {
+            const inicioEnFondo = clicInicioEnFondoModalEliminarRef.current;
+            clicInicioEnFondoModalEliminarRef.current = false;
+            if (inicioEnFondo && evento.target === evento.currentTarget) {
+              cerrarModalEliminarUsuario();
+            }
           }}
         >
           <div
@@ -680,40 +937,53 @@ const Usuarios = () => {
             tabIndex={-1}
             className="bg-white rounded-2xl shadow-xl border border-red-200 w-full max-w-md p-6 space-y-4 focus:outline-none"
           >
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-full bg-red-100 text-red-700 flex items-center justify-center flex-shrink-0">
-                <FiAlertTriangle className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <div className="space-y-1">
-                <h2 id="titulo-modal-eliminar-usuario" className="text-base font-bold text-gray-900">
-                  ¿Dar de baja a este usuario?
-                </h2>
-                <p className="text-xs text-gray-600 leading-relaxed">
-                  Se desactivará la cuenta de{' '}
-                  <strong>
-                    {`${usuarioAEliminar.nombre || ''} ${usuarioAEliminar.apellido || ''}`.trim() ||
-                      usuarioAEliminar.correo}
-                  </strong>
-                  , revocando su acceso al sistema pero conservando el historial de sus registros.
-                </p>
-              </div>
-            </div>
+            {(() => {
+              const nombreUsuarioEliminar = `${usuarioAEliminar.nombre || ''} ${usuarioAEliminar.apellido || ''}`.trim();
+              const correoUsuarioEliminar = usuarioAEliminar.correo || usuarioAEliminar.email || '';
+              return (
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-full bg-red-100 text-red-700 flex items-center justify-center flex-shrink-0">
+                    <FiAlertTriangle className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <h2 id="titulo-modal-eliminar-usuario" className="text-base font-bold text-gray-900">
+                      ¿Dar de baja a este usuario?
+                    </h2>
+                    <p className="text-xs text-gray-600 leading-relaxed">
+                      Se desactivará la cuenta de{' '}
+                      <strong>{nombreUsuarioEliminar || correoUsuarioEliminar}</strong>
+                      {nombreUsuarioEliminar && correoUsuarioEliminar ? (
+                        <>
+                          {' '}
+                          <span className="font-mono text-gray-800">{correoUsuarioEliminar}</span>
+                        </>
+                      ) : null}
+                      , revocando su acceso al sistema pero conservando el historial de sus registros.
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 disabled={eliminando}
-                onClick={() => setUsuarioAEliminar(null)}
+                onClick={cerrarModalEliminarUsuario}
                 className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 Cancelar
               </button>
               <button
                 type="button"
-                disabled={eliminando}
+                disabled={eliminando || segundosEsperaBaja > 0}
                 onClick={() => void confirmarEliminacionUsuario()}
-                className="px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
+                className="px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold shadow-sm disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
               >
-                {eliminando ? 'Eliminando...' : 'Confirmar Baja'}
+                {eliminando
+                  ? 'Eliminando...'
+                  : segundosEsperaBaja > 0
+                    ? `Confirmar Baja (${segundosEsperaBaja}s)`
+                    : 'Confirmar Baja'}
               </button>
             </div>
           </div>

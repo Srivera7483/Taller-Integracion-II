@@ -56,20 +56,24 @@ describe('MailService', () => {
       expect(service.isConfigured()).toBe(true);
     });
 
-    it('debe activar fallback seguro en entorno de desarrollo/test cuando no hay credenciales SMTP', () => {
+    it('debe DESACTIVAR simulación y retornar fallo en desarrollo/test cuando no hay credenciales SMTP', async () => {
       configService.get.mockImplementation((key: string) => {
         if (key === 'NODE_ENV') return 'development';
         return undefined as any;
       });
       service.inicializarTransporte();
 
-      expect(nodemailer.createTransport).toHaveBeenCalledWith(
-        expect.objectContaining({
-          jsonTransport: true,
-        }),
-      );
-      expect(service.isFallback()).toBe(true);
-      expect(service.isConfigured()).toBe(true);
+      expect(service.isFallback()).toBe(false);
+      expect(service.isConfigured()).toBe(false);
+
+      const res = await service.enviarCorreo({
+        to: 'dest@institucion.edu',
+        subject: 'Alerta Dev',
+        html: '<p>Test</p>',
+      });
+
+      expect(res.success).toBe(false);
+      expect(res.isFallback).toBe(false);
     });
 
     it('debe DESACTIVAR fallback en entorno de producción si faltan credenciales SMTP', async () => {

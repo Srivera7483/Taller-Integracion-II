@@ -14,8 +14,9 @@ import {
 } from 'react-icons/fi';
 import { useToast } from '../context/ToastContext';
 import NetworkStatusContext from '../context/NetworkStatusContext';
-import { saveIncidencia } from '../services/incidenciasStorage';
 import { createIncidencia } from '../services/incidenciasService';
+import { getUsuarioActual } from '../services/authService';
+import { encolarAccionSincronizable } from '../services/sync/syncManager';
 import ModalPrevisualizadorImagen from './ModalPrevisualizadorImagen';
 import ImageUploader from './ImageUploader';
 import OfflineActionModal, { ACTION_TYPES, DEFAULT_OFFLINE_MESSAGE } from './OfflineActionModal';
@@ -42,6 +43,13 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { showToast } = useToast();
+  const usuarioSesion = getUsuarioActual();
+  const esRolTecnico =
+    String(usuarioSesion?.rol || usuarioSesion?.role || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase() === 'TECNICO';
 
   // Extraer ID del activo desde varios posibles parámetros de URL
   const assetFromUrl =
@@ -345,20 +353,9 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
 
     const descripcionCompleta = `[Categoría: ${categoria}] [Ubicación: ${ubicacion}]\n${descripcion.trim()}`;
 
-    // Resolver ID de activo si es código QR o identificador amigable
+    // Resolver ID real de activo si se ingresó código QR o número de serie
     let resolvedActivoId = idActivo.trim();
     let isUuid = UUID_V4_REGEX.test(resolvedActivoId);
-
-    const mapaConocido = {
-      'ACT-2026-0001': 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-      'ACT-2026-0002': '550e8400-e29b-41d4-a716-446655440000',
-      'ACT-2026-0003': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-      'SN-RC-1111-04': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-      'SN-RC-1111-042': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-      'SN-MPM2-2023-001': '550e8400-e29b-41d4-a716-446655440000',
-      'SW-CORE-01': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-      'SRV-BLADE-07': 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-    };
 
     if (!isUuid) {
       // 1. Resolver contra el catálogo real ya cargado en memoria (ej. UCT-PRJ-01 -> UUID real de PostgreSQL)
@@ -373,7 +370,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
         resolvedActivoId = enCatalogo.id;
         isUuid = true;
       } else if (!esOffline) {
-        // 2. Intentar resolver vía API de activos (código QR, número de serie o ID)
+        // 2. Resolver vía API real de activos (código QR, número de serie o ID)
         try {
           const qrResp = await api.get(`/activos/validar-qr?codigoQr=${encodeURIComponent(resolvedActivoId)}`);
           if (qrResp.data?.valido && qrResp.data?.activo?.id) {
@@ -384,30 +381,19 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
             }
           }
         } catch {
-          // Si la API falla (microservicio ms-activos apagado o código mock), continuar al fallback
+          // El manejo se realiza a continuación al validar UUID real
         }
-      }
-
-      // 3. Fallback a mapa conocido de demostración
-      if (!isUuid && mapaConocido[resolvedActivoId.toUpperCase()]) {
-        resolvedActivoId = mapaConocido[resolvedActivoId.toUpperCase()];
-        isUuid = true;
       }
     }
 
-    // Si aún no es un UUID válido (no encontrado en BD ni en catálogo conocido)
+    // Si aún no es un UUID válido de un activo real en inventario, detener sin inventar UUIDs ficticios
     if (!isUuid || !UUID_V4_REGEX.test(resolvedActivoId)) {
-      if (esOffline || !isOnline || !isServerReachable) {
-        resolvedActivoId = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
-        isUuid = true;
-      } else {
-        showToast(
-          `El ID "${idActivo}" no corresponde a ningún activo registrado. Verifícalo e inténtalo de nuevo.`,
-          'error'
-        );
-        setIsSubmitting(false);
-        return;
-      }
+      showToast(
+        `El ID "${idActivo}" no corresponde a ningún activo registrado. Verifícalo e inténtalo de nuevo.`,
+        'error'
+      );
+      setIsSubmitting(false);
+      return;
     }
 
     const payloadApi = {
@@ -416,66 +402,91 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       descripcion: descripcionCompleta,
     };
 
-    let idGenerado = null;
-
-    if (!esOffline) {
+    if (esOffline) {
       try {
-        const resp = await createIncidencia(payloadApi);
-        idGenerado = resp?.id_incidencia || resp?.id;
-      } catch (err) {
-        // Detección explícita de Kill Switch (HTTP 503 con header X-Kill-Switch)
-        const isKillSwitch =
-          err.response?.status === 503 &&
-          (err.response?.headers?.['x-kill-switch'] === 'true' || err.response?.data?.killSwitch);
-
-        if (isKillSwitch) {
-          const motivo = err.response?.data?.motivo || err.response?.data?.mensaje || 'Sistema en suspensión por mantenimiento de emergencia.';
-          showToast(`[MANTENIMIENTO] ${motivo}`, 'error');
-          setIsSubmitting(false);
-          return;
+        await encolarAccionSincronizable({
+          tipo: 'crear_incidencia',
+          payload: payloadApi,
+        });
+        clearDrafts('incidencia');
+        showToast(DEFAULT_OFFLINE_MESSAGE, 'info');
+        if (onCancel) {
+          onCancel();
+        } else {
+          navigate('/incidencias');
         }
-
-        // Si fue un 400 u otro error de validación de backend, notificar adecuadamente
-        if (err.response?.status === 400) {
-          const mensajeError = Array.isArray(err.response?.data?.message)
-            ? err.response.data.message.join(', ')
-            : (err.response?.data?.mensaje || 'Los datos enviados son inválidos.');
-          showToast(`Error de validación: ${mensajeError}`, 'error');
-          setIsSubmitting(false);
-          return;
-        }
-
-        // TAL-183: Si el microservicio de incidencias está apagado o inaccesible (502/503/504/red),
-        // activar inmediatamente el modal para resguardar los datos en la cola local.
-        const esFalloConexionServidor =
-          !err.response ||
-          err.response?.status === 502 ||
-          err.response?.status === 503 ||
-          err.response?.status === 504 ||
-          err.code === 'ERR_NETWORK' ||
-          err.message === 'Network Error';
-
-        if (esFalloConexionServidor) {
-          setIsSubmitting(false);
-          setIsOfflineModalOpen(true);
-          return;
-        }
+      } catch (offlineErr) {
+        showToast(
+          offlineErr?.message || 'No fue posible encolar el reporte para sincronización offline.',
+          'error'
+        );
+      } finally {
+        setIsSubmitting(false);
       }
+      return;
     }
 
-    const urlsEvidencias = [];
+    let idGenerado = null;
+
+    try {
+      const resp = await createIncidencia(payloadApi);
+      idGenerado = resp?.id_incidencia || resp?.id || null;
+      if (!idGenerado) {
+        throw new Error('El servidor no devolvió el identificador de la incidencia creada.');
+      }
+    } catch (err) {
+      // Detección explícita de Kill Switch (HTTP 503 con header X-Kill-Switch)
+      const isKillSwitch =
+        err.response?.status === 503 &&
+        (err.response?.headers?.['x-kill-switch'] === 'true' || err.response?.data?.killSwitch);
+
+      if (isKillSwitch) {
+        const motivo =
+          err.response?.data?.motivo ||
+          err.response?.data?.mensaje ||
+          'Sistema en suspensión por mantenimiento de emergencia.';
+        showToast(`[MANTENIMIENTO] ${motivo}`, 'error');
+        setIsSubmitting(false);
+        return;
+      }
+
+      // TAL-183: Si el microservicio de incidencias está apagado o inaccesible (502/503/504/red),
+      // activar el modal para resguardar los datos en la cola real de sincronización.
+      const esFalloConexionServidor =
+        !err.response ||
+        err.response?.status === 502 ||
+        err.response?.status === 503 ||
+        err.response?.status === 504 ||
+        err.code === 'ERR_NETWORK' ||
+        err.message === 'Network Error';
+
+      if (esFalloConexionServidor) {
+        setIsSubmitting(false);
+        setIsOfflineModalOpen(true);
+        return;
+      }
+
+      const mensajeError = Array.isArray(err.response?.data?.message)
+        ? err.response.data.message.join(', ')
+        : err.response?.data?.mensaje ||
+          err.response?.data?.message ||
+          err.message ||
+          'No fue posible registrar la incidencia en el servidor.';
+      showToast(mensajeError, 'error');
+      setIsSubmitting(false);
+      return;
+    }
+
     let fallosSubida = 0;
 
-    if (!esOffline && idGenerado && evidenciasAdjuntas.length > 0) {
+    if (!esRolTecnico && idGenerado && evidenciasAdjuntas.length > 0) {
       for (const item of evidenciasAdjuntas.slice(0, MAX_EVIDENCIAS)) {
         if (!item.file || item.file.size > MAX_FILE_SIZE_BYTES) continue;
         try {
           const formData = new FormData();
           formData.append('file', item.file);
           formData.append('id_tipo_evidencia', '1');
-          const uploadResp = await api.post(`/incidencias/${idGenerado}/evidencias`, formData);
-          const urlSubida = uploadResp.data?.url_cloudinary || uploadResp.data?.url_evidencia;
-          if (urlSubida) urlsEvidencias.push(urlSubida);
+          await api.post(`/incidencias/${idGenerado}/evidencias`, formData);
         } catch {
           fallosSubida++;
         }
@@ -488,34 +499,9 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       }
     }
 
-    const previewsFallback = evidenciasAdjuntas
-      .map((item) => item.previewUrl)
-      .filter(Boolean);
-
-    const nuevaIncidenciaLocal = {
-      id: idGenerado || `INC-${Date.now().toString().slice(-4)}`,
-      titulo: titulo.trim(),
-      id_activo: resolvedActivoId,
-      descripcion: descripcionCompleta,
-      categoria,
-      ubicacion,
-      estado: 'Pendiente',
-      fecha: new Date().toISOString(),
-      evidencias: urlsEvidencias.length > 0 ? urlsEvidencias : previewsFallback,
-      imagenAdjuntaNombre: evidenciasAdjuntas[0]?.name || null,
-      esOffline,
-    };
-
-    saveIncidencia(nuevaIncidenciaLocal);
     clearDrafts('incidencia'); // Envío exitoso: el borrador ya no es necesario
-
     setIsSubmitting(false);
-
-    if (esOffline) {
-      showToast(DEFAULT_OFFLINE_MESSAGE, 'info');
-    } else {
-      showToast(`¡Incidencia ${nuevaIncidenciaLocal.id} registrada con éxito!`, 'success');
-    }
+    showToast(`¡Incidencia ${idGenerado} registrada con éxito!`, 'success');
 
     if (onCancel) {
       onCancel();
@@ -797,19 +783,25 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
         {/* Campo: Adjuntar Evidencias Fotográficas (hasta 5 fotos) */}
         <div>
           <span className="block text-sm font-medium text-gray-700 mb-1.5">
-            Evidencias Fotográficas o Archivos de Registro <span className="text-xs text-gray-600 font-normal">(Opcional — Máx. {MAX_EVIDENCIAS} fotos, 5MB c/u)</span>
+            Evidencias Fotográficas <span className="text-xs text-gray-600 font-normal">(Opcional — Máx. {MAX_EVIDENCIAS} fotos, 5MB c/u)</span>
           </span>
 
-          <ImageUploader
-            archivos={evidenciasAdjuntas}
-            maxFiles={MAX_EVIDENCIAS}
-            onFilesAdded={handleFilesAdded}
-            onRemoveFile={handleRemoveFile}
-            onClearAll={handleLimpiarImagenes}
-            onOpenPreview={(item) => setEvidenciaPreviewModal(item)}
-            disabled={isSubmitting}
-            fileInputRef={fileInputRef}
-          />
+          {esRolTecnico ? (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              Como técnico, solo puedes añadir evidencias a incidencias que estén asignadas a tu usuario.
+            </p>
+          ) : (
+            <ImageUploader
+              archivos={evidenciasAdjuntas}
+              maxFiles={MAX_EVIDENCIAS}
+              onFilesAdded={handleFilesAdded}
+              onRemoveFile={handleRemoveFile}
+              onClearAll={handleLimpiarImagenes}
+              onOpenPreview={(item) => setEvidenciaPreviewModal(item)}
+              disabled={isSubmitting}
+              fileInputRef={fileInputRef}
+            />
+          )}
         </div>
       </div>
 

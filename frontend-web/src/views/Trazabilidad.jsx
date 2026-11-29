@@ -10,7 +10,7 @@ import {
   FiMapPin,
   FiCalendar,
   FiFilter,
-  FiRefreshCw
+  FiRefreshCw,
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
 import TimelineActivo from '../components/TimelineActivo';
@@ -18,138 +18,226 @@ import { useToast } from '../context/ToastContext';
 import { hasPermission } from '../services/authService';
 import {
   obtenerTrazabilidadActivoApi,
-  obtenerCatalogoActivosResumen
+  obtenerActivosParaTrazabilidad,
 } from '../services/trazabilidadService';
+import {
+  obtenerActivoTrazabilidadSesion,
+  guardarActivoTrazabilidadSesion,
+  limpiarActivoTrazabilidadSesion,
+} from '../utils/trazabilidadSessionStorage';
+
+const ETIQUETAS_ESTADO_ACTIVO = {
+  OPERATIVO: 'Operativo',
+  EN_REVISION: 'En Revisión',
+  EN_MANTENIMIENTO: 'En Mantenimiento',
+  DADO_DE_BAJA: 'Dado de Baja',
+};
+
+const formatearEstadoActivo = (estado) => {
+  if (!estado) return 'N/D';
+  const normalizado = String(estado).trim().toUpperCase();
+  return ETIQUETAS_ESTADO_ACTIVO[normalizado] || estado;
+};
 
 const Trazabilidad = () => {
   const { idActivo } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
 
-  // Activo actual (prioriza param de ruta, luego query param, o por defecto el primer activo de la semilla UCT)
-  const activoInicial = idActivo || searchParams.get('id_activo') || 'UCT-PRJ-01';
-  const [activoSeleccionado, setActivoSeleccionado] = useState(activoInicial);
+  const activoEnUrl = idActivo || searchParams.get('id_activo') || '';
+  const [activoSeleccionado, setActivoSeleccionado] = useState(
+    () => activoEnUrl || obtenerActivoTrazabilidadSesion(),
+  );
+
+  const [listaActivos, setListaActivos] = useState([]);
+  const [cargandoActivos, setCargandoActivos] = useState(true);
+  const [errorCatalogo, setErrorCatalogo] = useState('');
 
   const [datosTrazabilidad, setDatosTrazabilidad] = useState(null);
-  const [cargando, setCargando] = useState(true);
-  const [filtroTipo, setFiltroTipo] = useState('todos'); // 'todos' | 'fallo' | 'mantenimiento' | 'resolucion' | 'adquisicion'
+  const [errorTrazabilidad, setErrorTrazabilidad] = useState('');
+  const [cargando, setCargando] = useState(() =>
+    Boolean(activoEnUrl || obtenerActivoTrazabilidadSesion()),
+  );
+  const [filtroTipo, setFiltroTipo] = useState('todos');
   const [paginaActual, setPaginaActual] = useState(1);
   const limitePorPagina = 10;
-
-  // Lista base combinando los activos institucionales de seed.cjs y el catálogo de respaldo
-  const [listaActivos, setListaActivos] = useState(() => {
-    const baseSeed = [
-      { id: 'UCT-PRJ-01', nombre: 'Proyector Epson PowerLite' },
-      { id: 'UCT-PC-01', nombre: 'Computador Dell OptiPlex' },
-      { id: 'UCT-SW-01', nombre: 'Switch Cisco Catalyst' },
-    ];
-    const respaldo = obtenerCatalogoActivosResumen();
-    const vistos = new Set(baseSeed.map((a) => a.id));
-    return [...baseSeed, ...respaldo.filter((r) => !vistos.has(r.id))];
-  });
 
   const puedeReportarFalla = hasPermission('incidencias:crear');
 
   useEffect(() => {
-    const paramActual = idActivo || searchParams.get('id_activo');
-    if (paramActual && paramActual !== activoSeleccionado) {
-      setActivoSeleccionado(paramActual);
+    if (activoEnUrl) {
+      guardarActivoTrazabilidadSesion(activoEnUrl);
     }
-  }, [idActivo, searchParams]);
+  }, [activoEnUrl]);
+
+  const cargarCatalogoActivos = useCallback(async () => {
+    setCargandoActivos(true);
+    setErrorCatalogo('');
+    const resultadoCatalogo = await obtenerActivosParaTrazabilidad({ limit: 50 });
+
+    if (resultadoCatalogo.ok) {
+      setListaActivos(resultadoCatalogo.datos);
+    } else {
+      setErrorCatalogo(resultadoCatalogo.mensaje);
+    }
+    setCargandoActivos(false);
+  }, []);
 
   useEffect(() => {
     let cancelado = false;
-    try {
-      const token = localStorage.getItem('token') || localStorage.getItem('accessToken');
-      const envUrl =
-        import.meta.env.VITE_API_GATEWAY_URL ||
-        import.meta.env.VITE_API_URL ||
-        'http://localhost:3000/api/v1';
-      const base = envUrl.replace(/\/+$/, '');
-      const url = base.endsWith('/v1') ? `${base}/activos?limit=50` : `${base}/v1/activos?limit=50`;
-      fetch(url, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((json) => {
-          if (cancelado || !Array.isArray(json?.datos) || json.datos.length === 0) return;
-          const reales = json.datos.map((a) => ({
-            id: a.codigoQr || a.codigo_qr || a.id,
-            uuid: a.id,
-            nombre: a.nombre,
-          }));
-          setListaActivos((prev) => {
-            const vistos = new Set(reales.map((x) => x.id));
-            return [...reales, ...prev.filter((p) => !vistos.has(p.id))];
-          });
-        })
-        .catch(() => {});
-    } catch {
-      // Ignorar errores de parseo local
-    }
+
+    const inicializarCatalogo = async () => {
+      const resultadoCatalogo = await obtenerActivosParaTrazabilidad({ limit: 50 });
+      if (cancelado) return;
+
+      if (resultadoCatalogo.ok) {
+        setListaActivos(resultadoCatalogo.datos);
+        setErrorCatalogo('');
+      } else {
+        setErrorCatalogo(resultadoCatalogo.mensaje);
+      }
+      setCargandoActivos(false);
+    };
+
+    void inicializarCatalogo();
     return () => {
       cancelado = true;
     };
   }, []);
 
-  const cargarDatos = useCallback(async () => {
-    setCargando(true);
-    try {
-      const resp = await obtenerTrazabilidadActivoApi(activoSeleccionado, {
+  const activoEfectivo = activoEnUrl || activoSeleccionado;
+
+  const cargarDatos = useCallback(
+    async ({ esRefrescoManual = false } = {}) => {
+      if (!activoEfectivo) {
+        setCargando(false);
+        return;
+      }
+
+      setCargando(true);
+      setErrorTrazabilidad('');
+
+      const respuesta = await obtenerTrazabilidadActivoApi(activoEfectivo, {
         page: paginaActual,
         limit: limitePorPagina,
         tipoFiltro: filtroTipo,
       });
 
-      if (resp.ok) {
-        setDatosTrazabilidad(resp.data);
-        const qrResuelto = resp.data?.activo?.codigoQr;
-        if (qrResuelto && qrResuelto !== activoSeleccionado) {
-          const coincideEnLista = listaActivos.some((item) => item.id === qrResuelto);
-          if (coincideEnLista) {
-            setActivoSeleccionado(qrResuelto);
-          }
+      if (respuesta.ok) {
+        setDatosTrazabilidad(respuesta.data);
+        setErrorTrazabilidad('');
+        if (esRefrescoManual) {
+          showToast('Historial de trazabilidad actualizado.', 'success');
+        }
+      } else {
+        setDatosTrazabilidad(null);
+        setErrorTrazabilidad(respuesta.mensaje);
+        if (esRefrescoManual) {
+          showToast(respuesta.mensaje, 'error');
         }
       }
-    } catch {
-      showToast('No fue posible cargar el historial de trazabilidad del activo', 'error');
-    } finally {
+
       setCargando(false);
-    }
-  }, [activoSeleccionado, paginaActual, filtroTipo, showToast, listaActivos]);
+    },
+    [activoEfectivo, paginaActual, filtroTipo, showToast],
+  );
 
   useEffect(() => {
-    cargarDatos();
-  }, [cargarDatos]);
+    let cancelado = false;
+
+    const ejecutarConsulta = async () => {
+      if (!activoEfectivo) return;
+
+      const respuesta = await obtenerTrazabilidadActivoApi(activoEfectivo, {
+        page: paginaActual,
+        limit: limitePorPagina,
+        tipoFiltro: filtroTipo,
+      });
+
+      if (cancelado) return;
+
+      if (respuesta.ok) {
+        setDatosTrazabilidad(respuesta.data);
+        setErrorTrazabilidad('');
+      } else {
+        setDatosTrazabilidad(null);
+        setErrorTrazabilidad(respuesta.mensaje);
+      }
+
+      setCargando(false);
+    };
+
+    void ejecutarConsulta();
+    return () => {
+      cancelado = true;
+    };
+  }, [activoEfectivo, paginaActual, filtroTipo]);
 
   const handleCambiarActivo = (nuevoId) => {
+    if (!nuevoId) {
+      setActivoSeleccionado('');
+      limpiarActivoTrazabilidadSesion();
+      setDatosTrazabilidad(null);
+      setErrorTrazabilidad('');
+      setPaginaActual(1);
+      setCargando(false);
+      setSearchParams({});
+      return;
+    }
+
     setActivoSeleccionado(nuevoId);
+    guardarActivoTrazabilidadSesion(nuevoId);
     setPaginaActual(1);
+    setCargando(true);
+    setErrorTrazabilidad('');
     setSearchParams({ id_activo: nuevoId });
+  };
+
+  const handleCambiarFiltroTipo = (nuevoTipo) => {
+    if (nuevoTipo === filtroTipo) return;
+    setFiltroTipo(nuevoTipo);
+    setPaginaActual(1);
+    setCargando(true);
+  };
+
+  const handleCambiarPagina = (nuevaPagina) => {
+    setPaginaActual(nuevaPagina);
+    setCargando(true);
+  };
+
+  const handleReintentarTodo = () => {
+    if (listaActivos.length === 0) {
+      void cargarCatalogoActivos();
+    }
+    if (activoEfectivo) {
+      void cargarDatos({ esRefrescoManual: true });
+    }
   };
 
   const activo = datosTrazabilidad?.activo;
   const resumen = datosTrazabilidad?.resumenEstadistico;
+  const opcionesSelector =
+    activoEfectivo && !listaActivos.some((item) => item.id === activoEfectivo)
+      ? [{ id: activoEfectivo, nombre: activo?.nombre || 'Activo consultado' }, ...listaActivos]
+      : listaActivos;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* 1. Encabezado de la Vista y Selector Rápido de Activo */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-gray-200 shadow-2xs">
         <div>
           <div className="flex items-center gap-2">
             <span className="p-2 rounded-lg bg-primary-50 text-primary">
-              <FiActivity className="w-5 h-5" />
+              <FiActivity className="w-5 h-5" aria-hidden="true" />
             </span>
             <h2 className="text-xl font-bold text-gray-900 tracking-tight">
               Trazabilidad y Ciclo de Vida del Activo
             </h2>
           </div>
-          <p className="text-xs text-gray-500 mt-1 max-w-2xl">
+          <p className="text-xs text-gray-600 mt-1 max-w-2xl">
             Historial consolidado de incidencias históricas, reparaciones realizadas y cambios de estado.
           </p>
         </div>
 
-        {/* Selector de Activo y Botón Refrescar */}
         <div className="flex items-center flex-wrap gap-2.5">
           <div className="relative">
             <label htmlFor="selector-activo-trazabilidad" className="sr-only">
@@ -158,11 +246,19 @@ const Trazabilidad = () => {
             <select
               id="selector-activo-trazabilidad"
               aria-label="Seleccionar activo para consultar trazabilidad"
-              value={activoSeleccionado}
-              onChange={(e) => handleCambiarActivo(e.target.value)}
-              className="px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-300 rounded-lg text-gray-800 focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring transition shadow-2xs pr-8"
+              value={activoEfectivo}
+              disabled={cargandoActivos && opcionesSelector.length === 0}
+              onChange={(evento) => handleCambiarActivo(evento.target.value)}
+              className="px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-300 rounded-lg text-gray-800 focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition shadow-2xs pr-8 disabled:opacity-60"
             >
-              {listaActivos.map((item) => (
+              <option value="">
+                {cargandoActivos && opcionesSelector.length === 0
+                  ? 'Cargando activos...'
+                  : opcionesSelector.length === 0
+                    ? 'Sin activos disponibles'
+                    : 'Selecciona un activo...'}
+              </option>
+              {opcionesSelector.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.id} - {item.nombre}
                 </option>
@@ -170,46 +266,111 @@ const Trazabilidad = () => {
             </select>
           </div>
 
-          {/* Botón de Refrescar */}
           <button
             type="button"
-            onClick={cargarDatos}
-            title="Refrescar trazabilidad" aria-label="Refrescar trazabilidad"
-            className="p-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-lg transition border border-gray-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring"
+            onClick={handleReintentarTodo}
+            title="Refrescar trazabilidad"
+            aria-label="Refrescar trazabilidad"
+            className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition border border-gray-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            <FiRefreshCw className={`w-4 h-4 ${cargando ? 'animate-spin' : ''}`} />
+            <FiRefreshCw className={`w-4 h-4 ${cargando ? 'animate-spin' : ''}`} aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      {/* 2. Tarjeta Resumen del Activo Seleccionado */}
+      {datosTrazabilidad?.degradado && datosTrazabilidad?.advertencia && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs"
+        >
+          <FiAlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="font-medium">{datosTrazabilidad.advertencia}</p>
+        </div>
+      )}
+
+      {(errorTrazabilidad || (!activoEfectivo && errorCatalogo)) && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <FiAlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-red-900">
+                No fue posible cargar la trazabilidad
+              </h3>
+              <p className="text-xs text-red-800">
+                {errorTrazabilidad || errorCatalogo}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleReintentarTodo}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold shadow-xs transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
+          >
+            <FiRefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Reintentar</span>
+          </button>
+        </div>
+      )}
+
+      {!cargando && !errorTrazabilidad && !errorCatalogo && !activoEfectivo && (
+        <div className="bg-white rounded-xl p-8 border border-gray-200 text-center space-y-2">
+          <FiBox className="w-8 h-8 text-gray-500 mx-auto" aria-hidden="true" />
+          {cargandoActivos ? (
+            <p className="text-sm font-semibold text-gray-800">
+              Cargando catálogo de activos...
+            </p>
+          ) : listaActivos.length === 0 ? (
+            <>
+              <p className="text-sm font-semibold text-gray-800">
+                No hay activos registrados para mostrar trazabilidad
+              </p>
+              <p className="text-xs text-gray-600">
+                Cuando existan equipos en el inventario institucional podrás consultar aquí su historial completo.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-sm font-semibold text-gray-800">
+                Selecciona un activo para ver su trazabilidad
+              </p>
+              <p className="text-xs text-gray-600">
+                Elige un equipo en el desplegable superior para consultar su historial de hitos, mantenimientos e incidencias.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+
       {activo && (
         <div className="bg-white rounded-xl p-5 border border-gray-200 shadow-2xs space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-start gap-4">
               <div className="w-14 h-14 rounded-xl bg-primary text-white flex items-center justify-center shadow-md shadow-primary/20 flex-shrink-0">
-                <FiBox className="w-7 h-7" />
+                <FiBox className="w-7 h-7" aria-hidden="true" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono text-xs font-bold text-primary bg-primary-50 px-2 py-0.5 rounded-lg border border-primary-200">
-                    {activo.codigoQr || activo.id}
+                    {activo.codigoQr || activo.codigo_qr || activo.id}
                   </span>
                   <span className="text-xs font-semibold px-2 py-0.5 bg-gray-100 text-gray-700 rounded-lg border border-gray-200">
                     {activo.categoria}
                   </span>
-                  <StatusBadge status={activo.estadoActual} />
+                  <StatusBadge status={activo.estadoActual || activo.estado} />
                 </div>
                 <h3 className="text-lg font-bold text-gray-900 mt-1 break-words">
                   {activo.nombre}
                 </h3>
-                <p className="text-xs text-gray-500 font-mono mt-0.5 break-words">
-                  Modelo: {activo.modelo} • N/S: {activo.numeroSerie}
+                <p className="text-xs text-gray-600 font-mono mt-0.5 break-words">
+                  Modelo: {activo.modelo || 'N/D'} • N/S: {activo.numeroSerie || activo.numero_serie || 'N/D'}
                 </p>
               </div>
             </div>
 
-            {/* Acción Rápida: Reportar Nueva Falla sobre este equipo (solo roles con incidencias:crear) */}
             {puedeReportarFalla && (
               <div className="flex items-center gap-2 flex-shrink-0">
                 <Link
@@ -223,7 +384,6 @@ const Trazabilidad = () => {
             )}
           </div>
 
-          {/* Franja de Metadatos oficiales del Activo (Esquema ms-activos / OpenAPI) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-gray-100 text-xs text-gray-600">
             <div className="flex items-center gap-2">
               <FiMapPin className="text-gray-500 w-4 h-4 flex-shrink-0" aria-hidden="true" />
@@ -255,23 +415,24 @@ const Trazabilidad = () => {
               <FiActivity className="text-gray-500 w-4 h-4 flex-shrink-0" aria-hidden="true" />
               <div className="truncate">
                 <span className="text-gray-600 block text-[10px] uppercase font-bold">Estado Operativo</span>
-                <span className="font-bold text-gray-900">{activo.estadoActual}</span>
+                <span className="font-bold text-gray-900">
+                  {formatearEstadoActivo(activo.estadoActual || activo.estado)}
+                </span>
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* 3. Tarjetas KPI de Resumen del Historial */}
       {resumen && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
           <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Hitos Totales</p>
+              <p className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">Hitos Totales</p>
               <p className="text-2xl font-bold text-gray-900 font-mono mt-0.5">{resumen.totalHitos}</p>
             </div>
             <div className="w-9 h-9 rounded-xl bg-gray-100 text-gray-700 flex items-center justify-center">
-              <FiClock className="w-4 h-4" />
+              <FiClock className="w-4 h-4" aria-hidden="true" />
             </div>
           </div>
 
@@ -281,7 +442,7 @@ const Trazabilidad = () => {
               <p className="text-2xl font-bold text-rose-950 font-mono mt-0.5">{resumen.totalFallos}</p>
             </div>
             <div className="w-9 h-9 rounded-xl bg-rose-200/80 text-rose-800 flex items-center justify-center">
-              <FiAlertTriangle className="w-4 h-4" />
+              <FiAlertTriangle className="w-4 h-4" aria-hidden="true" />
             </div>
           </div>
 
@@ -291,7 +452,7 @@ const Trazabilidad = () => {
               <p className="text-2xl font-bold text-primary-950 font-mono mt-0.5">{resumen.totalMantenimientos}</p>
             </div>
             <div className="w-9 h-9 rounded-xl bg-primary-200/80 text-primary flex items-center justify-center">
-              <FiTool className="w-4 h-4" />
+              <FiTool className="w-4 h-4" aria-hidden="true" />
             </div>
           </div>
 
@@ -301,93 +462,88 @@ const Trazabilidad = () => {
               <p className="text-2xl font-bold text-emerald-950 font-mono mt-0.5">{resumen.totalResoluciones}</p>
             </div>
             <div className="w-9 h-9 rounded-xl bg-emerald-200/80 text-emerald-800 flex items-center justify-center">
-              <FiCheckCircle className="w-4 h-4" />
+              <FiCheckCircle className="w-4 h-4" aria-hidden="true" />
             </div>
           </div>
         </div>
       )}
 
-      {/* 4. Línea de Tiempo del Ciclo de Vida */}
-      <div className="space-y-4">
-        {/* Barra de Filtros de Tipos de Eventos */}
-        <div className="bg-white rounded-xl p-3 border border-gray-200 shadow-2xs flex items-center justify-between flex-wrap gap-2.5">
-          <div role="group" aria-label="Filtrar hitos de trazabilidad" className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold text-gray-600 uppercase tracking-wider flex items-center gap-1.5 mr-1">
-              <FiFilter className="w-3.5 h-3.5 text-gray-500" aria-hidden="true" />
-              Filtrar Hitos:
-            </span>
+      {(activo || cargando) && !errorTrazabilidad && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl p-3 border border-gray-200 shadow-2xs flex items-center justify-between flex-wrap gap-2.5">
+            <div role="group" aria-label="Filtrar hitos de trazabilidad" className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-bold text-gray-600 uppercase tracking-wider flex items-center gap-1.5 mr-1">
+                <FiFilter className="w-3.5 h-3.5 text-gray-500" aria-hidden="true" />
+                Filtrar Hitos:
+              </span>
 
-            {/* Todos */}
-            <button
-              type="button"
-              aria-pressed={filtroTipo === 'todos'}
-              onClick={() => setFiltroTipo('todos')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                filtroTipo === 'todos'
-                  ? 'bg-gray-900 text-white shadow-xs'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
-            >
-              Todos ({resumen?.totalHitos || 0})
-            </button>
+              <button
+                type="button"
+                aria-pressed={filtroTipo === 'todos'}
+                onClick={() => handleCambiarFiltroTipo('todos')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  filtroTipo === 'todos'
+                    ? 'bg-gray-900 text-white shadow-xs'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
+              >
+                Todos ({resumen?.totalHitos || 0})
+              </button>
 
-            {/* Solo Fallos (Rojo) */}
-            <button
-              type="button"
-              aria-pressed={filtroTipo === 'fallo'}
-              onClick={() => setFiltroTipo('fallo')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                filtroTipo === 'fallo'
-                  ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
-                  : 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
-            >
-              <FiAlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Fallos ({resumen?.totalFallos || 0})</span>
-            </button>
+              <button
+                type="button"
+                aria-pressed={filtroTipo === 'fallo'}
+                onClick={() => handleCambiarFiltroTipo('fallo')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                  filtroTipo === 'fallo'
+                    ? 'bg-rose-700 text-white border-rose-700 shadow-xs'
+                    : 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
+                } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
+              >
+                <FiAlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Fallos ({resumen?.totalFallos || 0})</span>
+              </button>
 
-            {/* Solo Mantenimientos (Azul) */}
-            <button
-              type="button"
-              aria-pressed={filtroTipo === 'mantenimiento'}
-              onClick={() => setFiltroTipo('mantenimiento')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                filtroTipo === 'mantenimiento'
-                  ? 'bg-primary text-white border-primary shadow-xs'
-                  : 'bg-primary-50/70 text-primary border-primary-200 hover:bg-primary-100'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
-            >
-              <FiTool className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Mantenimientos ({resumen?.totalMantenimientos || 0})</span>
-            </button>
+              <button
+                type="button"
+                aria-pressed={filtroTipo === 'mantenimiento'}
+                onClick={() => handleCambiarFiltroTipo('mantenimiento')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                  filtroTipo === 'mantenimiento'
+                    ? 'bg-primary text-white border-primary shadow-xs'
+                    : 'bg-primary-50/70 text-primary border-primary-200 hover:bg-primary-100'
+                } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
+              >
+                <FiTool className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Mantenimientos ({resumen?.totalMantenimientos || 0})</span>
+              </button>
 
-            {/* Solo Resoluciones (Verde) */}
-            <button
-              type="button"
-              aria-pressed={filtroTipo === 'resolucion'}
-              onClick={() => setFiltroTipo('resolucion')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
-                filtroTipo === 'resolucion'
-                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
-                  : 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
-            >
-              <FiCheckCircle className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Resoluciones ({resumen?.totalResoluciones || 0})</span>
-            </button>
+              <button
+                type="button"
+                aria-pressed={filtroTipo === 'resolucion'}
+                onClick={() => handleCambiarFiltroTipo('resolucion')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                  filtroTipo === 'resolucion'
+                    ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                    : 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
+              >
+                <FiCheckCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Resoluciones ({resumen?.totalResoluciones || 0})</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 shadow-2xs">
+            <TimelineActivo
+              eventos={datosTrazabilidad?.trazabilidad || []}
+              paginacion={datosTrazabilidad?.paginacion}
+              onCambiarPagina={handleCambiarPagina}
+              cargando={cargando}
+            />
           </div>
         </div>
-
-        {/* Componente Visual del Timeline Vertical */}
-        <div className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 shadow-2xs">
-          <TimelineActivo
-            eventos={datosTrazabilidad?.trazabilidad || []}
-            paginacion={datosTrazabilidad?.paginacion}
-            onCambiarPagina={(nuevaPag) => setPaginaActual(nuevaPag)}
-            cargando={cargando}
-          />
-        </div>
-      </div>
+      )}
     </div>
   );
 };
