@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: build-and-publish-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
@@ -124,3 +124,76 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+
+  deploy-to-kubero:
+    name: Deploy to Kubero
+    needs: build-and-publish
+    if: github.ref == 'refs/heads/deploy/kubero'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+
+    env:
+      KUBERO_TOKEN: ${{ secrets.KUBERO_TOKEN }}
+      KUBERO_API: https://kubero.inf.uct.cl/api/apps/inframanager/production
+      IMAGE_TAG: sha-${{ github.sha }}
+
+    steps:
+      - name: Update Kubero applications
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+
+          : "${KUBERO_TOKEN:?Missing KUBERO_TOKEN}"
+
+          TMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          APPS=(ms-auth ms-activos ms-incidencias ms-notificaciones gateway frontend)
+
+          for APP in "${APPS[@]}"; do
+            echo "Updating $APP to $IMAGE_TAG"
+
+            URL="$KUBERO_API/$APP"
+
+            curl --fail --silent --show-error \
+              --connect-timeout 15 --max-time 60 \
+              -H "Authorization: Bearer $KUBERO_TOKEN" \
+              "$URL" \
+              -o "$TMP_DIR/current.json"
+
+            RV=$(jq -er '.metadata.resourceVersion' "$TMP_DIR/current.json")
+            GEN=$(jq -er '.metadata.generation' "$TMP_DIR/current.json")
+
+            jq --arg tag "$IMAGE_TAG" --arg rv "$RV" \
+              '.spec | .image.tag = $tag | .resourceVersion = $rv' \
+              "$TMP_DIR/current.json" > "$TMP_DIR/update.json"
+
+            curl --fail --silent --show-error \
+              --connect-timeout 15 --max-time 60 \
+              -X PUT \
+              -H "Authorization: Bearer $KUBERO_TOKEN" \
+              -H "Content-Type: application/json" \
+              --data-binary "@$TMP_DIR/update.json" \
+              "$URL/$RV?generation=$GEN" \
+              -o "$TMP_DIR/result.json"
+
+            curl --fail --silent --show-error \
+              --connect-timeout 15 --max-time 60 \
+              -H "Authorization: Bearer $KUBERO_TOKEN" \
+              "$URL" \
+              -o "$TMP_DIR/verified.json"
+
+            ACTUAL_TAG=$(jq -er '.spec.image.tag' "$TMP_DIR/verified.json")
+
+            if [[ "$ACTUAL_TAG" != "$IMAGE_TAG" ]]; then
+              echo "::error::Image tag verification failed for $APP"
+              exit 1
+            fi
+
+            echo "Configuration updated successfully: $APP"
+          done
