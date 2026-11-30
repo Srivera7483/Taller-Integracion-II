@@ -216,7 +216,13 @@ export const obtenerIdEstadoIncidencia = (estado) => {
 };
 
 export const obtenerNombreEstadoCanonico = (estado) => {
-  if (!estado) return 'Pendiente de revisión';
+  if (!estado && estado !== 0) return 'Pendiente de revisión';
+
+  const catalogoDirecto = obtenerEstadoCatalogoPorId(estado);
+  if (catalogoDirecto) {
+    return catalogoDirecto.nombre_estado;
+  }
+
 
   if (estado && typeof estado === 'object') {
     const idObjeto = Number(estado.id_estado ?? estado.id);
