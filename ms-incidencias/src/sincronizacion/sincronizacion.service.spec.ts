@@ -133,7 +133,7 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     expect(resultado.statusCode).toBe(207);
     expect(resultado.resumen).toEqual({ total: 1, exitosos: 0, errores: 1 });
     expect(resultado.detalle[0].estado).toBe('ERROR');
-    expect(resultado.detalle[0].motivo).toContain('no está asignada a tu usuario');
+    expect(resultado.detalle[0].motivo).toContain('Solo el reportante que creó esta incidencia o el técnico asignado');
     expect(txMock.evidencia.create).not.toHaveBeenCalled();
   });
 
@@ -202,7 +202,41 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
 
     expect(resultado.statusCode).toBe(207);
     expect(resultado.resumen).toEqual({ total: 1, exitosos: 0, errores: 1 });
-    expect(resultado.detalle[0].motivo).toContain('incidencias que tú reportaste');
+    expect(resultado.detalle[0].motivo).toContain('Solo el reportante que creó esta incidencia o el técnico asignado');
+    expect(txMock.evidencia.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza subir_evidencia en lote cuando un SUPERVISOR intenta adjuntar en una incidencia que no reportó', async () => {
+    txMock.incidencias.findUnique.mockResolvedValue({
+      id_incidencia: 'inc-1',
+      id_reportante: 'rep-dueno',
+    });
+    txMock.historialEstados.findFirst.mockResolvedValue({ id_estado: 1 });
+    txMock.ordenTrabajo.findFirst.mockResolvedValue(null);
+
+    const resultado = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-ev-sup-ajeno',
+          tipo: 'subir_evidencia',
+          payload: {
+            id_incidencia: 'inc-1',
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/foto.jpg',
+          },
+          timestamp_local: '2026-11-25T15:00:00.000Z',
+        },
+      ],
+      {
+        sub: 'sup-ajeno',
+        rol: 'SUPERVISOR',
+        permissions: ['evidencias:subir'],
+      },
+    );
+
+    expect(resultado.statusCode).toBe(207);
+    expect(resultado.resumen).toEqual({ total: 1, exitosos: 0, errores: 1 });
+    expect(resultado.detalle[0].motivo).toContain('Solo el reportante que creó esta incidencia o el técnico asignado');
     expect(txMock.evidencia.create).not.toHaveBeenCalled();
   });
 

@@ -950,7 +950,7 @@ const transaction = {
           undefined,
           { sub: 'tec-1', rol: 'TECNICO' },
         ),
-      ).rejects.toThrow('no está asignada a tu usuario');
+      ).rejects.toThrow('Solo el reportante que creó esta incidencia o el técnico asignado');
       expect(prismaEvidencias.evidencia.create).not.toHaveBeenCalled();
     });
 
@@ -967,7 +967,7 @@ const transaction = {
           undefined,
           { sub: 'tec-1', rol: 'TECNICO' },
         ),
-      ).rejects.toThrow('no está asignada a tu usuario');
+      ).rejects.toThrow('Solo el reportante que creó esta incidencia o el técnico asignado');
       expect(prismaEvidencias.evidencia.create).not.toHaveBeenCalled();
     });
 
@@ -991,8 +991,28 @@ const transaction = {
       expect(prismaEvidencias.evidencia.create).toHaveBeenCalledTimes(1);
     });
 
-    it('permite que un SUPERVISOR suba evidencia en incidencias abiertas sin exigir orden asignada', async () => {
+    it('rechaza con ForbiddenException si un SUPERVISOR intenta subir evidencia en una incidencia que no reportó', async () => {
       prismaEvidencias.ordenTrabajo.findFirst.mockResolvedValue(null);
+
+      await expect(
+        serviceEvidencias.crearEvidencia(
+          'inc-1',
+          {
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg',
+          },
+          undefined,
+          { sub: 'sup-1', rol: 'SUPERVISOR' },
+        ),
+      ).rejects.toThrow('Solo el reportante que creó esta incidencia o el técnico asignado');
+      expect(prismaEvidencias.evidencia.create).not.toHaveBeenCalled();
+    });
+
+    it('permite que un SUPERVISOR suba evidencia a una incidencia que él mismo reportó', async () => {
+      prismaEvidencias.incidencias.findUnique.mockResolvedValue({
+        id_incidencia: 'inc-1',
+        id_reportante: 'sup-1',
+      });
 
       const res = await serviceEvidencias.crearEvidencia(
         'inc-1',
@@ -1008,6 +1028,8 @@ const transaction = {
     });
 
     it('rechaza con ForbiddenException si un REPORTANTE intenta subir evidencia a una incidencia ajena', async () => {
+      prismaEvidencias.ordenTrabajo.findFirst.mockResolvedValue(null);
+
       await expect(
         serviceEvidencias.crearEvidencia(
           'inc-1',
@@ -1018,7 +1040,7 @@ const transaction = {
           undefined,
           { sub: 'rep-ajeno', rol: 'REPORTANTE' },
         ),
-      ).rejects.toThrow('Solo puedes añadir evidencias a las incidencias que tú reportaste');
+      ).rejects.toThrow('Solo el reportante que creó esta incidencia o el técnico asignado');
       expect(prismaEvidencias.evidencia.create).not.toHaveBeenCalled();
     });
 

@@ -219,13 +219,16 @@ const DetalleIncidencia = () => {
   }, []);
 
   const usuarioSesion = getUsuarioActual();
-  const rolUsuarioNorm = String(usuarioSesion?.rol || usuarioSesion?.role || '')
+  const rolUsuarioRaw =
+    typeof usuarioSesion?.rol === 'object' && usuarioSesion?.rol !== null
+      ? usuarioSesion.rol.nombre_rol || usuarioSesion.rol.nombre || ''
+      : usuarioSesion?.rol || usuarioSesion?.role || usuarioSesion?.nombre_rol || '';
+  const rolUsuarioNorm = String(rolUsuarioRaw)
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim()
     .toUpperCase();
   const esRolTecnico = rolUsuarioNorm === 'TECNICO';
-  const esRolReportante = rolUsuarioNorm === 'REPORTANTE';
   const nombreSesionCompleto =
     `${usuarioSesion?.nombre || ''} ${usuarioSesion?.apellido || ''}`.trim() ||
     usuarioSesion?.nombre ||
@@ -565,18 +568,9 @@ const DetalleIncidencia = () => {
         String(idReportanteIncidencia).toLowerCase() === String(idUsuarioActual).toLowerCase()
     );
 
-    if (esRolTecnico && !asignadaAlTecnicoActual && !reportadaPorUsuarioActual) {
+    if (!asignadaAlTecnicoActual && !reportadaPorUsuarioActual) {
       showToast(
-        'Acceso denegado: Solo puedes añadir evidencias a incidencias que hayas reportado o que estén asignadas a tu usuario.',
-        'error'
-      );
-      setMostrarSubidorNuevo(false);
-      return;
-    }
-
-    if (esRolReportante && !reportadaPorUsuarioActual) {
-      showToast(
-        'Acceso denegado: Solo puedes añadir evidencias a las incidencias que tú reportaste.',
+        'Acceso denegado: Solo el reportante de esta incidencia o el técnico asignado puede añadir evidencias fotográficas.',
         'error'
       );
       setMostrarSubidorNuevo(false);
@@ -750,8 +744,7 @@ const DetalleIncidencia = () => {
 
   const puedeSubirEvidenciaEnIncidencia =
     puedeSubirEvidencia &&
-    (!esRolTecnico || esTecnicoAsignado || esReportantePropio) &&
-    (!esRolReportante || esReportantePropio) &&
+    (esTecnicoAsignado || esReportantePropio) &&
     !estaCerradaDefinitiva;
 
   const evidencias = Array.isArray(incidencia.evidencias) ? incidencia.evidencias : [];
@@ -994,15 +987,9 @@ const DetalleIncidencia = () => {
           )}
         </div>
 
-        {puedeSubirEvidencia && !estaCerradaDefinitiva && esRolTecnico && !esTecnicoAsignado && !esReportantePropio && (
+        {puedeSubirEvidencia && !estaCerradaDefinitiva && !esTecnicoAsignado && !esReportantePropio && (
           <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-            Solo el técnico asignado o el reportante de esta incidencia puede añadir evidencias fotográficas.
-          </p>
-        )}
-
-        {puedeSubirEvidencia && !estaCerradaDefinitiva && esRolReportante && !esReportantePropio && (
-          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-            Solo puedes añadir evidencias fotográficas a las incidencias que tú hayas reportado.
+            Solo el reportante que creó esta incidencia o el técnico asignado puede añadir evidencias fotográficas.
           </p>
         )}
 

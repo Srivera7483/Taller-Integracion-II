@@ -270,10 +270,6 @@ export class SincronizacionService {
       );
     }
 
-    const rolNormalizado = this.normalizarRol(rolUsuario);
-    const esRolTecnico = rolNormalizado === 'TECNICO';
-    const esRolReportante = rolNormalizado === 'REPORTANTE';
-
     const evidencia = await this.prisma.$transaction(async (tx) => {
       const incidencia = await tx.incidencias.findUnique({
         where: { id_incidencia: idIncidencia },
@@ -296,29 +292,19 @@ export class SincronizacionService {
         );
       }
 
-      if (esRolReportante) {
-        const esReportantePropio =
-          Boolean((incidencia as any).id_reportante) &&
-          (incidencia as any).id_reportante === idUsuario;
-        if (!esReportantePropio) {
+      // Únicamente el reportante que creó la incidencia o el técnico asignado en la orden de trabajo vigente pueden añadir evidencias.
+      const esReportantePropio =
+        Boolean((incidencia as any).id_reportante) &&
+        (incidencia as any).id_reportante === idUsuario;
+      if (!esReportantePropio) {
+        const ultimaOrden = await tx.ordenTrabajo.findFirst({
+          where: { id_incidencia: idIncidencia },
+          orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
+        });
+        if (!ultimaOrden || ultimaOrden.id_tecnico !== idUsuario) {
           throw new ForbiddenException(
-            'Acceso denegado: Solo puedes añadir evidencias a las incidencias que tú reportaste.',
+            'Acceso denegado: Solo el reportante que creó esta incidencia o el técnico asignado puede añadir evidencias.',
           );
-        }
-      } else if (esRolTecnico) {
-        const esReportantePropio =
-          Boolean((incidencia as any).id_reportante) &&
-          (incidencia as any).id_reportante === idUsuario;
-        if (!esReportantePropio) {
-          const ultimaOrden = await tx.ordenTrabajo.findFirst({
-            where: { id_incidencia: idIncidencia },
-            orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
-          });
-          if (!ultimaOrden || ultimaOrden.id_tecnico !== idUsuario) {
-            throw new ForbiddenException(
-              'Acceso denegado: Esta incidencia no está asignada a tu usuario o fue reasignada a otro técnico.',
-            );
-          }
         }
       }
 

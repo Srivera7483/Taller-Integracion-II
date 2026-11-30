@@ -968,35 +968,29 @@ export class IncidenciasService {
     }
 
     if (usuario) {
-      const rolNorm = this.normalizarRol(usuario.rol || usuario.role || '');
       const idUsuario = usuario.sub || usuario.userId;
-      if (rolNorm === 'REPORTANTE') {
-        if (!idUsuario) {
+      if (!idUsuario) {
+        throw new ForbiddenException(
+          'Acceso denegado: No se pudo verificar la identidad del usuario autenticado.',
+        );
+      }
+      // Únicamente el reportante que creó la incidencia o el técnico asignado en la orden de trabajo vigente pueden añadir evidencias.
+      const esReportantePropio =
+        Boolean(incidencia.id_reportante) &&
+        incidencia.id_reportante === idUsuario;
+      if (!esReportantePropio) {
+        const ultimaOrden =
+          typeof (this.prisma.ordenTrabajo as any)?.findFirst === 'function'
+            ? await this.prisma.ordenTrabajo.findFirst({
+                where: { id_incidencia: id },
+                orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
+                select: { id_orden: true, id_tecnico: true },
+              })
+            : null;
+        if (!ultimaOrden || ultimaOrden.id_tecnico !== idUsuario) {
           throw new ForbiddenException(
-            'Acceso denegado: No se pudo verificar la identidad del reportante autenticado.',
+            'Acceso denegado: Solo el reportante que creó esta incidencia o el técnico asignado puede añadir evidencias.',
           );
-        }
-        const esReportantePropio =
-          Boolean(incidencia.id_reportante) &&
-          incidencia.id_reportante === idUsuario;
-        if (!esReportantePropio) {
-          throw new ForbiddenException(
-            'Acceso denegado: Solo puedes añadir evidencias a las incidencias que tú reportaste.',
-          );
-        }
-      } else if (rolNorm === 'TECNICO') {
-        if (!idUsuario) {
-          throw new ForbiddenException(
-            'Acceso denegado: No se pudo verificar la identidad del técnico autenticado.',
-          );
-        }
-        // Un técnico puede subir evidencias tanto en incidencias que él mismo reportó (incidencias:crear + evidencias:subir)
-        // como en incidencias cuya orden de trabajo vigente esté asignada a su usuario.
-        const esReportantePropio =
-          Boolean(incidencia.id_reportante) &&
-          incidencia.id_reportante === idUsuario;
-        if (!esReportantePropio) {
-          await this.verificarOwnershipTecnico(id, idUsuario);
         }
       }
     }
