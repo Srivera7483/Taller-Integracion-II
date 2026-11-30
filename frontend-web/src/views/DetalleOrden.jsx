@@ -217,7 +217,7 @@ const DetalleOrden = () => {
           ),
           tecnico_nombre: tecnicoNombre,
           tecnico_id: apiOrden.id_tecnico,
-          fecha_emision: apiOrden.fecha_creacion || new Date().toISOString(),
+          fecha_emision: apiOrden.fecha_creacion || null,
           resolucion: apiOrden.diagnostico_tecnico || null,
           diagnostico_tecnico: apiOrden.diagnostico_tecnico || null,
           fechaCierre: apiOrden.fecha_cierre || null,

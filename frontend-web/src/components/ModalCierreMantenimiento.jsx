@@ -186,7 +186,7 @@ const ModalCierreMantenimiento = ({
       operacion: async () => {
         const comentarioResolucion = resolucion.trim();
         await registrarDiagnosticoOrden(comentarioResolucion);
-        await api.patch(`/incidencias/${idIncidenciaBackend}/resolver`, {
+        const respResolver = await api.patch(`/incidencias/${idIncidenciaBackend}/resolver`, {
           comentario: comentarioResolucion,
         });
 
@@ -200,7 +200,10 @@ const ModalCierreMantenimiento = ({
             estado: 'Resuelta',
             id_estado: ESTADOS_INCIDENCIA_ID.RESUELTA,
             resolucion: comentarioResolucion,
-            fechaCierre: new Date().toISOString(),
+            fechaCierre:
+              respResolver?.data?.fecha_cierre ||
+              respResolver?.data?.fecha_creacion ||
+              null,
           });
         }
       },
@@ -369,7 +372,7 @@ const ModalCierreMantenimiento = ({
                         <span className="text-red-500">*</span>
                       </label>
                       <span className={`text-[11px] font-mono ${resolucion.trim().length >= 10 ? 'text-emerald-700 font-semibold' : 'text-gray-600'}`}>
-                        {resolucion.trim().length} caracteres (mín. 10)
+                        {resolucion.trim().length} / 500 caracteres (mín. 10)
                       </span>
                     </div>
                     <p className="text-xs text-gray-600">
@@ -378,6 +381,7 @@ const ModalCierreMantenimiento = ({
                     <textarea
                       id="input-resolucion"
                       rows={4}
+                      maxLength={500}
                       value={resolucion}
                       onChange={(e) => {
                         setResolucion(e.target.value);

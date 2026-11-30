@@ -12,7 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { PermissionsGuard } from './permissions.guard';
-import { RequirePermissions } from './permissions.decorator';
+import { AuthenticatedOnly, RequirePermissions } from './permissions.decorator';
 import { ActivosService } from './activos.service';
 import {
   RespuestaValidacionQR,
@@ -40,6 +40,7 @@ export class ActivosController {
   }
 
   @Get('validar-qr')
+  @AuthenticatedOnly()
   async validarCodigoQr(@Query('codigoQr') codigoQr: string): Promise<RespuestaValidacionQR> {
     const resultado = await this.activosService.validarCodigoQR(codigoQr);
     if (!resultado.valido) {
@@ -56,6 +57,7 @@ export class ActivosController {
   }
 
   @Get('codigo-qr/:codigo_qr')
+  @AuthenticatedOnly()
   async obtenerActivoPorCodigoQr(@Param('codigo_qr') codigoQr: string) {
     const resultado = await this.activosService.validarCodigoQR(codigoQr);
     if (resultado.activo) {
@@ -69,6 +71,7 @@ export class ActivosController {
   }
 
   @Get('redireccion-incidencia')
+  @AuthenticatedOnly()
   async obtenerRedireccionIncidencia(@Query('codigoQr') codigoQr: string): Promise<RespuestaRedireccionIncidencia> {
     const resultado = await this.activosService.generarEnlaceIncidencia(codigoQr);
     if (!resultado.valido) {
@@ -88,6 +91,7 @@ export class ActivosController {
   }
 
   @Get(':id/trazabilidad')
+  @AuthenticatedOnly()
   async obtenerTrazabilidad(
     @Param('id') id: string,
     @Query() query?: TrazabilidadQueryDto,
@@ -96,6 +100,7 @@ export class ActivosController {
   }
 
   @Get(':id_activo')
+  @AuthenticatedOnly()
   async obtenerActivoPorId(@Param('id_activo') idActivo: string) {
     const activo = await this.activosService.obtenerPorId(idActivo);
     if (!activo) {
@@ -108,6 +113,7 @@ export class ActivosController {
   }
 
   @Get()
+  @AuthenticatedOnly()
   async listarActivos(
     @Query('page') page?: string,
     @Query('limit') limit?: string,

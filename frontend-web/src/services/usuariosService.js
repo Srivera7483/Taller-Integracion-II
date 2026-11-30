@@ -68,7 +68,7 @@ export const crearUsuarioAdmin = async ({
       nombre_rol: rolFinal,
     },
     estado: 'activo',
-    fecha_creacion: creado?.fecha_creacion || new Date().toISOString(),
+    fecha_creacion: creado?.fecha_creacion || null,
     advertenciaRol,
   };
 };

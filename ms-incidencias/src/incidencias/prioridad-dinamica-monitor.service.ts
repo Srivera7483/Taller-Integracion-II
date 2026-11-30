@@ -34,6 +34,7 @@ export class PrioridadDinamicaMonitorService
   private readonly ultimaPrioridadNotificada = new Map<string, string>();
   private timer: NodeJS.Timeout | null = null;
   private ejecutando = false;
+  private tablaDeduplicacionLista = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -81,6 +82,101 @@ export class PrioridadDinamicaMonitorService
 
   limpiarHistorialNotificaciones() {
     this.ultimaPrioridadNotificada.clear();
+  }
+
+  private soportaPersistenciaDeduplicacion(): boolean {
+    return (
+      typeof (this.prisma as any)?.$executeRawUnsafe === 'function' &&
+      typeof (this.prisma as any)?.$queryRawUnsafe === 'function'
+    );
+  }
+
+  private async asegurarTablaDeduplicacion(): Promise<boolean> {
+    if (!this.soportaPersistenciaDeduplicacion()) {
+      return false;
+    }
+    if (this.tablaDeduplicacionLista) {
+      return true;
+    }
+    try {
+      await this.prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "ALERTAS_ESCALAMIENTO_ENVIADAS" (
+          "id_incidencia" TEXT NOT NULL,
+          "prioridad_escalada" VARCHAR(20) NOT NULL,
+          "enviada_en" TIMESTAMP NOT NULL DEFAULT NOW(),
+          PRIMARY KEY ("id_incidencia", "prioridad_escalada")
+        )
+      `);
+      this.tablaDeduplicacionLista = true;
+      return true;
+    } catch (error) {
+      this.logger.warn(
+        `[PRIORIDAD_DINAMICA] No se pudo inicializar tabla persistente de deduplicación; operando con respaldo en memoria: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * TAL-222: Reserva de forma atómica y persistente en PostgreSQL la notificación
+   * `(id_incidencia, prioridad_escalada)` para evitar duplicados tras reinicios o entre réplicas.
+   * Devuelve `true` si esta instancia ganó la reserva y debe publicar, o `false` si ya fue emitida.
+   */
+  private async reservarNotificacionPersistente(
+    idIncidencia: string,
+    clavePrioridad: string,
+  ): Promise<boolean> {
+    if (!(await this.asegurarTablaDeduplicacion())) {
+      return true;
+    }
+    try {
+      const filas = await this.prisma.$queryRawUnsafe<
+        Array<{ id_incidencia: string }>
+      >(
+        `INSERT INTO "ALERTAS_ESCALAMIENTO_ENVIADAS" ("id_incidencia", "prioridad_escalada")
+         VALUES ($1, $2)
+         ON CONFLICT ("id_incidencia", "prioridad_escalada") DO NOTHING
+         RETURNING "id_incidencia"`,
+        idIncidencia,
+        clavePrioridad,
+      );
+      return Array.isArray(filas) && filas.length > 0;
+    } catch {
+      return true;
+    }
+  }
+
+  private async liberarReservaPersistente(
+    idIncidencia: string,
+    clavePrioridad: string,
+  ): Promise<void> {
+    if (!this.tablaDeduplicacionLista) return;
+    try {
+      await this.prisma.$executeRawUnsafe(
+        `DELETE FROM "ALERTAS_ESCALAMIENTO_ENVIADAS"
+         WHERE "id_incidencia" = $1 AND "prioridad_escalada" = $2`,
+        idIncidencia,
+        clavePrioridad,
+      );
+    } catch {
+      // Ignorar errores de limpieza en rollback
+    }
+  }
+
+  private async limpiarAlertasPersistentesIncidencia(
+    idIncidencia: string,
+  ): Promise<void> {
+    if (!this.tablaDeduplicacionLista) return;
+    try {
+      await this.prisma.$executeRawUnsafe(
+        `DELETE FROM "ALERTAS_ESCALAMIENTO_ENVIADAS" WHERE "id_incidencia" = $1`,
+        idIncidencia,
+      );
+    } catch {
+      // Ignorar si la limpieza falla
+    }
   }
 
   private clavePrioridad(prioridad: string): string {
@@ -146,6 +242,7 @@ export class PrioridadDinamicaMonitorService
         );
         if (!estaActiva) {
           this.ultimaPrioridadNotificada.delete(inc.id_incidencia);
+          await this.limpiarAlertasPersistentesIncidencia(inc.id_incidencia);
           continue;
         }
 
@@ -170,6 +267,16 @@ export class PrioridadDinamicaMonitorService
           if (claveAnteriorNotificada && claveNueva === claveAnteriorNotificada) {
             duplicadosOmitidos++;
           }
+          continue;
+        }
+
+        const reservadaEnDb = await this.reservarNotificacionPersistente(
+          inc.id_incidencia,
+          claveNueva,
+        );
+        if (!reservadaEnDb) {
+          this.ultimaPrioridadNotificada.set(inc.id_incidencia, claveNueva);
+          duplicadosOmitidos++;
           continue;
         }
 
@@ -201,6 +308,11 @@ export class PrioridadDinamicaMonitorService
         const publicado = this.rabbitmqProducer
           ? await this.rabbitmqProducer.emitirCambioPrioridadDinamica(evento)
           : false;
+
+        if (!publicado) {
+          await this.liberarReservaPersistente(inc.id_incidencia, claveNueva);
+          continue;
+        }
 
         if (publicado) {
           this.ultimaPrioridadNotificada.set(inc.id_incidencia, claveNueva);

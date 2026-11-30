@@ -607,6 +607,7 @@ export class IncidenciasService {
     authHeader?: string,
     comentario?: string,
     permisosUsuario?: string[],
+    fechaReferencia?: string,
   ) {
     if (!idEstadoNuevo || typeof idEstadoNuevo !== 'number') {
       throw new BadRequestException(
@@ -653,6 +654,16 @@ export class IncidenciasService {
         incidencia.historial_estados?.[0]?.estado?.nombre_estado ??
         'Pendiente de revisión';
       const rolNormalizado = this.normalizarRol(rolUsuario);
+
+      this.verificarConcurrenciaOptimista(
+        fechaReferencia,
+        incidencia.historial_estados?.[0]?.fecha_creacion ?? incidencia.fecha_creacion,
+        {
+          id_incidencia: incidencia.id_incidencia,
+          estado_actual: nombreEstadoActual,
+          prioridad: incidencia.prioridad ?? null,
+        },
+      );
 
       if (esEstadoTerminalIncidencia(idEstadoActual, nombreEstadoActual)) {
         throw new ConflictException(
@@ -746,14 +757,55 @@ export class IncidenciasService {
       };
     });
 
-    const nuevoEstado =
-      resultado.incidencia.estado?.nombre_estado || 'DESCONOCIDO';
+    await this.emitirEfectosCambioEstado({
+      incidencia: resultado.incidencia,
+      idEstadoNuevo: resultado.idEstadoNuevo,
+      usuarioId,
+      emailUsuario,
+      authHeader,
+      comentario: comentarioLimpio,
+    });
+
+    return resultado.incidencia;
+  }
+
+  /**
+   * TAL-185 / TAL-194: Emite de forma unificada las notificaciones por correo,
+   * eventos WebSocket (Socket.io) y eventos RabbitMQ (uct.activos.events) tras
+   * un cambio de estado, tanto desde endpoints online como desde sincronización offline.
+   */
+  async emitirEfectosCambioEstado(params: {
+    incidencia: {
+      id_incidencia: string;
+      id_activo: string;
+      id_reportante?: string | null;
+      titulo: string;
+      prioridad?: any;
+      diagnostico_tecnico?: string | null;
+      estado?: { id_estado?: number; nombre_estado?: string } | null;
+    };
+    idEstadoNuevo: number;
+    usuarioId: string;
+    emailUsuario?: string;
+    authHeader?: string;
+    comentario?: string | null;
+  }): Promise<void> {
+    const {
+      incidencia,
+      idEstadoNuevo,
+      usuarioId,
+      emailUsuario,
+      authHeader,
+      comentario,
+    } = params;
+    const nuevoEstado = incidencia.estado?.nombre_estado || 'DESCONOCIDO';
+    const notificarResolucion = idEstadoNuevo === ESTADOS_INCIDENCIA_ID.RESUELTA;
     const esResolutivo =
       [
         ESTADOS_INCIDENCIA_ID.RESUELTA,
         ESTADOS_INCIDENCIA_ID.VERIFICADA,
         ESTADOS_INCIDENCIA_ID.CERRADA,
-      ].includes(resultado.idEstadoNuevo as any) ||
+      ].includes(idEstadoNuevo as any) ||
       [
         'resuelta',
         'resuelto',
@@ -766,44 +818,44 @@ export class IncidenciasService {
       ].includes(nuevoEstado.trim().toLowerCase());
 
     const emailReportante =
-      resultado.notificarResolucion || (esResolutivo && this.rabbitmqProducer)
+      notificarResolucion || (esResolutivo && this.rabbitmqProducer)
         ? await this.obtenerEmailReportante(
-            resultado.incidencia.id_reportante,
+            incidencia.id_reportante,
             emailUsuario,
             authHeader,
           )
         : undefined;
 
-    if (resultado.notificarResolucion) {
+    if (notificarResolucion) {
       await this.notificarIncidencia(
         emailReportante ?? emailUsuario,
-        `Incidencia Resuelta: ${resultado.incidencia.titulo}`,
-        `La incidencia "${resultado.incidencia.titulo}" fue resuelta.`,
+        `Incidencia Resuelta: ${incidencia.titulo}`,
+        `La incidencia "${incidencia.titulo}" fue resuelta.`,
       );
       await this.notificarSupervisoresResolucion(
-        resultado.incidencia.titulo,
-        comentarioLimpio,
+        incidencia.titulo,
+        comentario ?? null,
         authHeader,
       );
     }
 
     const idEdificio = await this.obtenerEdificioDeActivo(
-      resultado.incidencia.id_activo,
+      incidencia.id_activo,
       authHeader,
     );
 
     const payloadWs: IncidenciaActualizadaPayload = {
-      id_incidencia: incidenciaId,
-      id_reportante: resultado.incidencia.id_reportante,
-      titulo: resultado.incidencia.titulo,
-      id_activo: resultado.incidencia.id_activo,
+      id_incidencia: incidencia.id_incidencia,
+      id_reportante: incidencia.id_reportante ?? null,
+      titulo: incidencia.titulo,
+      id_activo: incidencia.id_activo,
       nuevo_estado: nuevoEstado,
-      prioridad: resultado.incidencia.prioridad,
+      prioridad: incidencia.prioridad ?? null,
       usuario_responsable: usuarioId,
       id_edificio: idEdificio,
       timestamp: new Date().toISOString(),
       tipo_evento: 'CAMBIO_ESTADO',
-      ...(comentarioLimpio ? { comentario: comentarioLimpio } : {}),
+      ...(comentario ? { comentario } : {}),
     };
 
     if (this.incidenciasGateway) {
@@ -815,14 +867,14 @@ export class IncidenciasService {
         .emitirIncidenciaActualizada({
           evento: 'INCIDENCIA_ACTUALIZADA',
           ...payloadWs,
-          titulo: resultado.incidencia.titulo,
+          titulo: incidencia.titulo,
           ...(esResolutivo && emailReportante
             ? { emailReportante, email: emailReportante }
             : {}),
-          ...(resultado.incidencia.diagnostico_tecnico
+          ...(incidencia.diagnostico_tecnico
             ? {
-                diagnostico_tecnico: resultado.incidencia.diagnostico_tecnico,
-                resolucion: resultado.incidencia.diagnostico_tecnico,
+                diagnostico_tecnico: incidencia.diagnostico_tecnico,
+                resolucion: incidencia.diagnostico_tecnico,
               }
             : {}),
         })
@@ -832,8 +884,6 @@ export class IncidenciasService {
           );
         });
     }
-
-    return resultado.incidencia;
   }
 
   async listarHistorial(id: string, authHeader?: string) {
@@ -1001,6 +1051,7 @@ export class IncidenciasService {
     authHeader?: string,
     comentario?: string,
     permisosUsuario?: string[],
+    fechaReferencia?: string,
   ) {
     const rolNormalizado = this.normalizarRol(rolUsuario);
     const tienePermisosExplicitos = Array.isArray(permisosUsuario);
@@ -1038,6 +1089,15 @@ export class IncidenciasService {
 
       const idEstadoActual = ultimoHistorial.estado.id_estado;
       const nombreEstadoActual = ultimoHistorial.estado.nombre_estado.trim();
+
+      this.verificarConcurrenciaOptimista(
+        fechaReferencia,
+        ultimoHistorial.fecha_creacion,
+        {
+          id_incidencia: idIncidencia,
+          estado_actual: nombreEstadoActual,
+        },
+      );
 
       if (idEstadoActual !== ESTADOS_INCIDENCIA_ID.EN_REPARACION) {
         throw new ConflictException(
@@ -1168,6 +1228,7 @@ export class IncidenciasService {
     authHeader?: string,
     idUsuarioCambio?: string,
     comentario?: string,
+    fechaReferencia?: string,
   ) {
     const normalizada = (prioridadRaw || '').trim().toLowerCase();
     const mapPrioridad: Record<string, string> = {
@@ -1209,6 +1270,17 @@ export class IncidenciasService {
             'No se puede reclasificar una incidencia en estado final Cerrada.',
           );
         }
+
+        this.verificarConcurrenciaOptimista(
+          fechaReferencia,
+          incidencia.historial_estados?.[0]?.fecha_creacion ??
+            incidencia.fecha_creacion,
+          {
+            id_incidencia: incidencia.id_incidencia,
+            estado_actual: estadoActual?.nombre_estado ?? null,
+            prioridad: incidencia.prioridad ?? null,
+          },
+        );
 
         const prioridadPrev = incidencia.prioridad;
 
@@ -1401,8 +1473,22 @@ export class IncidenciasService {
       conteoPorPrioridad[prioridad] = (conteoPorPrioridad[prioridad] || 0) + 1;
 
       // 3. Regla de negocio (Scrum Master TAL-128):
-      // Requiere al menos una orden de trabajo y paso al estado "Resuelta" (case-insensitive)
+      // Requiere al menos una orden de trabajo, paso por "Resuelta" y que el estado ACTUAL
+      // pertenezca al tramo resuelto/final (Resuelta, Verificada o Cerrada), excluyendo
+      // incidencias que fueron devueltas a "En reparación" (6 -> 5).
       if (!inc.ordenes_trabajo?.length || !inc.historial_estados?.length) {
+        continue;
+      }
+
+      const idEstadoActual = estadosOrdenados[0]?.estado?.id_estado;
+      const estadoActualNorm = normalizarNombreEstado(estadoActual);
+      const estaActualmenteResueltaOFirmada =
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.RESUELTA ||
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.VERIFICADA ||
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.CERRADA ||
+        ['resuelta', 'verificada', 'cerrada'].includes(estadoActualNorm);
+
+      if (!estaActualmenteResueltaOFirmada) {
         continue;
       }
 
@@ -1420,15 +1506,19 @@ export class IncidenciasService {
           String(b.id_historial ?? '').localeCompare(String(a.id_historial ?? '')),
       );
       const ultimoPasoResuelta = historialResueltas[0];
+      const fechaResueltaMs = new Date(ultimoPasoResuelta.fecha_creacion).getTime();
 
       const ordenesOrdenadas = [...(inc.ordenes_trabajo ?? [])].sort(
         (a, b) =>
           new Date(b.fecha_creacion).getTime() - new Date(a.fecha_creacion).getTime() ||
           String(b.id_orden ?? '').localeCompare(String(a.id_orden ?? '')),
       );
-      const ordenVigente = ordenesOrdenadas[0];
+      // Asociar la orden vigente que ya existía al momento de la resolución para evitar duraciones negativas.
+      const ordenVigente =
+        ordenesOrdenadas.find(
+          (o) => new Date(o.fecha_creacion).getTime() <= fechaResueltaMs,
+        ) ?? ordenesOrdenadas[0];
 
-      const fechaResueltaMs = new Date(ultimoPasoResuelta.fecha_creacion).getTime();
       const fechaOrdenMs = new Date(ordenVigente.fecha_creacion).getTime();
 
       const diffMs = fechaResueltaMs - fechaOrdenMs;
@@ -1566,6 +1656,31 @@ export class IncidenciasService {
     } catch (error) {
       const detalle = error instanceof Error ? error.message : String(error);
       this.logger.error(`Error al notificar al usuario ${email}: ${detalle}`);
+    }
+  }
+
+  private verificarConcurrenciaOptimista(
+    fechaReferencia: string | undefined,
+    ultimaActualizacion: Date | string | null | undefined,
+    estadoServidor: Record<string, unknown>,
+  ): void {
+    if (!fechaReferencia || !ultimaActualizacion) {
+      return;
+    }
+    const refMs = Date.parse(fechaReferencia);
+    const serverMs = new Date(ultimaActualizacion).getTime();
+    if (!Number.isNaN(refMs) && !Number.isNaN(serverMs) && serverMs > refMs) {
+      throw new ConflictException({
+        statusCode: 409,
+        error: 'Conflict',
+        codigo: 'CONFLICTO_CONCURRENCIA',
+        message:
+          'Conflicto de concurrencia: el registro fue modificado en el servidor con posterioridad a la copia local del cliente.',
+        estado_servidor: {
+          ...estadoServidor,
+          ultima_actualizacion: new Date(serverMs).toISOString(),
+        },
+      });
     }
   }
 

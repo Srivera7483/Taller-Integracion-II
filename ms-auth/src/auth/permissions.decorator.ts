@@ -1,5 +1,10 @@
 import { SetMetadata } from '@nestjs/common';
 
 export const PERMISSIONS_KEY = 'permissions';
+export const AUTHENTICATED_ONLY_KEY = 'authenticated_only';
+
 export const RequirePermissions = (...permissions: string[]) =>
   SetMetadata(PERMISSIONS_KEY, permissions);
+
+export const AuthenticatedOnly = () =>
+  SetMetadata(AUTHENTICATED_ONLY_KEY, true);

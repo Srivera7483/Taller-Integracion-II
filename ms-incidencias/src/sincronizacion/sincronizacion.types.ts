@@ -52,6 +52,8 @@ export const PERMISOS_ACEPTADOS_POR_TIPO_ACCION: Record<string, readonly string[
   actualizar_estado: PERMISOS_CAMBIO_ESTADO_PATCH,
 };
 
-export const TIPOS_ACCION_VALIDOS = Object.keys(PERMISO_POR_TIPO_ACCION);
+export const TIPOS_ACCION_VALIDOS = Object.keys(
+  PERMISOS_ACEPTADOS_POR_TIPO_ACCION,
+);
 
 export type TipoAccionSincronizacion = (typeof TIPOS_ACCION_VALIDOS)[number];

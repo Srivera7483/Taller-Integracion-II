@@ -2162,3 +2162,68 @@ test('CORS HTTP estricto: permite orígenes en whitelist, bloquea orígenes no a
     assert.equal(resProdWildcard.headers['access-control-allow-origin'], undefined);
     assert.equal(resProdWildcard.headers['access-control-allow-credentials'], undefined);
 });
+
+test('TAL-209: Gateway arranca sin colgarse y opera en fallback local cuando Redis está caído o inalcanzable', async (t) => {
+    const app = buildGateway({
+        ...unavailableServices,
+        redisEnabled: true,
+        redisUrl: 'redis://127.0.0.1:6399',
+    });
+    t.after(async () => {
+        await app.close();
+    });
+
+    const inicio = Date.now();
+    const state = await app.initRedisAdapter({
+        enabled: true,
+        redisUrl: 'redis://127.0.0.1:6399',
+        connectTimeoutMs: 400,
+        maxInitialRetries: 1,
+        enableBackgroundReconnect: false,
+    });
+    const transcurridoMs = Date.now() - inicio;
+
+    assert.equal(state.mode, 'local-fallback');
+    assert.equal(state.isRedisConnected, false);
+    assert.ok(transcurridoMs < 2000, `El fallback de Redis debe resolverse rápido, tardó ${transcurridoMs}ms`);
+
+    const health = await app.inject({ method: 'GET', url: '/health' });
+    assert.equal(health.statusCode, 200);
+});
+
+test('TAL-130: Logging estructurado JSON rota archivos diarios y purga logs vencidos por retención', async (t) => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const { createDailyJsonLogStream } = require('./daily-logger');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tal130-gw-logs-'));
+    t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+    // Archivo vencido (más antiguo que 7 días)
+    const oldLog = path.join(tmpDir, 'gateway-2026-10-01.log');
+    fs.writeFileSync(oldLog, '{"msg":"antiguo"}\n', 'utf8');
+
+    let fakeNow = new Date(2026, 10, 29, 23, 59, 0);
+    const stream = createDailyJsonLogStream({
+        prefix: 'gateway',
+        logDir: tmpDir,
+        retentionDays: 7,
+        stdout: false,
+        fileEnabled: true,
+        now: () => fakeNow,
+    });
+
+    stream.write('{"level":30,"msg":"dia-1"}\n');
+    fakeNow = new Date(2026, 10, 30, 0, 1, 0);
+    stream.write('{"level":30,"msg":"dia-2"}\n');
+    await stream.close();
+
+    assert.equal(fs.existsSync(oldLog), false, 'Debe eliminar logs vencidos fuera de la ventana de retención');
+    const logDay1 = path.join(tmpDir, 'gateway-2026-11-29.log');
+    const logDay2 = path.join(tmpDir, 'gateway-2026-11-30.log');
+    assert.equal(fs.existsSync(logDay1), true);
+    assert.equal(fs.existsSync(logDay2), true);
+    assert.match(fs.readFileSync(logDay1, 'utf8'), /"msg":"dia-1"/);
+    assert.match(fs.readFileSync(logDay2, 'utf8'), /"msg":"dia-2"/);
+});

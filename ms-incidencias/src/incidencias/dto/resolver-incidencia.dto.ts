@@ -1,4 +1,5 @@
 import {
+  IsISO8601,
   IsOptional,
   IsString,
   Matches,
@@ -17,4 +18,8 @@ export class ResolverIncidenciaDto {
   })
   @SanitizeXss()
   comentario?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  fecha_referencia?: string;
 }

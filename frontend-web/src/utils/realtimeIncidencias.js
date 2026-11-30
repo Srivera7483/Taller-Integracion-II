@@ -177,7 +177,7 @@ export const aplicarNuevaIncidenciaEnVivo = (listaActual = [], payload = {}) => 
       typeof payload.estado === 'object' && payload.estado !== null
         ? payload.estado
         : { id_estado: 1, nombre_estado: estadoNombre },
-    fecha_creacion: payload.fecha_creacion || payload.timestamp || new Date().toISOString(),
+    fecha_creacion: payload.fecha_creacion || payload.timestamp || null,
     _ultimaActualizacionWs: payload.timestamp || new Date().toISOString(),
   };
 

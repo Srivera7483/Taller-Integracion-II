@@ -491,12 +491,44 @@ export class NotificacionesService {
     };
   }
 
+  private readonly correlacionesProcesadas = new Map<string, number>();
+  private static readonly MAX_CORRELACIONES_CACHE = 5000;
+  private static readonly TTL_CORRELACIONES_MS = 24 * 60 * 60 * 1000;
+
+  private esCorrelacionDuplicada(idCorrelacion?: string): boolean {
+    if (!idCorrelacion || !idCorrelacion.trim()) return false;
+    const clave = idCorrelacion.trim();
+    const ahora = Date.now();
+    const previa = this.correlacionesProcesadas.get(clave);
+    if (previa && ahora - previa < NotificacionesService.TTL_CORRELACIONES_MS) {
+      return true;
+    }
+    if (this.correlacionesProcesadas.size >= NotificacionesService.MAX_CORRELACIONES_CACHE) {
+      const primeraClave = this.correlacionesProcesadas.keys().next().value;
+      if (primeraClave) this.correlacionesProcesadas.delete(primeraClave);
+    }
+    this.correlacionesProcesadas.set(clave, ahora);
+    return false;
+  }
+
   /**
    * Despachador de evento unificado desde RabbitMQ (cola notificaciones.queue)
    */
   async procesarEventoNotificacion(
     dto: NotificacionEventoDto,
   ): Promise<EnvioNotificacionResult> {
+    if (dto.idCorrelacion && this.esCorrelacionDuplicada(dto.idCorrelacion)) {
+      this.logger.log(
+        `[DEDUP] Evento duplicado omitido por idCorrelacion=${dto.idCorrelacion}`,
+      );
+      return {
+        status: 'enviada',
+        idNotificacion: dto.idCorrelacion,
+        fallback: false,
+        transient: false,
+      };
+    }
+
     const tipoEvento =
       (dto.metadata?.evento as string) ??
       (dto.prioridad === PrioridadNotificacion.CRITICA

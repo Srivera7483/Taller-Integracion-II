@@ -90,17 +90,21 @@ export class OrdenesTrabajoController {
   }
 
   @Get('tecnico/:idTecnico')
-  @RequirePermissions('ordenes:diagnosticar')
+  @RequireAnyPermission('ordenes:diagnosticar', 'ordenes:asignar', 'incidencias:ver')
   async listarPorTecnico(
     @Param('idTecnico', ParseUUIDPipe) idTecnico: string,
     @CurrentUser() user: JwtUser,
     @Query() filtros: FiltrarOrdenesDto,
   ) {
-    const rolUsuario = user.rol || user.role;
+    const rolUsuario = (user.rol || user.role || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase();
     const idUsuario = user.sub || user.userId;
     if (!idUsuario) throw new UnauthorizedException('Usuario autenticado inválido');
 
-    if (rolUsuario?.toUpperCase() === 'TECNICO' && idUsuario !== idTecnico) {
+    if (rolUsuario === 'TECNICO' && idUsuario !== idTecnico) {
       throw new ForbiddenException(
         'Acceso denegado: un técnico solo puede consultar sus propias órdenes de trabajo',
       );
@@ -127,15 +131,26 @@ export class OrdenesTrabajoController {
     @Param('id_orden', ParseUUIDPipe) id_orden: string,
     @Body() body: ActualizarDiagnosticoDto,
     @CurrentUser() user: JwtUser,
+    @Headers('if-unmodified-since') ifUnmodifiedSince?: string,
   ) {
     const idUsuario = user.sub || user.userId;
     if (!idUsuario) throw new UnauthorizedException('Usuario autenticado inválido');
-    return this.ordenesService.actualizarDiagnostico(
-      id_orden,
-      body.diagnostico_tecnico,
-      idUsuario,
-      user.rol || user.role,
-      body.fecha_referencia,
-    );
+    const fechaReferencia = body.fecha_referencia ?? ifUnmodifiedSince;
+    return body.diagnostico_esperado !== undefined
+      ? this.ordenesService.actualizarDiagnostico(
+          id_orden,
+          body.diagnostico_tecnico,
+          idUsuario,
+          user.rol || user.role,
+          fechaReferencia,
+          body.diagnostico_esperado,
+        )
+      : this.ordenesService.actualizarDiagnostico(
+          id_orden,
+          body.diagnostico_tecnico,
+          idUsuario,
+          user.rol || user.role,
+          fechaReferencia,
+        );
   }
 }

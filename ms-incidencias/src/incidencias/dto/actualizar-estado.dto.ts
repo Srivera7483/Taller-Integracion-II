@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsInt,
+  IsISO8601,
   IsNotEmpty,
   IsOptional,
   IsPositive,
@@ -39,4 +40,8 @@ export class ActualizarEstadoDto {
   })
   @SanitizeXss()
   motivo_rechazo?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  fecha_referencia?: string;
 }

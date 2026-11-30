@@ -156,4 +156,52 @@ describe('PrioridadDinamicaMonitorService (TAL-222)', () => {
     expect(r2.notificaciones_emitidas).toBe(1);
     expect(rabbitmqMock.emitirCambioPrioridadDinamica).toHaveBeenCalledTimes(2);
   });
+
+  it('TAL-222: persiste deduplicación en PostgreSQL para evitar duplicados tras reinicio o múltiples réplicas', async () => {
+    const alertasDb = new Set<string>();
+    const prismaPersistente = {
+      incidencias: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id_incidencia: 'inc-persist-1',
+            id_activo: 'act-1',
+            titulo: 'Falla router',
+            prioridad: 'baja',
+            fecha_creacion: new Date('2026-11-20T10:00:00Z'),
+            historial_estados: [{ estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' } }],
+            ordenes_trabajo: [],
+          },
+        ]),
+      },
+      $executeRawUnsafe: jest.fn().mockResolvedValue(0),
+      $queryRawUnsafe: jest.fn().mockImplementation(async (_sql: string, id: string, prio: string) => {
+        const key = `${id}:${prio}`;
+        if (alertasDb.has(key)) return [];
+        alertasDb.add(key);
+        return [{ id_incidencia: id }];
+      }),
+    };
+    const rabbitLocal = { emitirCambioPrioridadDinamica: jest.fn().mockResolvedValue(true) };
+    const ahora = new Date('2026-11-22T12:00:00Z');
+
+    // Instancia 1 (antes de reinicio)
+    const monitor1 = new PrioridadDinamicaMonitorService(
+      prismaPersistente as any,
+      prioridadService,
+      rabbitLocal as any,
+    );
+    const res1 = await monitor1.evaluarYNotificarCambiosPrioridad({ fechaActual: ahora });
+    expect(res1.notificaciones_emitidas).toBe(1);
+
+    // Instancia 2 (simula reinicio / segunda réplica con memoria limpia)
+    const monitor2 = new PrioridadDinamicaMonitorService(
+      prismaPersistente as any,
+      prioridadService,
+      rabbitLocal as any,
+    );
+    const res2 = await monitor2.evaluarYNotificarCambiosPrioridad({ fechaActual: ahora });
+    expect(res2.notificaciones_emitidas).toBe(0);
+    expect(res2.duplicados_omitidos).toBe(1);
+    expect(rabbitLocal.emitirCambioPrioridadDinamica).toHaveBeenCalledTimes(1);
+  });
 });

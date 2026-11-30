@@ -457,7 +457,7 @@ export const normalizarActivoOffline = (activo) => {
         ? activo.ubicacion?.nombre_espacio || activo.ubicacion?.nombre || 'Sin ubicación'
         : activo.ubicacion || 'Sin ubicación',
     estado: estadoTexto,
-    fecha_creacion: activo.fecha_creacion || new Date().toISOString(),
+    fecha_creacion: activo.fecha_creacion || null,
     fecha_eliminacion: activo.fecha_eliminacion ?? null,
     actualizado_en: activo.actualizado_en || new Date().toISOString(),
   };
@@ -522,7 +522,7 @@ export const normalizarOrdenOffline = (orden) => {
     evidencias: Array.isArray(orden.evidencias) ? orden.evidencias : [],
     estado_normalizado: estadoNormalizado,
     fecha_creacion:
-      orden.fecha_creacion || ordenTrabajo?.fecha_creacion || new Date().toISOString(),
+      orden.fecha_creacion || ordenTrabajo?.fecha_creacion || null,
     actualizado_en: orden.actualizado_en || new Date().toISOString(),
   };
 };

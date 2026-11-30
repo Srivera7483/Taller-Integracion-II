@@ -24,7 +24,10 @@ import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { PermissionsGuard } from './permissions.guard.js';
-import { RequirePermissions } from './permissions.decorator.js';
+import {
+  AuthenticatedOnly,
+  RequirePermissions,
+} from './permissions.decorator.js';
 
 interface CookieResponse {
   header(name: string, value: string): unknown;
@@ -112,7 +115,8 @@ export class AuthController {
   }
 
   @Get(['me', 'usuario-actual'])
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @AuthenticatedOnly()
   async getAuthenticatedUser(@Req() request: Request & { user: any }) {
     const userId = request.user.sub || request.user.userId;
     return await this.authService.getAuthenticatedUser(userId);
@@ -147,7 +151,8 @@ export class AuthController {
   }
 
   @Get('usuarios/resumen')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @AuthenticatedOnly()
   async listUsersSummary(@Query('ids') idsParam?: string) {
     const ids =
       typeof idsParam === 'string' && idsParam.trim()

@@ -5,7 +5,12 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ANY_PERMISSIONS_KEY, PERMISSIONS_KEY } from './permissions.decorator';
+import {
+  ANY_PERMISSIONS_KEY,
+  AUTHENTICATED_ONLY_KEY,
+  PERMISSIONS_KEY,
+} from './permissions.decorator';
+import { IS_PUBLIC_KEY } from './public.decorator';
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -15,6 +20,28 @@ export class PermissionsGuard implements CanActivate {
     const objetivosMetadata = [context.getHandler(), context.getClass()].filter(
       Boolean,
     );
+    const isPublic =
+      objetivosMetadata.length > 0
+        ? this.reflector.getAllAndOverride<boolean>(
+            IS_PUBLIC_KEY,
+            objetivosMetadata,
+          )
+        : false;
+    if (isPublic === true) {
+      return true;
+    }
+
+    const isAuthenticatedOnly =
+      objetivosMetadata.length > 0
+        ? this.reflector.getAllAndOverride<boolean>(
+            AUTHENTICATED_ONLY_KEY,
+            objetivosMetadata,
+          )
+        : false;
+    if (isAuthenticatedOnly === true) {
+      return true;
+    }
+
     const requiredPermissions = this.reflector.getAllAndOverride<string[]>(
       PERMISSIONS_KEY,
       [context.getHandler(), context.getClass()],
@@ -22,13 +49,15 @@ export class PermissionsGuard implements CanActivate {
     const anyPermissions =
       objetivosMetadata.length > 0
         ? this.reflector.getAllAndOverride<string[]>(
-          ANY_PERMISSIONS_KEY,
-          objetivosMetadata,
-        )
+            ANY_PERMISSIONS_KEY,
+            objetivosMetadata,
+          )
         : undefined;
 
     if (!requiredPermissions?.length && !anyPermissions?.length) {
-      return true;
+      throw new ForbiddenException(
+        'Acceso denegado: la ruta no declara política de autorización PBAC explícita',
+      );
     }
 
     const request = context.switchToHttp().getRequest();

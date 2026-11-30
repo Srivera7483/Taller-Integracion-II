@@ -445,7 +445,6 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
           asignarOrden: ['ordenes:asignar'],
           registrarDiagnostico: ['ordenes:diagnosticar'],
           listarMisOrdenes: ['ordenes:diagnosticar'],
-          listarPorTecnico: ['ordenes:diagnosticar'],
           listarTodas: ['ordenes:asignar'],
           actualizarDiagnostico: ['ordenes:diagnosticar'],
         };
@@ -455,6 +454,14 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
           expect(Reflect.getMetadata(PERMISSIONS_KEY, handler)).toEqual(expectedPerms);
           expect(Reflect.getMetadata(ROLES_KEY, handler)).toBeUndefined();
         }
+
+        const listarPorTecnicoHandler = OrdenesTrabajoController.prototype.listarPorTecnico;
+        expect(Reflect.getMetadata(ANY_PERMISSIONS_KEY, listarPorTecnicoHandler)).toEqual([
+          'ordenes:diagnosticar',
+          'ordenes:asignar',
+          'incidencias:ver',
+        ]);
+        expect(Reflect.getMetadata(ROLES_KEY, listarPorTecnicoHandler)).toBeUndefined();
 
         const obtenerOrdenHandler = OrdenesTrabajoController.prototype.obtenerPorId;
         expect(Reflect.getMetadata(ANY_PERMISSIONS_KEY, obtenerOrdenHandler)).toEqual([

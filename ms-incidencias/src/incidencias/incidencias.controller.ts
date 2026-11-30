@@ -161,6 +161,7 @@ export class IncidenciasController {
     @Body() body: ActualizarEstadoDto,
     @CurrentUser() usuario: JwtUser,
     @Headers('authorization') authHeader?: string,
+    @Headers('if-unmodified-since') ifUnmodifiedSince?: string,
   ) {
     const idUsuario = usuario.sub || usuario.userId;
     const rolUsuario = usuario.rol || usuario.role;
@@ -169,17 +170,30 @@ export class IncidenciasController {
     }
 
     const comentario = body.comentario ?? body.motivo_rechazo;
+    const fechaReferencia = body.fecha_referencia ?? ifUnmodifiedSince;
 
-    return this.incidenciasService.actualizarEstado(
-      incidenciaId,
-      body.id_estado,
-      idUsuario,
-      rolUsuario,
-      usuario.email,
-      authHeader,
-      comentario,
-      usuario.permissions,
-    );
+    return fechaReferencia
+      ? this.incidenciasService.actualizarEstado(
+          incidenciaId,
+          body.id_estado,
+          idUsuario,
+          rolUsuario,
+          usuario.email,
+          authHeader,
+          comentario,
+          usuario.permissions,
+          fechaReferencia,
+        )
+      : this.incidenciasService.actualizarEstado(
+          incidenciaId,
+          body.id_estado,
+          idUsuario,
+          rolUsuario,
+          usuario.email,
+          authHeader,
+          comentario,
+          usuario.permissions,
+        );
   }
 
   @Patch(':id_incidencia/prioridad')
@@ -189,15 +203,26 @@ export class IncidenciasController {
     @Body() body: ClasificarPrioridadDto,
     @CurrentUser() usuario?: JwtUser,
     @Headers('authorization') authHeader?: string,
+    @Headers('if-unmodified-since') ifUnmodifiedSince?: string,
   ) {
     const idUsuario = usuario?.sub || usuario?.userId;
-    return this.incidenciasService.clasificarPrioridad(
-      idIncidencia,
-      body.prioridad,
-      authHeader,
-      idUsuario,
-      body.comentario,
-    );
+    const fechaReferencia = body.fecha_referencia ?? ifUnmodifiedSince;
+    return fechaReferencia
+      ? this.incidenciasService.clasificarPrioridad(
+          idIncidencia,
+          body.prioridad,
+          authHeader,
+          idUsuario,
+          body.comentario,
+          fechaReferencia,
+        )
+      : this.incidenciasService.clasificarPrioridad(
+          idIncidencia,
+          body.prioridad,
+          authHeader,
+          idUsuario,
+          body.comentario,
+        );
   }
 
   /**
@@ -212,15 +237,26 @@ export class IncidenciasController {
     @Body() body: ClasificarPrioridadDto,
     @CurrentUser() usuario?: JwtUser,
     @Headers('authorization') authHeader?: string,
+    @Headers('if-unmodified-since') ifUnmodifiedSince?: string,
   ) {
     const idUsuario = usuario?.sub || usuario?.userId;
-    return this.incidenciasService.clasificarPrioridad(
-      idIncidencia,
-      body.prioridad,
-      authHeader,
-      idUsuario,
-      body.comentario,
-    );
+    const fechaReferencia = body.fecha_referencia ?? ifUnmodifiedSince;
+    return fechaReferencia
+      ? this.incidenciasService.clasificarPrioridad(
+          idIncidencia,
+          body.prioridad,
+          authHeader,
+          idUsuario,
+          body.comentario,
+          fechaReferencia,
+        )
+      : this.incidenciasService.clasificarPrioridad(
+          idIncidencia,
+          body.prioridad,
+          authHeader,
+          idUsuario,
+          body.comentario,
+        );
   }
 
   @Patch(':id_incidencia/resolver')
@@ -230,6 +266,7 @@ export class IncidenciasController {
     @CurrentUser() usuario: JwtUser,
     @Body() body?: ResolverIncidenciaDto,
     @Headers('authorization') authHeader?: string,
+    @Headers('if-unmodified-since') ifUnmodifiedSince?: string,
   ) {
     const idUsuario = usuario.sub || usuario.userId;
     const rolUsuario = usuario.rol || usuario.role;
@@ -237,15 +274,27 @@ export class IncidenciasController {
       throw new UnauthorizedException('Usuario autenticado inválido');
     }
 
-    return this.incidenciasService.resolverIncidencia(
-      idIncidencia,
-      idUsuario,
-      rolUsuario,
-      usuario.email,
-      authHeader,
-      body?.comentario,
-      usuario.permissions,
-    );
+    const fechaReferencia = body?.fecha_referencia ?? ifUnmodifiedSince;
+    return fechaReferencia
+      ? this.incidenciasService.resolverIncidencia(
+          idIncidencia,
+          idUsuario,
+          rolUsuario,
+          usuario.email,
+          authHeader,
+          body?.comentario,
+          usuario.permissions,
+          fechaReferencia,
+        )
+      : this.incidenciasService.resolverIncidencia(
+          idIncidencia,
+          idUsuario,
+          rolUsuario,
+          usuario.email,
+          authHeader,
+          body?.comentario,
+          usuario.permissions,
+        );
   }
 
   @Get(':id_incidencia/historial')
