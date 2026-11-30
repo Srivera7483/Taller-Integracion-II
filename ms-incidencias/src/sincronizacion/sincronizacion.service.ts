@@ -355,23 +355,6 @@ export class SincronizacionService {
       throw new BadRequestException('id_estado es obligatorio en el payload');
     }
 
-    const diagnosticoRaw = payload.diagnostico_tecnico;
-    let diagnosticoLimpio: string | null = null;
-    if (diagnosticoRaw !== undefined && diagnosticoRaw !== null) {
-      if (typeof diagnosticoRaw !== 'string') {
-        throw new BadRequestException(
-          'diagnostico_tecnico debe ser una cadena de texto',
-        );
-      }
-      const diagSanitizado = sanitizeStringXss(diagnosticoRaw).trim();
-      if (diagSanitizado.length > 1000) {
-        throw new BadRequestException(
-          'diagnostico_tecnico no puede exceder 1000 caracteres',
-        );
-      }
-      diagnosticoLimpio = diagSanitizado || null;
-    }
-
     const efectoPostTx = await this.prisma.$transaction(async (tx) => {
       const incidencia = await tx.incidencias.findUnique({
         where: { id_incidencia: idIncidencia },
@@ -515,31 +498,9 @@ export class SincronizacionService {
         },
       });
 
-      // TAL-194: Paridad con flujo online en ORDENES_TRABAJO (diagnostico_tecnico y fecha_cierre)
-      if (
-        diagnosticoLimpio &&
-        [
-          ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO,
-          ESTADOS_INCIDENCIA_ID.EN_REPARACION,
-          ESTADOS_INCIDENCIA_ID.RESUELTA,
-        ].includes(idEstadoNum as any) &&
-        typeof (tx.ordenTrabajo as any)?.update === 'function'
-      ) {
-        const ordenObjetivo =
-          ultimaOrdenVigente ??
-          (typeof tx.ordenTrabajo?.findFirst === 'function'
-            ? await tx.ordenTrabajo.findFirst({
-                where: { id_incidencia: idIncidencia },
-                orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
-              })
-            : null);
-        if (ordenObjetivo?.id_orden) {
-          await tx.ordenTrabajo.update({
-            where: { id_orden: ordenObjetivo.id_orden },
-            data: { diagnostico_tecnico: diagnosticoLimpio },
-          });
-        }
-      }
+      // TAL-194: Paridad con el flujo online.
+      // La resolución se registra en HISTORIAL_ESTADOS.comentario.
+      // Los cambios de estado no sobrescriben el diagnóstico técnico.
 
       if (typeof (tx.ordenTrabajo as any)?.updateMany === 'function') {
         if (
@@ -571,6 +532,17 @@ export class SincronizacionService {
         }
       }
 
+      const ordenParaNotificacion = await tx.ordenTrabajo.findFirst({
+        where: { id_incidencia: idIncidencia },
+        orderBy: [
+          { fecha_creacion: 'desc' },
+          { id_orden: 'desc' },
+        ],
+        select: {
+          diagnostico_tecnico: true,
+        },
+      });
+
       return {
         incidencia: {
           id_incidencia: idIncidencia,
@@ -578,7 +550,7 @@ export class SincronizacionService {
           id_reportante: (incidencia as any).id_reportante ?? null,
           titulo: (incidencia as any).titulo ?? 'Incidencia',
           prioridad: (incidencia as any).prioridad ?? null,
-          diagnostico_tecnico: diagnosticoLimpio,
+          diagnostico_tecnico: ordenParaNotificacion?.diagnostico_tecnico ?? null,
           estado: {
             id_estado: estado.id_estado,
             nombre_estado: estado.nombre_estado,
