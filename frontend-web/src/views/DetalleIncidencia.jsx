@@ -12,6 +12,7 @@ import {
   FiUploadCloud,
   FiMaximize2,
   FiAlertCircle,
+  FiAlertTriangle,
   FiPlusCircle,
   FiRepeat,
   FiUserCheck
@@ -707,6 +708,30 @@ const DetalleIncidencia = () => {
     ? incidencia.historial_asignaciones
     : [];
 
+  // TAL-135 (adaptado al flujo de 8 estados): recuperar el motivo de cierre registrado en
+  // HISTORIAL_ESTADOS para que el reportante siempre pueda leer la justificación cuando el
+  // supervisor cierra la incidencia sin intervención técnica (1 -> 8 / 2 -> 8) o tras verificación.
+  const eventoCierreHistorial = [...historialEstados]
+    .reverse()
+    .find(
+      (ev) =>
+        Number(ev?.estado?.id_estado ?? ev?.id_estado) === ESTADOS_INCIDENCIA_ID.CERRADA ||
+        String(ev?.estado?.nombre_estado || '').trim().toLowerCase() === 'cerrada',
+    );
+  const comentarioCierre = eventoCierreHistorial?.comentario?.trim() || null;
+  const responsableCierre = eventoCierreHistorial?.usuario_cambio
+    ? `${eventoCierreHistorial.usuario_cambio.nombre || ''} ${eventoCierreHistorial.usuario_cambio.apellido || ''}`.trim() ||
+      eventoCierreHistorial.usuario_cambio.correo ||
+      null
+    : null;
+  const diagnosticoTecnicoResuelto =
+    incidencia.resolucion ||
+    incidencia.diagnostico_tecnico ||
+    incidencia.orden_trabajo?.diagnostico_tecnico ||
+    null;
+  const esCierreSinIntervencionTecnica =
+    estaCerradaDefinitiva && !diagnosticoTecnicoResuelto && historialAsignaciones.length === 0;
+
   return (
     <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
       <nav aria-label="Ruta de navegación" className="flex items-center gap-2 text-sm text-gray-600">
@@ -984,32 +1009,80 @@ const DetalleIncidencia = () => {
       </div>
 
       {(estaResuelta || estaVerificada || estaCerradaDefinitiva) && (
-        <div className="bg-white rounded-2xl shadow-sm border border-emerald-200 p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-emerald-100 pb-3">
+        <div
+          className={`bg-white rounded-2xl shadow-sm border p-5 sm:p-6 space-y-4 ${
+            esCierreSinIntervencionTecnica ? 'border-amber-200' : 'border-emerald-200'
+          }`}
+        >
+          <div
+            className={`flex items-center justify-between border-b pb-3 ${
+              esCierreSinIntervencionTecnica ? 'border-amber-100' : 'border-emerald-100'
+            }`}
+          >
             <div className="flex items-center gap-2.5">
-              <FiCheckCircle className="w-6 h-6 text-emerald-600" aria-hidden="true" />
-              <h2 className="font-bold text-lg text-emerald-950">
-                {estaCerradaDefinitiva
-                  ? 'Incidencia Cerrada'
-                  : estaVerificada
-                    ? 'Incidencia Verificada'
-                    : 'Incidencia Resuelta'}
-              </h2>
+              {esCierreSinIntervencionTecnica ? (
+                <FiAlertTriangle className="w-6 h-6 text-amber-600" aria-hidden="true" />
+              ) : (
+                <FiCheckCircle className="w-6 h-6 text-emerald-600" aria-hidden="true" />
+              )}
+              <div>
+                <h2
+                  className={`font-bold text-lg ${
+                    esCierreSinIntervencionTecnica ? 'text-amber-950' : 'text-emerald-950'
+                  }`}
+                >
+                  {esCierreSinIntervencionTecnica
+                    ? 'Incidencia Cerrada sin Intervención Técnica'
+                    : estaCerradaDefinitiva
+                      ? 'Incidencia Cerrada'
+                      : estaVerificada
+                        ? 'Incidencia Verificada'
+                        : 'Incidencia Resuelta'}
+                </h2>
+                {esCierreSinIntervencionTecnica && eventoCierreHistorial?.fecha_creacion && (
+                  <p className="text-xs text-amber-800 mt-0.5">
+                    {responsableCierre ? `Cerrada por ${responsableCierre} · ` : ''}
+                    {formatearFechaHoraChile(eventoCierreHistorial.fecha_creacion, {}, '')}
+                  </p>
+                )}
+              </div>
             </div>
             <StatusBadge status={incidencia.estado} />
           </div>
 
-          <div className="space-y-1">
-            <span className="text-xs uppercase font-bold text-gray-600 block flex items-center gap-1">
-              <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" /> Diagnóstico / Resolución Técnica
-            </span>
-            <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap">
-              {incidencia.resolucion ||
-                incidencia.diagnostico_tecnico ||
-                incidencia.orden_trabajo?.diagnostico_tecnico ||
-                'Sin diagnóstico registrado.'}
+          {esCierreSinIntervencionTecnica ? (
+            <div className="space-y-1">
+              <span className="text-xs uppercase font-bold text-amber-900 flex items-center gap-1">
+                <FiFileText className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" /> Motivo de cierre registrado por supervisión
+              </span>
+              <div className="bg-amber-50/70 p-3.5 rounded-xl border border-amber-200 text-sm text-amber-950 whitespace-pre-wrap">
+                {comentarioCierre ||
+                  'Incidencia cerrada directamente por supervisión sin observación adicional registrada.'}
+              </div>
             </div>
-          </div>
+          ) : (
+            <>
+              <div className="space-y-1">
+                <span className="text-xs uppercase font-bold text-gray-600 flex items-center gap-1">
+                  <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" /> Diagnóstico / Resolución Técnica
+                </span>
+                <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap">
+                  {diagnosticoTecnicoResuelto || 'Sin diagnóstico registrado.'}
+                </div>
+              </div>
+              {estaCerradaDefinitiva && comentarioCierre && (
+                <div className="space-y-1">
+                  <span className="text-xs uppercase font-bold text-gray-600 flex items-center gap-1">
+                    <FiFileText className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" /> Observación de cierre
+                    {responsableCierre ? ` (${responsableCierre})` : ''}
+                  </span>
+                  <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-sm text-gray-800 whitespace-pre-wrap">
+                    {comentarioCierre}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 

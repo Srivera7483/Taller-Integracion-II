@@ -499,9 +499,16 @@ export const construirEventosDeIncidencia = (incidencia, mapaUsuarios = new Map(
     });
   }
 
-  // 3. Hito de cierre / resolución / rechazo (ejecutado por el usuario real del último cambio o técnico)
-  if (estadoNormalizado === 'resuelta' || estadoNormalizado === 'rechazada') {
-    const esRechazada = estadoNormalizado === 'rechazada';
+  // 3. Hito de cierre / verificación / resolución (flujo de 8 estados + compatibilidad histórica)
+  if (
+    estadoNormalizado === 'resuelta' ||
+    estadoNormalizado === 'verificada' ||
+    estadoNormalizado === 'cerrada' ||
+    estadoNormalizado === 'rechazada'
+  ) {
+    const esCerradaSinResolucion =
+      estadoNormalizado === 'rechazada' ||
+      (estadoNormalizado === 'cerrada' && ordenes.length === 0);
     const ordenVigente = ordenes[0] || incidencia.orden_trabajo || null;
     const idEjecutor = String(
       incidencia.id_usuario_ultimo_cambio ||
@@ -517,11 +524,17 @@ export const construirEventosDeIncidencia = (incidencia, mapaUsuarios = new Map(
         incidencia.tecnico_asignado,
       idUsuario: idEjecutor,
       mapaUsuarios,
-      rolFallback: esRechazada ? 'Supervisor / Técnico' : 'Técnico',
+      rolFallback:
+        esCerradaSinResolucion || estadoNormalizado === 'cerrada' || estadoNormalizado === 'verificada'
+          ? 'Supervisor'
+          : 'Técnico',
     });
 
     const diagnostico =
-      incidencia.diagnostico_tecnico || ordenVigente?.diagnostico_tecnico || '';
+      incidencia.diagnostico_tecnico ||
+      ordenVigente?.diagnostico_tecnico ||
+      incidencia.comentario_ultimo_cambio ||
+      '';
 
     eventos.push({
       id: `RES-${idIncidencia.substring(0, 8)}`,
@@ -533,20 +546,35 @@ export const construirEventosDeIncidencia = (incidencia, mapaUsuarios = new Map(
             ? new Date(incidencia.fecha_creacion).toISOString()
             : null,
       tipo: 'resolucion',
-      tipoLabel: esRechazada ? 'Incidencia Rechazada' : 'Incidencia Resuelta',
-      titulo: esRechazada
-        ? `Incidencia Rechazada: ${incidencia.titulo || 'Reporte de falla'}`
-        : `Resolución Completada: ${incidencia.titulo || 'Reporte de falla'}`,
+      tipoLabel: esCerradaSinResolucion
+        ? 'Incidencia Cerrada sin Intervención'
+        : estadoNormalizado === 'cerrada'
+          ? 'Incidencia Cerrada'
+          : estadoNormalizado === 'verificada'
+            ? 'Resolución Verificada'
+            : 'Incidencia Resuelta',
+      titulo: esCerradaSinResolucion
+        ? `Incidencia Cerrada: ${incidencia.titulo || 'Reporte de falla'}`
+        : estadoNormalizado === 'cerrada'
+          ? `Cierre Definitivo: ${incidencia.titulo || 'Reporte de falla'}`
+          : estadoNormalizado === 'verificada'
+            ? `Resolución Verificada: ${incidencia.titulo || 'Reporte de falla'}`
+            : `Resolución Completada: ${incidencia.titulo || 'Reporte de falla'}`,
       descripcion: diagnostico
         ? `${diagnostico}`
-        : esRechazada
-          ? `Incidencia rechazada por ${nombreEjecutor}.`
-          : `Incidencia resuelta por ${nombreEjecutor}. Activo retornado a estado operativo.`,
-      estadoAnterior: 'EN_MANTENIMIENTO',
+        : esCerradaSinResolucion
+          ? `Incidencia cerrada por ${nombreEjecutor} sin intervención técnica.`
+          : estadoNormalizado === 'cerrada'
+            ? `Incidencia cerrada definitivamente por ${nombreEjecutor}.`
+            : `Incidencia resuelta por ${nombreEjecutor}. Activo retornado a estado operativo.`,
+      estadoAnterior: esCerradaSinResolucion ? 'EN_REVISION' : 'EN_MANTENIMIENTO',
       estadoNuevo: 'OPERATIVO',
       responsable: {
         nombre: nombreEjecutor,
-        rol: esRechazada ? 'Responsable de Cierre' : 'Técnico',
+        rol:
+          esCerradaSinResolucion || estadoNormalizado === 'cerrada' || estadoNormalizado === 'verificada'
+            ? 'Responsable de Cierre'
+            : 'Técnico',
         avatar: obtenerIniciales(nombreEjecutor),
       },
       detalles: {
