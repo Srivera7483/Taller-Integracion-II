@@ -1,5 +1,6 @@
 import api, { isNetworkOrTimeoutError } from './api.js';
 import { hasPermission } from './authService.js';
+import { formatearFechaChile, formatearHoraChile } from '../utils/fechaChile.js';
 
 // Alineado 1:1 con PERMISOS_AUDITORIA_PBAC del API Gateway (TAL-178) y la matriz PBAC (TAL-222),
 // donde solo el rol ADMINISTRADOR posee estos permisos sin depender de validaciones duras por nombre de rol.
@@ -137,23 +138,14 @@ export const formatearFechaHoraAuditoria = (marcaTemporalIso) => {
   if (!marcaTemporalIso) {
     return { fecha: 'Sin fecha', hora: '--:--:--' };
   }
-  const fechaObjeto = new Date(marcaTemporalIso);
-  if (Number.isNaN(fechaObjeto.getTime())) {
+  const fechaFormateada = formatearFechaChile(marcaTemporalIso, {}, '');
+  if (!fechaFormateada) {
     return { fecha: String(marcaTemporalIso), hora: '' };
   }
 
   return {
-    fecha: fechaObjeto.toLocaleDateString('es-CL', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    }),
-    hora: fechaObjeto.toLocaleTimeString('es-CL', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    }),
+    fecha: fechaFormateada,
+    hora: formatearHoraChile(marcaTemporalIso, {}, '--:--:--'),
   };
 };
 

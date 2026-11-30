@@ -26,13 +26,13 @@ function getRolePermissions(user: any): string[] {
 }
 
 function getRefreshTokenSecret(): string {
-  const refreshSecret = process.env.JWT_REFRESH_SECRET;
+  const refreshSecret = process.env.JWT_REFRESH_SECRET?.trim();
 
   if (!refreshSecret && process.env.NODE_ENV === 'production') {
     throw new Error('JWT_REFRESH_SECRET must be configured in production');
   }
 
-  return refreshSecret ?? process.env.JWT_SECRET ?? 'dev-secret-change-me';
+  return refreshSecret || process.env.JWT_SECRET?.trim() || 'dev-secret-change-me';
 }
 
 @Injectable()
@@ -43,25 +43,47 @@ export class AuthService {
   ) {}
 
   async register(registerDto: RegisterDto): Promise<any> {
-    const email = registerDto.email.trim().toLowerCase();
+    const email = (registerDto.email ?? '').trim().toLowerCase();
+    const rut = (registerDto.rut_o_id ?? '').trim();
+    const nombre = (registerDto.nombre ?? '').trim();
+    const apellido = (registerDto.apellido ?? '').trim();
 
     const existingUser = await this.userRepository.findByEmail(email);
     if (existingUser) {
       throw new ConflictException('El correo ya está registrado');
     }
 
+    if (typeof this.userRepository.findByRut === 'function') {
+      const existingRut = await this.userRepository.findByRut(rut);
+      if (existingRut) {
+        throw new ConflictException('El RUT o identificador ya está registrado');
+      }
+    }
+
     const passwordHash = await argon2.hash(registerDto.password);
 
-    const newUser = await this.userRepository.createUser({
-      rut_o_id: registerDto.rut_o_id,
-      nombre: registerDto.nombre,
-      apellido: registerDto.apellido,
-      email: email,
-      passwordHash: passwordHash,
-      role: {
-        connect: { nombreRol: 'REPORTANTE' },
+    let newUser: any;
+    try {
+      newUser = await this.userRepository.createUser({
+        rut_o_id: rut,
+        nombre,
+        apellido,
+        email,
+        passwordHash,
+        role: {
+          connect: { nombreRol: 'REPORTANTE' },
+        },
+      });
+    } catch (error: any) {
+      if (error?.code === 'P2002') {
+        const campos = Array.isArray(error?.meta?.target) ? error.meta.target.join(', ') : '';
+        if (campos.includes('rut')) {
+          throw new ConflictException('El RUT o identificador ya está registrado');
+        }
+        throw new ConflictException('El correo o RUT ya está registrado');
       }
-    });
+      throw error;
+    }
 
     return {
       message: 'Usuario registrado exitosamente',
@@ -71,8 +93,8 @@ export class AuthService {
         nombre: newUser.nombre,
         apellido: newUser.apellido,
         correo: newUser.email,
-        rol: newUser.role.nombreRol
-      }
+        rol: newUser.role.nombreRol,
+      },
     };
   }
 
@@ -179,14 +201,23 @@ export class AuthService {
     return this.refresh(refreshTokenStr);
   }
 
-  async updateUserRole(id: string, updateRoleDto: UpdateRoleDto) {
+  async updateUserRole(id: string, updateRoleDto: UpdateRoleDto, requesterId?: string) {
+    if (requesterId && id === requesterId) {
+      throw new BadRequestException('No puedes modificar el rol de tu propia cuenta activa');
+    }
+
     const user = await this.userRepository.findById(id);
 
-    if (!user) {
+    if (!user || user.fechaEliminacion) {
       throw new NotFoundException(`Usuario con ID '${id}' no fue encontrado`);
     }
 
-    return await this.userRepository.updateRole(id, updateRoleDto.rol);
+    const updated = await this.userRepository.updateRole(id, updateRoleDto.rol);
+    if (updated && typeof updated === 'object' && 'passwordHash' in updated) {
+      const { passwordHash: _passwordHash, ...safeUser } = updated as any;
+      return safeUser;
+    }
+    return updated;
   }
 
   async deleteUser(id: string, requesterId?: string) {
@@ -258,6 +289,18 @@ export class AuthService {
       limit: clampedLimit,
       totalPaginas: totalPages,
       totalPages: totalPages,
+    };
+  }
+
+  async listUsersSummary(ids?: string[]) {
+    const usuarios = await this.userRepository.findBasicDirectory(ids);
+    return {
+      datos: usuarios.map((user: any) => ({
+        id_usuario: user.id,
+        nombre: user.nombre,
+        apellido: user.apellido,
+        rol: user.role?.nombreRol ?? null,
+      })),
     };
   }
 }

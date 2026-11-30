@@ -12,9 +12,6 @@ services:
       - POSTGRES_DB=activos_db
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=postgres
-      - TZ=America/Santiago
-      - PGTZ=America/Santiago
-    command: ["postgres", "-c", "timezone=America/Santiago"]
     volumes:
       - activos_db_data:/var/lib/postgresql/data
 

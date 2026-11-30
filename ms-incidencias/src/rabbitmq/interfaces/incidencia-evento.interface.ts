@@ -17,10 +17,12 @@ export interface IncidenciaActualizadaEvento {
   evento: 'INCIDENCIA_ACTUALIZADA' | 'ORDEN_TRABAJO_ASIGNADA';
   id_incidencia: string;
   id_orden?: string | null;
+  id_reportante?: string | null;
   id_tecnico?: string | null;
   titulo?: string;
   nuevo_estado: string;
   prioridad?: PrioridadIncidencia | string | null;
+  prioridad_anterior?: PrioridadIncidencia | string | null;
   id_activo?: string;
   accion?: string;
   tipo_cambio?: string;
@@ -28,6 +30,7 @@ export interface IncidenciaActualizadaEvento {
   usuario_responsable: string | null;
   id_edificio?: string | null;
   emailTecnico?: string;
+  email_tecnico?: string | null;
   tecnico?: string;
   emailReportante?: string;
   email?: string;

@@ -10,6 +10,7 @@ import {
   leerInfoKillSwitch,
   limpiarInfoKillSwitch,
 } from '../services/killSwitchService';
+import { obtenerAnioActualChile } from '../utils/fechaChile';
 
 /**
  * TAL-188: Pantalla global de bloqueo por mantenimiento (Kill Switch activo).
@@ -188,7 +189,7 @@ const ModoMantenimiento = () => {
       </main>
 
       <footer className="max-w-5xl mx-auto w-full text-center py-4 text-xs text-gray-600">
-        Sistema de Gestión de Mantenimiento e Incidencias TI &copy; {new Date().getFullYear()} Universidad Católica de Temuco.
+        Sistema de Gestión de Mantenimiento e Incidencias TI &copy; {obtenerAnioActualChile()} Universidad Católica de Temuco.
       </footer>
     </div>
   );

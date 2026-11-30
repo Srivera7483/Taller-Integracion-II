@@ -116,6 +116,18 @@ export default defineConfig({
     },
   },
   server: {
+    watch: {
+      usePolling: process.env.VITE_WATCH_POLLING === 'true',
+      interval: 500,
+      ignored: [
+        '**/node_modules/**',
+        '**/dist/**',
+        '**/dev-dist/**',
+        '**/coverage/**',
+        '**/cypress/**',
+        '**/.git/**',
+      ],
+    },
     proxy: {
       '/api': {
         target: 'http://localhost:3000',

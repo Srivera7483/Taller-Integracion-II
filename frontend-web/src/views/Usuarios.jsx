@@ -8,6 +8,7 @@ import {
   FiAlertTriangle,
   FiEye,
   FiEyeOff,
+  FiRefreshCw,
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
 import SkeletonTable from '../components/SkeletonTable';
@@ -21,9 +22,26 @@ import {
 import { getUsuarioActual, hasPermission } from '../services/authService';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { formatearFechaChile } from '../utils/fechaChile';
 
 const ROLES_SISTEMA = ['ADMINISTRADOR', 'SUPERVISOR', 'TECNICO', 'REPORTANTE'];
 const SEGUNDOS_CONFIRMACION_BAJA = 5;
+const REGEX_CORREO_UCT = /^[^\s@]+@uct\.cl$/i;
+
+const normalizarTexto = (valor) =>
+  String(valor || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+const getNombreUsuario = (usr) =>
+  `${usr?.nombre || ''} ${usr?.apellido || ''}`.trim() || 'Usuario';
+
+const getCorreoUsuario = (usr) => usr?.correo || usr?.email || 'sin correo';
+
+const getRolUsuario = (usr) =>
+  String(usr?.rol?.nombre_rol || usr?.rol || 'REPORTANTE').toUpperCase();
 
 const Usuarios = () => {
   const { showToast } = useToast();
@@ -35,6 +53,7 @@ const Usuarios = () => {
   const [terminoBusqueda, setTerminoBusqueda] = useState('');
   const [filtroRol, setFiltroRol] = useState('Todos');
   const [actualizandoRolId, setActualizandoRolId] = useState(null);
+  const [cambioRolPendiente, setCambioRolPendiente] = useState(null);
   const [usuarioAEliminar, setUsuarioAEliminar] = useState(null);
   const [eliminando, setEliminando] = useState(false);
   const [segundosEsperaBaja, setSegundosEsperaBaja] = useState(0);
@@ -53,6 +72,7 @@ const Usuarios = () => {
   const [mostrarContrasena, setMostrarContrasena] = useState(false);
   const [mostrarConfirmarContrasena, setMostrarConfirmarContrasena] = useState(false);
   const clicInicioEnFondoModalCrearRef = useRef(false);
+  const clicInicioEnFondoModalCambioRolRef = useRef(false);
   const clicInicioEnFondoModalEliminarRef = useRef(false);
 
   const cerrarModalCrearUsuario = useCallback(() => {
@@ -63,6 +83,9 @@ const Usuarios = () => {
     setMostrarConfirmarContrasena(false);
   }, [creando]);
 
+  const correoInvalidoUct =
+    nuevoUsuario.email.trim().length > 0 && !REGEX_CORREO_UCT.test(nuevoUsuario.email.trim());
+
   const contrasenasNoCoinciden =
     confirmarContrasena.length > 0 && confirmarContrasena !== nuevoUsuario.password;
   const contrasenasCoinciden =
@@ -70,6 +93,15 @@ const Usuarios = () => {
 
   const modalCrearRef = useFocusTrap(modalCrearAbierto, {
     onClose: cerrarModalCrearUsuario,
+  });
+
+  const cerrarModalCambioRol = useCallback(() => {
+    if (actualizandoRolId) return;
+    setCambioRolPendiente(null);
+  }, [actualizandoRolId]);
+
+  const modalCambioRolRef = useFocusTrap(Boolean(cambioRolPendiente), {
+    onClose: cerrarModalCambioRol,
   });
 
   const abrirModalEliminarUsuario = useCallback((usuarioSeleccionado) => {
@@ -101,13 +133,24 @@ const Usuarios = () => {
 
   const fetchUsuariosCallback = useCallback(async (page, limit) => {
     try {
-      const data = await fetchUsuarios({ page, limit });
+      const data = await fetchUsuarios({
+        page,
+        limit,
+        rol: filtroRol !== 'Todos' ? filtroRol : undefined,
+      });
       return data;
     } catch (error) {
-      showToast('Error al conectar con el servicio de usuarios', 'error');
+      showToast(
+        error?.response?.data?.message ||
+          error?.response?.data?.mensaje ||
+          'Error al conectar con el servicio de usuarios',
+        'error',
+      );
       throw error;
     }
-  }, [showToast]);
+  }, [filtroRol, showToast]);
+
+  const obtenerClaveUsuario = useCallback((usr) => usr?.id_usuario || usr?.id || usr?.rut_o_id, []);
 
   const {
     items: usuarios,
@@ -115,13 +158,16 @@ const Usuarios = () => {
     loading,
     loadingMore,
     hasMore,
+    error: errorCargaUsuarios,
     containerRef,
     sentinelRef,
     sentinelIndex,
     handleContainerScroll,
+    reset: recargarUsuarios,
   } = useInfiniteScroll({
     fetchFunction: fetchUsuariosCallback,
     limit: 15,
+    getItemKey: obtenerClaveUsuario,
   });
 
   const getRoleBadgeClass = (rol) => {
@@ -139,29 +185,41 @@ const Usuarios = () => {
   };
 
   const usuariosFiltrados = useMemo(() => {
-    const txt = terminoBusqueda.trim().toLowerCase();
+    const txt = normalizarTexto(terminoBusqueda);
     return usuarios.filter((usr) => {
-      const rolUsr = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
+      const rolUsr = getRolUsuario(usr);
       if (filtroRol !== 'Todos' && rolUsr !== filtroRol) {
         return false;
       }
       if (!txt) return true;
-      const nombreCompleto = `${usr.nombre || ''} ${usr.apellido || ''}`.toLowerCase();
-      const correo = (usr.correo || usr.email || '').toLowerCase();
-      const rut = (usr.rut_o_id || '').toLowerCase();
+      const nombreCompleto = normalizarTexto(getNombreUsuario(usr));
+      const correo = normalizarTexto(getCorreoUsuario(usr));
+      const rut = normalizarTexto(usr.rut_o_id);
       return (
         nombreCompleto.includes(txt) ||
         correo.includes(txt) ||
         rut.includes(txt) ||
-        rolUsr.toLowerCase().includes(txt)
+        normalizarTexto(rolUsr).includes(txt)
       );
     });
   }, [usuarios, terminoBusqueda, filtroRol]);
 
-  const handleCambioRol = async (usr, nuevoRol) => {
+  const solicitarCambioRol = (usr, nuevoRol) => {
     const idTarget = usr.id_usuario || usr.id;
-    const rolAnterior = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
+    const rolAnterior = getRolUsuario(usr);
     if (!idTarget || nuevoRol === rolAnterior) return;
+    setCambioRolPendiente({ usr, nuevoRol });
+  };
+
+  const confirmarCambioRol = async () => {
+    if (!cambioRolPendiente) return;
+    const { usr, nuevoRol } = cambioRolPendiente;
+    const idTarget = usr.id_usuario || usr.id;
+    const rolAnterior = getRolUsuario(usr);
+    if (!idTarget || nuevoRol === rolAnterior) {
+      setCambioRolPendiente(null);
+      return;
+    }
 
     setActualizandoRolId(idTarget);
     try {
@@ -174,6 +232,7 @@ const Usuarios = () => {
         )
       );
       showToast(`Rol de ${usr.nombre || usr.correo} actualizado a ${nuevoRol}`, 'success');
+      setCambioRolPendiente(null);
     } catch (err) {
       showToast(
         err.response?.data?.message || err.response?.data?.mensaje || 'No fue posible actualizar el rol del usuario',
@@ -222,6 +281,11 @@ const Usuarios = () => {
       return;
     }
 
+    if (!REGEX_CORREO_UCT.test(nuevoUsuario.email.trim())) {
+      showToast('Solo se permiten correos institucionales terminados en @uct.cl.', 'error');
+      return;
+    }
+
     if (nuevoUsuario.password !== confirmarContrasena) {
       showToast('Las contraseñas no coinciden. Verifica ambos campos antes de continuar.', 'error');
       return;
@@ -230,8 +294,22 @@ const Usuarios = () => {
     setCreando(true);
     try {
       const creado = await crearUsuarioAdmin(nuevoUsuario);
-      setUsuarios((estadoAnterior) => [creado, ...estadoAnterior]);
-      showToast(`Usuario ${creado.nombre} (${creado.rol}) registrado exitosamente`, 'success');
+      if (filtroRol !== 'Todos' && filtroRol !== creado.rol) {
+        setFiltroRol('Todos');
+      } else {
+        setUsuarios((estadoAnterior) => {
+          const claveNueva = obtenerClaveUsuario(creado);
+          return [
+            creado,
+            ...estadoAnterior.filter((item) => obtenerClaveUsuario(item) !== claveNueva),
+          ];
+        });
+      }
+      if (creado.advertenciaRol) {
+        showToast(creado.advertenciaRol, 'warning');
+      } else {
+        showToast(`Usuario ${creado.nombre} (${creado.rol}) registrado exitosamente`, 'success');
+      }
       setModalCrearAbierto(false);
       setNuevoUsuario({
         rut_o_id: '',
@@ -269,6 +347,16 @@ const Usuarios = () => {
           <span className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-primary-50 text-primary border border-primary-200">
             {usuariosFiltrados.length} de {usuarios.length} usuarios
           </span>
+          <button
+            type="button"
+            onClick={recargarUsuarios}
+            disabled={loading}
+            title="Refrescar lista de usuarios"
+            aria-label="Refrescar lista de usuarios"
+            className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition border border-gray-200 cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <FiRefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </button>
           {puedeGestionar && (
             <button
               type="button"
@@ -292,8 +380,18 @@ const Usuarios = () => {
             onChange={(e) => setTerminoBusqueda(e.target.value)}
             placeholder="Buscar por nombre, correo o RUT..."
             aria-label="Buscar usuarios por nombre, correo o RUT"
-            className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none"
+            className="w-full pl-9 pr-9 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none"
           />
+          {terminoBusqueda && (
+            <button
+              type="button"
+              onClick={() => setTerminoBusqueda('')}
+              aria-label="Limpiar búsqueda de usuarios"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-500 hover:text-gray-800 hover:bg-gray-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <FiX className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <label htmlFor="filtro-rol-usuarios" className="text-xs font-semibold text-gray-700">
@@ -314,6 +412,35 @@ const Usuarios = () => {
           </select>
         </div>
       </div>
+
+      {errorCargaUsuarios && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <FiAlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <h3 className="text-sm font-bold text-red-900">
+                No fue posible cargar el directorio de usuarios
+              </h3>
+              <p className="text-xs text-red-800">
+                {errorCargaUsuarios?.response?.data?.message ||
+                  errorCargaUsuarios?.response?.data?.mensaje ||
+                  'Verifica tu conexión con el servicio de autenticación e intenta nuevamente.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={recargarUsuarios}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold shadow-xs transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-1"
+          >
+            <FiRefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Reintentar</span>
+          </button>
+        </div>
+      )}
 
       <div className="w-full bg-white/95 shadow-sm rounded-xl border border-gray-200 overflow-hidden">
         <div
@@ -336,9 +463,7 @@ const Usuarios = () => {
                 const rolActual = String(usr.rol?.nombre_rol || usr.rol || 'REPORTANTE').toUpperCase();
                 const nombreCompleto = `${usr.nombre || ''} ${usr.apellido || ''}`.trim() || 'Usuario';
                 const inicial = (usr.nombre || 'U').charAt(0).toUpperCase();
-                const fechaTexto = usr.fecha_creacion
-                  ? new Date(usr.fecha_creacion).toLocaleDateString()
-                  : 'N/A';
+                const fechaTexto = formatearFechaChile(usr.fecha_creacion, {}, 'N/A');
 
                 return (
                   <div
@@ -377,7 +502,7 @@ const Usuarios = () => {
                           aria-label={`Cambiar rol de ${nombreCompleto}`}
                           disabled={esMiCuenta || actualizandoRolId === idUsr}
                           value={rolActual}
-                          onChange={(e) => void handleCambioRol(usr, e.target.value)}
+                          onChange={(e) => solicitarCambioRol(usr, e.target.value)}
                           className="flex-1 px-2.5 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg bg-white text-gray-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
                           {ROLES_SISTEMA.map((r) => (
@@ -449,9 +574,7 @@ const Usuarios = () => {
                     const isSentinel = index === sentinelIndex;
                     const nombreCompleto = `${usr.nombre || ''} ${usr.apellido || ''}`.trim() || 'Usuario';
                     const inicial = (usr.nombre || 'U').charAt(0).toUpperCase();
-                    const fechaTexto = usr.fecha_creacion
-                      ? new Date(usr.fecha_creacion).toLocaleDateString()
-                      : 'N/A';
+                    const fechaTexto = formatearFechaChile(usr.fecha_creacion, {}, 'N/A');
 
                     return (
                       <tr
@@ -489,7 +612,7 @@ const Usuarios = () => {
                                 aria-label={`Cambiar rol de ${nombreCompleto}`}
                                 disabled={esMiCuenta || actualizandoRolId === idUsr}
                                 value={rolActual}
-                                onChange={(e) => void handleCambioRol(usr, e.target.value)}
+                                onChange={(e) => solicitarCambioRol(usr, e.target.value)}
                                 title={
                                   esMiCuenta
                                     ? 'No puedes modificar el rol de tu propia sesión activa'
@@ -559,6 +682,69 @@ const Usuarios = () => {
           )}
         </div>
       </div>
+
+      {/* Modal Confirmar Cambio de Rol */}
+      {cambioRolPendiente && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-modal-cambiar-rol"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
+          onMouseDown={(evento) => {
+            clicInicioEnFondoModalCambioRolRef.current = evento.target === evento.currentTarget;
+          }}
+          onClick={(evento) => {
+            const inicioEnFondo = clicInicioEnFondoModalCambioRolRef.current;
+            clicInicioEnFondoModalCambioRolRef.current = false;
+            if (inicioEnFondo && evento.target === evento.currentTarget) {
+              cerrarModalCambioRol();
+            }
+          }}
+        >
+          <div
+            ref={modalCambioRolRef}
+            tabIndex={-1}
+            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-md p-6 space-y-4 focus:outline-none"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-primary-50 text-primary flex items-center justify-center flex-shrink-0">
+                <FiShield className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2
+                  id="titulo-modal-cambiar-rol"
+                  className="text-base font-bold text-gray-900 leading-snug"
+                >
+                  {`¿Desea asignar el rol ${cambioRolPendiente.nuevoRol} a ${getNombreUsuario(
+                    cambioRolPendiente.usr,
+                  )} (${getCorreoUsuario(cambioRolPendiente.usr)})?`}
+                </h2>
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  <strong className="text-amber-700 font-bold">Atención:</strong> Esta acción modificará de inmediato los permisos de acceso de la cuenta en el sistema.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={Boolean(actualizandoRolId)}
+                onClick={cerrarModalCambioRol}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(actualizandoRolId)}
+                onClick={() => void confirmarCambioRol()}
+                className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+              >
+                {actualizandoRolId ? 'Asignando...' : 'Asignar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Crear Nuevo Usuario */}
       {modalCrearAbierto && (
@@ -669,7 +855,7 @@ const Usuarios = () => {
 
               <div>
                 <label htmlFor="nuevo-usr-email" className="block text-xs font-bold text-gray-700 mb-1">
-                  Correo Institucional *
+                  Correo Institucional (@uct.cl) *
                 </label>
                 <input
                   id="nuevo-usr-email"
@@ -678,8 +864,23 @@ const Usuarios = () => {
                   value={nuevoUsuario.email}
                   onChange={(e) => setNuevoUsuario((p) => ({ ...p, email: e.target.value }))}
                   placeholder="usuario@uct.cl"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
+                  aria-invalid={correoInvalidoUct ? 'true' : undefined}
+                  aria-describedby={correoInvalidoUct ? 'nuevo-usr-email-error' : undefined}
+                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    correoInvalidoUct
+                      ? 'border-red-400 focus:border-red-500'
+                      : 'border-gray-300 focus:border-primary'
+                  }`}
                 />
+                {correoInvalidoUct && (
+                  <p
+                    id="nuevo-usr-email-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-700"
+                  >
+                    Debe ser un correo institucional terminado en @uct.cl.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -808,7 +1009,7 @@ const Usuarios = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={creando || contrasenasNoCoinciden}
+                  disabled={creando || contrasenasNoCoinciden || correoInvalidoUct}
                   className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
                 >
                   {creando ? 'Registrando...' : 'Crear Usuario'}

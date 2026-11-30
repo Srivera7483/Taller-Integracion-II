@@ -19,6 +19,13 @@ export class UserRepository {
     });
   }
 
+  async findByRut(rut_o_id: string) {
+    return await this.prisma.user.findUnique({
+      where: { rut_o_id },
+      include: { role: true },
+    });
+  }
+
   async updateRole(id: string, roleName: string) {
     return await this.prisma.user.update({
       where: { id },
@@ -68,5 +75,27 @@ export class UserRepository {
       total,
       totalPages: Math.ceil(total / take) || (total === 0 ? 0 : 1),
     };
+  }
+
+  async findBasicDirectory(ids?: string[]) {
+    const cleanIds = Array.isArray(ids)
+      ? Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean))).slice(0, 200)
+      : [];
+
+    return await this.prisma.user.findMany({
+      where: cleanIds.length > 0 ? { id: { in: cleanIds } } : undefined,
+      select: {
+        id: true,
+        nombre: true,
+        apellido: true,
+        role: {
+          select: {
+            nombreRol: true,
+          },
+        },
+      },
+      orderBy: { fechaCreacion: 'desc' },
+      take: 200,
+    });
   }
 }

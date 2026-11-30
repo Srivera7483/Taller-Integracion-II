@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { FiAlertTriangle, FiArrowRight, FiX } from 'react-icons/fi';
 import { fetchMantenimientos } from '../services/mantenimientosService';
 import { hasPermission } from '../services/authService';
+import { obtenerRangoDiaChile, parsearFecha } from '../utils/fechaChile';
 
 /**
  * Alertas Visuales (Mantenimientos Próximos)
@@ -32,10 +33,8 @@ const CriticalAlertBanner = () => {
           return;
         }
 
-        // Definir los límites del día actual
-        const ahora = new Date();
-        const inicioHoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 0, 0, 0, 0);
-        const finHoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 23, 59, 59, 999);
+        // Definir los límites del día actual en America/Santiago (independiente del navegador)
+        const { inicio: inicioHoy, fin: finHoy } = obtenerRangoDiaChile();
 
         // Filtrar mantenimientos que estén vencidos o requeridos para hoy
         const criticos = data.filter((item) => {
@@ -57,8 +56,8 @@ const CriticalAlertBanner = () => {
 
           // Chequeo por fecha programada
           if (item.fecha_programada) {
-            const fechaProg = new Date(item.fecha_programada);
-            if (!isNaN(fechaProg.getTime())) {
+            const fechaProg = parsearFecha(item.fecha_programada);
+            if (fechaProg) {
               // Vencido (anterior al inicio de hoy)
               if (fechaProg < inicioHoy) return true;
               // Programado para hoy (dentro del rango de hoy)

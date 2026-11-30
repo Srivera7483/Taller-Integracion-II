@@ -32,18 +32,39 @@ import {
   obtenerMetadatosAccionTransicion,
   obtenerNombreEstadoCanonico,
 } from '../constants/estadosIncidencia.js';
+import { formatearFechaHoraChile } from '../utils/fechaChile';
 
 const esUuid = (valor) =>
   typeof valor === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(valor);
 
-const getPriorityBadgeClass = (prioridad) => {
-  const p = (
+const normalizarPrioridadValor = (prioridad) => {
+  const crudo =
     typeof prioridad === 'string'
       ? prioridad
-      : prioridad?.nombre_prioridad || prioridad?.nombre || ''
-  ).toLowerCase();
-  if (p === 'critica' || p === 'crítica') return 'bg-purple-100 text-purple-800 border-purple-300';
+      : prioridad?.nombre_prioridad || prioridad?.nombre || '';
+  const limpio = String(crudo)
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (limpio === 'critica' || limpio === 'alta' || limpio === 'media' || limpio === 'baja') {
+    return limpio;
+  }
+  return 'media';
+};
+
+const formatearPrioridadEtiqueta = (prioridad) => {
+  const p = normalizarPrioridadValor(prioridad);
+  if (p === 'critica') return 'Crítica';
+  if (p === 'alta') return 'Alta';
+  if (p === 'baja') return 'Baja';
+  return 'Media';
+};
+
+const getPriorityBadgeClass = (prioridad) => {
+  const p = normalizarPrioridadValor(prioridad);
+  if (p === 'critica') return 'bg-purple-100 text-purple-800 border-purple-300';
   if (p === 'alta') return 'bg-red-100 text-red-800 border-red-300';
   if (p === 'media') return 'bg-amber-100 text-amber-800 border-amber-300';
   return 'bg-emerald-100 text-emerald-800 border-emerald-300';
@@ -382,7 +403,6 @@ const DetalleIncidencia = () => {
             null,
           asignado: nombreTecnicoApi,
           resolucion: diagnosticoApi || apiData.resolucion || null,
-          horasInvertidas: apiData.horas_invertidas ?? ordenAsociada?.horas_invertidas ?? null,
           materialesUsados: Array.isArray(apiData.materiales_usados) ? apiData.materiales_usados : [],
           fechaCierre: ordenAsociada?.fecha_cierre || null,
           evidencias: Array.isArray(apiData.evidencias) ? apiData.evidencias : [],
@@ -474,7 +494,6 @@ const DetalleIncidencia = () => {
       id_estado: datosActualizados?.id_estado ?? ESTADOS_INCIDENCIA_ID.RESUELTA,
       estado: datosActualizados?.estado || 'Resuelta',
       resolucion: datosActualizados?.resolucion || prev?.resolucion,
-      horasInvertidas: datosActualizados?.horasInvertidas ?? prev?.horasInvertidas,
       materialesUsados: datosActualizados?.materialesUsados ?? prev?.materialesUsados,
       fechaCierre: datosActualizados?.fechaCierre || new Date().toISOString(),
     }));
@@ -693,7 +712,7 @@ const DetalleIncidencia = () => {
           <div className="flex flex-col items-start md:items-end gap-1.5">
             <StatusBadge status={incidencia.estado} />
             <span className="text-xs text-gray-600 flex items-center gap-1 mt-1 font-mono">
-              <FiClock className="w-3.5 h-3.5" aria-hidden="true" /> Creada: {new Date(incidencia.fecha_creacion).toLocaleString()}
+              <FiClock className="w-3.5 h-3.5" aria-hidden="true" /> Creada: {formatearFechaHoraChile(incidencia.fecha_creacion, {}, 'Sin fecha')}
             </span>
           </div>
         </div>
@@ -764,16 +783,16 @@ const DetalleIncidencia = () => {
             <div className="space-y-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border uppercase ${getPriorityBadgeClass(incidencia.prioridad)}`}>
-                  {incidencia.prioridad || 'Media'}
+                  {formatearPrioridadEtiqueta(incidencia.prioridad)}
                 </span>
                 {puedeClasificar && !estaCerradaDefinitiva && (
                   <select
                     aria-label="Clasificar prioridad de la incidencia"
                     disabled={actualizandoPrioridad}
-                    value={(incidencia.prioridad || 'Media').toLowerCase()}
+                    value={normalizarPrioridadValor(incidencia.prioridad)}
                     onChange={(e) => void handleCambiarPrioridad(e.target.value)}
                     className="text-xs border border-gray-300 rounded-lg px-2 py-1 bg-white text-gray-700 font-medium focus:ring-2 focus:ring-primary focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer"
-                    title="Clasificar Prioridad (Supervisor)"
+                    title="Clasificar Prioridad (Solo Supervisor / Administrador)"
                   >
                     <option value="baja">Baja</option>
                     <option value="media">Media</option>
@@ -840,7 +859,7 @@ const DetalleIncidencia = () => {
                     )}
                   </div>
                   <span className="font-mono text-[11px] opacity-80">
-                    {item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString() : ''}
+                    {formatearFechaHoraChile(item.fecha_creacion, {}, '')}
                   </span>
                 </div>
               ))}
@@ -962,36 +981,21 @@ const DetalleIncidencia = () => {
             <StatusBadge status={incidencia.estado} />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="bg-emerald-50/50 p-3.5 rounded-xl border border-emerald-100">
-              <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1">
-                Horas Invertidas
-              </span>
-              {incidencia.horasInvertidas != null ? (
-                <>
-                  <span className="text-2xl font-black text-gray-900">{incidencia.horasInvertidas}</span>
-                  <span className="text-xs text-gray-600 ml-1">horas</span>
-                </>
-              ) : (
-                <span className="text-xs text-gray-600 italic">No registradas</span>
-              )}
-            </div>
-            <div className="bg-emerald-50/50 p-3.5 rounded-xl border border-emerald-100">
-              <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1">
-                Materiales e Insumos
-              </span>
-              {incidencia.materialesUsados && incidencia.materialesUsados.length > 0 ? (
-                <div className="flex flex-wrap gap-1 mt-1">
-                  {incidencia.materialesUsados.map((m, idx) => (
-                    <span key={idx} className="px-2 py-0.5 rounded text-xs bg-white border border-emerald-200 text-emerald-900 font-medium">
-                      {m.cantidad}x {m.nombre}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <span className="text-xs text-gray-600 italic">Sin materiales adicionales.</span>
-              )}
-            </div>
+          <div className="bg-emerald-50/50 p-3.5 rounded-xl border border-emerald-100">
+            <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1">
+              Materiales e Insumos
+            </span>
+            {incidencia.materialesUsados && incidencia.materialesUsados.length > 0 ? (
+              <div className="flex flex-wrap gap-1 mt-1">
+                {incidencia.materialesUsados.map((m, idx) => (
+                  <span key={idx} className="px-2 py-0.5 rounded text-xs bg-white border border-emerald-200 text-emerald-900 font-medium">
+                    {m.cantidad}x {m.nombre}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <span className="text-xs text-gray-600 italic">Sin materiales adicionales.</span>
+            )}
           </div>
 
           <div className="space-y-1">
@@ -1027,9 +1031,7 @@ const DetalleIncidencia = () => {
                       </span>
                     </div>
                     <span className="text-[11px] font-mono text-gray-600">
-                      {eventoHistorial.fecha_creacion
-                        ? new Date(eventoHistorial.fecha_creacion).toLocaleString()
-                        : ''}
+                      {formatearFechaHoraChile(eventoHistorial.fecha_creacion, {}, '')}
                     </span>
                   </div>
                   {eventoHistorial.comentario && (
@@ -1100,7 +1102,7 @@ const DetalleIncidencia = () => {
                       className="btn-hover-emerald px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                     >
                       <FiFileText className="w-4 h-4" aria-hidden="true" />
-                      <span>Diagnóstico, Horas y Resolución</span>
+                      <span>Diagnóstico y Resolución</span>
                     </button>
                   )}
               </div>
@@ -1195,7 +1197,6 @@ const DetalleIncidencia = () => {
           titulo: incidencia.titulo,
           id_activo: incidencia.id_activo,
           resolucion: incidencia.resolucion,
-          horasInvertidas: incidencia.horasInvertidas,
           materialesUsados: incidencia.materialesUsados,
         }}
         tecnicoActual={usuarioSesion}

@@ -15,6 +15,7 @@ import {
   construirSugerenciasIncidencias,
   normalizarTextoBusqueda,
 } from '../utils/incidenciasAutocompletado';
+import { formatearFechaChile } from '../utils/fechaChile';
 import {
   FiSearch,
   FiPlus,
@@ -140,25 +141,72 @@ const Incidencias = () => {
     }, 2200);
   }, []);
 
+  const normalizarPrioridad = (valor) => {
+    const crudo =
+      typeof valor === 'string'
+        ? valor
+        : valor?.nombre_prioridad || valor?.nombre || '';
+    const limpio = String(crudo)
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (limpio === 'critica' || limpio === 'alta' || limpio === 'media' || limpio === 'baja') {
+      return limpio;
+    }
+    return 'media';
+  };
+
+  const formatearEtiquetaPrioridad = (valor) => {
+    const p = normalizarPrioridad(valor);
+    if (p === 'critica') return 'CRÍTICA';
+    if (p === 'alta') return 'ALTA';
+    if (p === 'baja') return 'BAJA';
+    return 'MEDIA';
+  };
+
   const cargarIncidenciasReales = useCallback(async ({ silent = false } = {}) => {
     try {
       if (!silent) {
         setLoading(true);
       }
+      const params = { limite: 50 };
+      if (filtroPrioridad !== 'Todas') {
+        params.prioridad = filtroPrioridad;
+      }
+      if (filtroAlcance === 'Mis Asignadas' && idUsuarioActual) {
+        params.id_tecnico = idUsuarioActual;
+      } else if (filtroAlcance === 'Mis Incidencias' && idUsuarioActual) {
+        params.id_reportante = idUsuarioActual;
+      }
+
+      const sinFiltrosActivos =
+        filtroPrioridad === 'Todas' &&
+        filtroAlcance === 'Todas' &&
+        filtroEstado === 'Todos';
+
       const [response, resumenResp] = await Promise.all([
-        api.get('/incidencias?limite=50'),
-        api.get('/incidencias/resumen').catch(() => null),
+        api.get('/incidencias', { params }),
+        sinFiltrosActivos
+          ? api.get('/incidencias/resumen').catch(() => null)
+          : Promise.resolve(null),
       ]);
       const datos = response.data?.datos || response.data?.data || response.data || [];
       const lista = Array.isArray(datos) ? datos : [];
       setIncidencias(lista);
-      if (!response.fromOfflineCache && lista.length > 0) {
+      if (
+        !response.fromOfflineCache &&
+        lista.length > 0 &&
+        sinFiltrosActivos
+      ) {
         void guardarOrdenesOffline(lista).catch(() => {});
       }
       if (resumenResp?.data && typeof resumenResp.data.total === 'number') {
         setTotalGlobal(Math.max(resumenResp.data.total, lista.length));
-      } else {
+      } else if (sinFiltrosActivos) {
         setTotalGlobal(lista.length);
+      } else {
+        setTotalGlobal(null);
       }
     } catch (error) {
       // TAL-195 Criterio 2: Si se pierde la conexión, lee las órdenes desde IndexedDB sin arrojar error
@@ -177,7 +225,7 @@ const Incidencias = () => {
         setLoading(false);
       }
     }
-  }, [showToast]);
+  }, [filtroPrioridad, filtroAlcance, filtroEstado, idUsuarioActual, showToast]);
 
   // TAL-187: Actualización reactiva en vivo (< 500ms, sin parpadeos ni pérdida de scroll o foco)
   useWebSocket(
@@ -205,12 +253,12 @@ const Incidencias = () => {
   );
 
   useEffect(() => {
-    void cargarIncidenciasReales();
+    let cancelado = false;
     api
       .get('/activos?limit=50', { skipGlobalErrorHandler: true })
       .then((res) => {
         const datos = res.data?.datos || (Array.isArray(res.data) ? res.data : []);
-        if (Array.isArray(datos)) {
+        if (!cancelado && Array.isArray(datos)) {
           const mapa = {};
           for (const a of datos) {
             if (a.id) mapa[a.id] = a;
@@ -220,6 +268,13 @@ const Incidencias = () => {
         }
       })
       .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    void cargarIncidenciasReales();
     const handleIncidenciaCreada = () => {
       void cargarIncidenciasReales({ silent: true });
     };
@@ -235,7 +290,12 @@ const Incidencias = () => {
     return acumulador;
   }, {});
 
-  const counts = incidencias.reduce(
+  const incidenciasPorPrioridad = incidencias.filter((inc) => {
+    if (filtroPrioridad === 'Todas') return true;
+    return normalizarPrioridad(inc.prioridad) === normalizarPrioridad(filtroPrioridad);
+  });
+
+  const counts = incidenciasPorPrioridad.reduce(
     (acc, inc) => {
       acc['Todas'] = (acc['Todas'] || 0) + 1;
 
@@ -255,7 +315,13 @@ const Incidencias = () => {
     },
   );
 
-  if (typeof totalGlobal === 'number' && totalGlobal > counts.Todas) {
+  if (
+    filtroPrioridad === 'Todas' &&
+    filtroAlcance === 'Todas' &&
+    filtroEstado === 'Todos' &&
+    typeof totalGlobal === 'number' &&
+    totalGlobal > counts.Todas
+  ) {
     counts.Todas = totalGlobal;
   }
 
@@ -355,19 +421,17 @@ const Incidencias = () => {
     const matchEstado =
       filtroEstado === 'Todos' || idEstadoIncidencia === Number(filtroEstado);
 
-    const prioEfectiva = (inc.prioridad || 'media')
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
+    const prioEfectiva = normalizarPrioridad(inc.prioridad);
     const matchPrioridad =
-      filtroPrioridad === 'Todas' || prioEfectiva === filtroPrioridad.toLowerCase();
+      filtroPrioridad === 'Todas' || prioEfectiva === normalizarPrioridad(filtroPrioridad);
 
     return matchBusqueda && matchAlcance && matchEstado && matchPrioridad;
   });
 
   const getPriorityStyle = (prioridad) => {
-    const p = (prioridad || '').toLowerCase();
-    if (p === 'critica' || p === 'crítica' || p === 'alta') return 'text-red-800 bg-red-50 border-red-200';
+    const p = normalizarPrioridad(prioridad);
+    if (p === 'critica') return 'text-purple-800 bg-purple-100 border-purple-300';
+    if (p === 'alta') return 'text-red-800 bg-red-50 border-red-200';
     if (p === 'media') return 'text-amber-800 bg-amber-50 border-amber-200';
     return 'text-emerald-800 bg-emerald-50 border-emerald-200';
   };
@@ -654,7 +718,7 @@ const Incidencias = () => {
                     {etiquetaActivo}
                   </div>
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${getPriorityStyle(inc.prioridad)}`}>
-                    {inc.prioridad ? inc.prioridad.toUpperCase() : 'MEDIA'}
+                    {formatearEtiquetaPrioridad(inc.prioridad)}
                   </span>
                 </div>
 
@@ -773,7 +837,7 @@ const Incidencias = () => {
 
                       <td className="px-6 py-4">
                         <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold border ${getPriorityStyle(inc.prioridad)}`}>
-                          {inc.prioridad ? inc.prioridad.toUpperCase() : 'MEDIA'}
+                          {formatearEtiquetaPrioridad(inc.prioridad)}
                         </span>
                       </td>
 
@@ -789,7 +853,7 @@ const Incidencias = () => {
                             )}
                           </span>
                           <span className="flex items-center gap-1 text-gray-600 mt-0.5">
-                            <FiClock className="w-3 h-3" aria-hidden="true" /> {inc.fecha_creacion ? new Date(inc.fecha_creacion).toLocaleDateString() : 'Reciente'}
+                            <FiClock className="w-3 h-3" aria-hidden="true" /> {formatearFechaChile(inc.fecha_creacion, {}, 'Reciente')}
                           </span>
                         </div>
                       </td>
@@ -831,6 +895,20 @@ const Incidencias = () => {
                 <tr>
                   <td colSpan={6} className="px-6 py-12 text-center text-gray-600">
                     <p className="font-medium">No se encontraron incidencias</p>
+                    {(filtroPrioridad !== 'Todas' || filtroAlcance !== 'Todas' || filtroEstado !== 'Todos' || terminoBusqueda.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFiltroPrioridad('Todas');
+                          setFiltroAlcance('Todas');
+                          setFiltroEstado('Todos');
+                          setTerminoBusqueda('');
+                        }}
+                        className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-primary bg-primary-50 hover:bg-primary-100 rounded-lg border border-primary-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        Limpiar filtros
+                      </button>
+                    )}
                   </td>
                 </tr>
               )}

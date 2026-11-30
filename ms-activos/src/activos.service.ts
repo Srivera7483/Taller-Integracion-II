@@ -178,20 +178,68 @@ export class ActivosService {
       );
     }
 
+    const obtenerPartesChile = (fecha: Date) => {
+      const partes = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Santiago',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(fecha);
+      const mapa: Record<string, number> = {};
+      for (const p of partes) {
+        if (p.type !== 'literal') mapa[p.type] = Number(p.value);
+      }
+      return {
+        year: mapa.year,
+        month: mapa.month,
+        day: mapa.day,
+        hour: mapa.hour === 24 ? 0 : mapa.hour,
+        minute: mapa.minute,
+        second: mapa.second,
+      };
+    };
+
+    const crearInstanteChile = (
+      year: number,
+      month: number,
+      day: number,
+      hour: number,
+      minute: number,
+      second: number,
+      ms: number,
+    ) => {
+      const muroUtc = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+      const offsetPara = (f: Date) => {
+        const pt = obtenerPartesChile(f);
+        return (
+          Date.UTC(pt.year, pt.month - 1, pt.day, pt.hour, pt.minute, pt.second, f.getUTCMilliseconds()) -
+          f.getTime()
+        );
+      };
+      const offset1 = offsetPara(new Date(muroUtc));
+      const offset2 = offsetPara(new Date(muroUtc - offset1));
+      return new Date(muroUtc - offset2);
+    };
+
     const idActivoCanonico = activoExiste.id;
-    const inicioDia = new Date(
-      fechaProgramada.getFullYear(),
-      fechaProgramada.getMonth(),
-      fechaProgramada.getDate(),
+    const partesProgramada = obtenerPartesChile(fechaProgramada);
+    const inicioDia = crearInstanteChile(
+      partesProgramada.year,
+      partesProgramada.month,
+      partesProgramada.day,
       0,
       0,
       0,
       0,
     );
-    const finDia = new Date(
-      fechaProgramada.getFullYear(),
-      fechaProgramada.getMonth(),
-      fechaProgramada.getDate(),
+    const finDia = crearInstanteChile(
+      partesProgramada.year,
+      partesProgramada.month,
+      partesProgramada.day,
       23,
       59,
       59,

@@ -6,6 +6,7 @@ import {
   NotFoundException,
   ForbiddenException,
   InternalServerErrorException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { Prisma, PrioridadIncidencia } from '@prisma/client';
@@ -59,13 +60,24 @@ type IncidenciaConEstadoActual = Prisma.IncidenciasGetPayload<
 @Injectable()
 export class IncidenciasService {
   private readonly logger = new Logger(IncidenciasService.name);
-  private readonly notificacionesUrl =
-    process.env.MS_NOTIFICACIONES_URL ??
-    'http://ms-notificaciones:3004/notificar';
-  private readonly activosUrl =
-    process.env.MS_ACTIVOS_URL ?? 'http://localhost:3003';
+  private readonly notificacionesUrl = (() => {
+    const raw = (
+      process.env.MS_NOTIFICACIONES_URL ??
+      'http://ms-notificaciones:3004/notificar'
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    return raw.endsWith('/notificar') ? raw : `${raw}/notificar`;
+  })();
+  private readonly activosUrl = (
+    process.env.MS_ACTIVOS_URL ?? 'http://localhost:3003'
+  )
+    .trim()
+    .replace(/\/+$/, '');
   private readonly authUrl =
-    process.env.MS_AUTH_URL ?? 'http://localhost:3001';
+    process.env.MS_AUTH_URL ??
+    process.env.AUTH_SERVICE_URL ??
+    'http://localhost:3001';
   private readonly edificioPorActivoCache = new Map<string, string>();
 
   constructor(
@@ -345,12 +357,82 @@ export class IncidenciasService {
     };
   }
 
+  private async validarExistenciaActivo(
+    idActivo: string,
+    authHeader?: string,
+  ): Promise<void> {
+    if (typeof this.httpService?.get !== 'function') {
+      return;
+    }
+
+    const idLimpio = String(idActivo || '').trim();
+    if (!idLimpio) {
+      throw new BadRequestException('id_activo no puede estar vacío');
+    }
+
+    try {
+      const resp = await firstValueFrom(
+        this.httpService.get(
+          `${this.activosUrl}/api/v1/activos/${encodeURIComponent(idLimpio)}`,
+          {
+            timeout: 3000,
+            ...(authHeader ? { headers: { Authorization: authHeader } } : {}),
+          },
+        ),
+      );
+      const data = resp?.data?.datos || resp?.data?.activo || resp?.data;
+      if (!data || (!data.id && !data.id_activo)) {
+        throw new NotFoundException(
+          `El activo indicado en id_activo ('${idLimpio}') no existe.`,
+        );
+      }
+
+      const edificio =
+        data?.id_edificio ||
+        data?.idEdificio ||
+        data?.edificio ||
+        (data?.ubicacion ? this.extraerEdificio(data.ubicacion) : null);
+      if (edificio) {
+        this.edificioPorActivoCache.set(idLimpio, String(edificio));
+      }
+    } catch (error: any) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
+        throw error;
+      }
+      const status = error?.response?.status ?? error?.status;
+      if (status === 404) {
+        throw new NotFoundException(
+          `El activo indicado en id_activo ('${idLimpio}') no existe.`,
+        );
+      }
+      if (status === 400) {
+        throw new BadRequestException(
+          error?.response?.data?.message ||
+            `El identificador de activo '${idLimpio}' no es válido.`,
+        );
+      }
+      this.logger.warn(
+        `[ACTIVOS] No se pudo verificar la existencia del activo '${idLimpio}' en ${this.activosUrl}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new ServiceUnavailableException(
+        'No fue posible verificar la existencia del activo en el servicio de inventario.',
+      );
+    }
+  }
+
   async crear(
     body: CrearIncidenciaDto,
     usuarioId: string,
     emailUsuario?: string,
     authHeader?: string,
   ) {
+    await this.validarExistenciaActivo(body.id_activo, authHeader);
+
     const prioridadAsignada =
       body.prioridad ?? PrioridadIncidencia.media;
 
@@ -647,9 +729,37 @@ export class IncidenciasService {
       };
     });
 
+    const nuevoEstado =
+      resultado.incidencia.estado?.nombre_estado || 'DESCONOCIDO';
+    const esResolutivo =
+      [
+        ESTADOS_INCIDENCIA_ID.RESUELTA,
+        ESTADOS_INCIDENCIA_ID.VERIFICADA,
+        ESTADOS_INCIDENCIA_ID.CERRADA,
+      ].includes(resultado.idEstadoNuevo as any) ||
+      [
+        'resuelta',
+        'resuelto',
+        'verificada',
+        'verificado',
+        'cerrada',
+        'cerrado',
+        'finalizada',
+        'finalizado',
+      ].includes(nuevoEstado.trim().toLowerCase());
+
+    const emailReportante =
+      resultado.notificarResolucion || (esResolutivo && this.rabbitmqProducer)
+        ? await this.obtenerEmailReportante(
+            resultado.incidencia.id_reportante,
+            emailUsuario,
+            authHeader,
+          )
+        : undefined;
+
     if (resultado.notificarResolucion) {
       await this.notificarIncidencia(
-        emailUsuario,
+        emailReportante ?? emailUsuario,
         `Incidencia Resuelta: ${resultado.incidencia.titulo}`,
         `La incidencia "${resultado.incidencia.titulo}" fue resuelta.`,
       );
@@ -664,11 +774,10 @@ export class IncidenciasService {
       resultado.incidencia.id_activo,
       authHeader,
     );
-    const nuevoEstado =
-      resultado.incidencia.estado?.nombre_estado || 'DESCONOCIDO';
 
     const payloadWs: IncidenciaActualizadaPayload = {
       id_incidencia: incidenciaId,
+      id_reportante: resultado.incidencia.id_reportante,
       titulo: resultado.incidencia.titulo,
       id_activo: resultado.incidencia.id_activo,
       nuevo_estado: nuevoEstado,
@@ -685,26 +794,12 @@ export class IncidenciasService {
     }
 
     if (this.rabbitmqProducer) {
-      const esResolutivo = [
-        ESTADOS_INCIDENCIA_ID.RESUELTA,
-        ESTADOS_INCIDENCIA_ID.VERIFICADA,
-        ESTADOS_INCIDENCIA_ID.CERRADA,
-      ].includes(resultado.idEstadoNuevo as any);
-
-      const emailReportante = esResolutivo
-        ? await this.obtenerEmailReportante(
-            resultado.incidencia.id_reportante,
-            emailUsuario,
-            authHeader,
-          )
-        : undefined;
-
       this.rabbitmqProducer
         .emitirIncidenciaActualizada({
           evento: 'INCIDENCIA_ACTUALIZADA',
           ...payloadWs,
           titulo: resultado.incidencia.titulo,
-          ...(emailReportante
+          ...(esResolutivo && emailReportante
             ? { emailReportante, email: emailReportante }
             : {}),
           ...(resultado.incidencia.diagnostico_tecnico
@@ -734,9 +829,15 @@ export class IncidenciasService {
       }),
       this.resolverUsuarios(authHeader),
     ]);
-
     return historial.map((evento) => {
-      const usuarioInfo = usuariosPorId.get(evento.id_usuario_cambio);
+      const usuarioInfo = evento.id_usuario_cambio
+        ? usuariosPorId.get(evento.id_usuario_cambio)
+        : undefined;
+      const nombreUsuario = usuarioInfo
+        ? `${usuarioInfo.nombre || ''} ${usuarioInfo.apellido || ''}`.trim() ||
+          usuarioInfo.email ||
+          null
+        : null;
       return {
         id_historial: evento.id_historial,
         id_incidencia: evento.id_incidencia,
@@ -746,6 +847,7 @@ export class IncidenciasService {
           nombre: usuarioInfo?.nombre || 'Usuario',
           apellido: usuarioInfo?.apellido || '',
         },
+        nombre_usuario: nombreUsuario,
         comentario: evento.comentario ?? null,
         fecha_creacion: evento.fecha_creacion,
       };
@@ -936,7 +1038,7 @@ export class IncidenciasService {
 
       const incidencia = await transaction.incidencias.findUnique({
         where: { id_incidencia: idIncidencia },
-        select: { titulo: true, id_activo: true, id_reportante: true },
+        select: { titulo: true, id_activo: true, id_reportante: true, prioridad: true },
       });
 
       if (!incidencia) {
@@ -968,11 +1070,18 @@ export class IncidenciasService {
         titulo: incidencia.titulo,
         id_activo: incidencia.id_activo,
         id_reportante: incidencia.id_reportante,
+        prioridad: incidencia.prioridad,
       };
     });
 
-    await this.notificarIncidencia(
+    const emailReportante = await this.obtenerEmailReportante(
+      resultado.id_reportante,
       emailUsuario,
+      authHeader,
+    );
+
+    await this.notificarIncidencia(
+      emailReportante ?? emailUsuario,
       `Incidencia Resuelta: ${resultado.titulo}`,
       `La incidencia "${resultado.titulo}" fue resuelta.`,
     );
@@ -989,8 +1098,10 @@ export class IncidenciasService {
 
     const payloadWs: IncidenciaActualizadaPayload = {
       id_incidencia: idIncidencia,
+      id_reportante: resultado.id_reportante,
       titulo: resultado.titulo,
       id_activo: resultado.id_activo,
+      prioridad: resultado.prioridad,
       nuevo_estado: 'Resuelta',
       usuario_responsable: idTecnico,
       id_edificio: idEdificio,
@@ -1004,12 +1115,6 @@ export class IncidenciasService {
     }
 
     if (this.rabbitmqProducer) {
-      const emailReportante = await this.obtenerEmailReportante(
-        resultado.id_reportante,
-        emailUsuario,
-        authHeader,
-      );
-
       this.rabbitmqProducer
         .emitirIncidenciaActualizada({
           evento: 'INCIDENCIA_ACTUALIZADA',
@@ -1054,67 +1159,71 @@ export class IncidenciasService {
 
     const comentarioLimpio = comentario?.trim() ? comentario.trim() : null;
 
-    const actualizada = await this.prisma.$transaction(async (transaction) => {
-      const incidencia = await transaction.incidencias.findUnique({
-        where: { id_incidencia: idIncidencia },
-        ...incidenciaConEstadoActual,
-      });
-
-      if (!incidencia) {
-        throw new NotFoundException('Incidencia no encontrada');
-      }
-
-      const estadoActual = incidencia.historial_estados?.[0]?.estado;
-      if (
-        esEstadoTerminalIncidencia(
-          estadoActual?.id_estado,
-          estadoActual?.nombre_estado,
-        )
-      ) {
-        throw new ConflictException(
-          'No se puede reclasificar una incidencia en estado final Cerrada.',
-        );
-      }
-
-      await transaction.incidencias.update({
-        where: { id_incidencia: idIncidencia },
-        data: { prioridad: prioridadEnum as any },
-      });
-
-      const estaPendienteRevision =
-        estadoActual?.id_estado === ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION ||
-        normalizarNombreEstado(estadoActual?.nombre_estado) ===
-          'pendiente de revision' ||
-        normalizarNombreEstado(estadoActual?.nombre_estado) === 'reportada';
-
-      // La transición 1 -> 2 ocurre automáticamente al clasificar; en cualquier otro estado solo se actualiza la prioridad.
-      if (estaPendienteRevision && idUsuarioCambio) {
-        const estadoClasificada = await transaction.estadoIncidencia.findUnique({
-          where: { id_estado: ESTADOS_INCIDENCIA_ID.CLASIFICADA },
+    const { actualizada, prioridadAnterior } = await this.prisma.$transaction(
+      async (transaction) => {
+        const incidencia = await transaction.incidencias.findUnique({
+          where: { id_incidencia: idIncidencia },
+          ...incidenciaConEstadoActual,
         });
-        if (estadoClasificada) {
-          await transaction.historialEstados.create({
-            data: {
-              id_incidencia: idIncidencia,
-              id_estado: estadoClasificada.id_estado,
-              id_usuario_cambio: idUsuarioCambio,
-              comentario: comentarioLimpio,
-            },
-          });
+
+        if (!incidencia) {
+          throw new NotFoundException('Incidencia no encontrada');
         }
-      }
 
-      const recargada = await transaction.incidencias.findUnique({
-        where: { id_incidencia: idIncidencia },
-        ...incidenciaConEstadoActual,
-      });
+        const estadoActual = incidencia.historial_estados?.[0]?.estado;
+        if (
+          esEstadoTerminalIncidencia(
+            estadoActual?.id_estado,
+            estadoActual?.nombre_estado,
+          )
+        ) {
+          throw new ConflictException(
+            'No se puede reclasificar una incidencia en estado final Cerrada.',
+          );
+        }
 
-      if (!recargada) {
-        throw new InternalServerErrorException();
-      }
+        const prioridadPrev = incidencia.prioridad;
 
-      return recargada;
-    });
+        await transaction.incidencias.update({
+          where: { id_incidencia: idIncidencia },
+          data: { prioridad: prioridadEnum as any },
+        });
+
+        const estaPendienteRevision =
+          estadoActual?.id_estado === ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION ||
+          normalizarNombreEstado(estadoActual?.nombre_estado) ===
+            'pendiente de revision' ||
+          normalizarNombreEstado(estadoActual?.nombre_estado) === 'reportada';
+
+        // La transición 1 -> 2 ocurre automáticamente al clasificar; en cualquier otro estado solo se actualiza la prioridad.
+        if (estaPendienteRevision && idUsuarioCambio) {
+          const estadoClasificada = await transaction.estadoIncidencia.findUnique({
+            where: { id_estado: ESTADOS_INCIDENCIA_ID.CLASIFICADA },
+          });
+          if (estadoClasificada) {
+            await transaction.historialEstados.create({
+              data: {
+                id_incidencia: idIncidencia,
+                id_estado: estadoClasificada.id_estado,
+                id_usuario_cambio: idUsuarioCambio,
+                comentario: comentarioLimpio,
+              },
+            });
+          }
+        }
+
+        const recargada = await transaction.incidencias.findUnique({
+          where: { id_incidencia: idIncidencia },
+          ...incidenciaConEstadoActual,
+        });
+
+        if (!recargada) {
+          throw new InternalServerErrorException();
+        }
+
+        return { actualizada: recargada, prioridadAnterior: prioridadPrev };
+      },
+    );
 
     const apiIncidencia = this.toApiIncidencia(actualizada);
     const idEdificio =
@@ -1122,22 +1231,26 @@ export class IncidenciasService {
         ? await this.obtenerEdificioDeActivo(apiIncidencia.id_activo, authHeader)
         : null;
 
+    const timestampEvento = new Date().toISOString();
+
     if (this.incidenciasGateway) {
       this.incidenciasGateway.emitirIncidenciaActualizada(
         {
           id_incidencia: idIncidencia,
+          id_reportante: apiIncidencia.id_reportante,
           titulo: apiIncidencia.titulo,
           id_activo: apiIncidencia.id_activo,
           nuevo_estado:
             apiIncidencia.estado?.nombre_estado || 'Pendiente de revisión',
           prioridad: apiIncidencia.prioridad,
+          prioridad_anterior: prioridadAnterior,
           accion: 'CAMBIO_PRIORIDAD',
           tipo_cambio: 'CAMBIO_PRIORIDAD',
           cambio_prioridad: true,
           usuario_responsable: idUsuarioCambio ?? null,
           id_edificio: idEdificio,
           ...(comentarioLimpio ? { comentario: comentarioLimpio } : {}),
-          timestamp: new Date().toISOString(),
+          timestamp: timestampEvento,
           tipo_evento: 'CAMBIO_ESTADO',
         },
         idEdificio,
@@ -1149,18 +1262,20 @@ export class IncidenciasService {
         .emitirIncidenciaActualizada({
           evento: 'INCIDENCIA_ACTUALIZADA',
           id_incidencia: idIncidencia,
+          id_reportante: apiIncidencia.id_reportante,
           titulo: apiIncidencia.titulo,
           id_activo: apiIncidencia.id_activo,
           nuevo_estado:
             apiIncidencia.estado?.nombre_estado || 'Pendiente de revisión',
           prioridad: apiIncidencia.prioridad,
+          prioridad_anterior: prioridadAnterior,
           accion: 'CAMBIO_PRIORIDAD',
           tipo_cambio: 'CAMBIO_PRIORIDAD',
           cambio_prioridad: true,
           usuario_responsable: idUsuarioCambio ?? null,
           id_edificio: idEdificio,
           ...(comentarioLimpio ? { comentario: comentarioLimpio } : {}),
-          timestamp: new Date().toISOString(),
+          timestamp: timestampEvento,
           tipo_evento: 'CAMBIO_ESTADO',
         })
         .catch((err) => {
@@ -1168,6 +1283,31 @@ export class IncidenciasService {
             `[RABBITMQ] Error no controlado al emitir cambio de prioridad: ${err}`,
           );
         });
+
+      // Si se escala manualmente a prioridad crítica (y antes no lo era), despachar también alerta crítica por correo
+      if (
+        prioridadEnum === 'critica' &&
+        String(prioridadAnterior || '').toLowerCase() !== 'critica' &&
+        typeof this.rabbitmqProducer.emitirIncidenciaCritica === 'function'
+      ) {
+        this.rabbitmqProducer
+          .emitirIncidenciaCritica({
+            evento: 'INCIDENCIA_CRITICA_REGISTRADA',
+            id_incidencia: apiIncidencia.id_incidencia,
+            id_activo: apiIncidencia.id_activo,
+            id_reportante: apiIncidencia.id_reportante,
+            titulo: apiIncidencia.titulo,
+            descripcion: apiIncidencia.descripcion,
+            prioridad: PrioridadIncidencia.critica,
+            fecha_creacion: apiIncidencia.fecha_creacion,
+            estado: apiIncidencia.estado?.nombre_estado || 'Pendiente de revisión',
+          })
+          .catch((err) => {
+            this.logger.error(
+              `[RABBITMQ] Error no controlado al emitir alerta crítica por escalamiento manual: ${err}`,
+            );
+          });
+      }
     }
 
     return apiIncidencia;
@@ -1408,7 +1548,8 @@ export class IncidenciasService {
       >;
     },
   ) {
-    const estado = incidencia.historial_estados?.[0]?.estado;
+    const ultimoHistorial = incidencia.historial_estados?.[0] ?? null;
+    const estado = ultimoHistorial?.estado;
     const calculo =
       this.prioridadDinamicaService.calcularPrioridadRelativa(incidencia);
     const ordenActiva = incidencia.ordenes_trabajo?.[0] ?? null;
@@ -1423,6 +1564,8 @@ export class IncidenciasService {
 
     const nombreTecnico = formatearUsuario(idTecnico);
     const nombreReportante = formatearUsuario(incidencia.id_reportante);
+    const idUsuarioUltimoCambio = ultimoHistorial?.id_usuario_cambio ?? null;
+    const nombreUsuarioUltimoCambio = formatearUsuario(idUsuarioUltimoCambio);
     const infoActivo = resolutores?.activosPorId?.get(incidencia.id_activo);
 
     const historialAsignaciones = (incidencia.ordenes_trabajo ?? []).map((ot, index) => ({
@@ -1462,6 +1605,9 @@ export class IncidenciasService {
       titulo: incidencia.titulo,
       descripcion: incidencia.descripcion,
       estado: enriquecerEstadoApi(estado),
+      id_usuario_ultimo_cambio: idUsuarioUltimoCambio,
+      nombre_usuario_ultimo_cambio: nombreUsuarioUltimoCambio,
+      fecha_ultimo_cambio: ultimoHistorial?.fecha_creacion ?? null,
       evidencias: incidencia.evidencias?.map((e) => this.toApiEvidencia(e as any)) || [],
       fecha_creacion: incidencia.fecha_creacion,
       prioridad: incidencia.prioridad ?? calculo.prioridad_relativa,
@@ -1660,35 +1806,48 @@ export class IncidenciasService {
       string,
       { nombre: string; apellido?: string; email?: string; rol?: string }
     >();
-    try {
-      if (typeof this.httpService?.get === 'function') {
-        const resp = await firstValueFrom(
-          this.httpService.get(`${this.authUrl}/auth/usuarios?limit=50`, {
-            timeout: 1500,
-            ...(authHeader ? { headers: { Authorization: authHeader } } : {}),
-          }),
-        );
-        const items = resp?.data?.datos || resp?.data;
-        if (Array.isArray(items)) {
-          for (const item of items) {
-            const id = item?.id_usuario || item?.id || item?.userId;
-            if (id) {
-              const rolResuelto =
-                typeof item.rol === 'string'
-                  ? item.rol
-                  : item.rol?.nombre_rol || item.rol?.nombre || item.role;
-              mapa.set(id, {
-                nombre: item.nombre || 'Usuario',
-                apellido: item.apellido,
-                email: item.email || item.correo,
-                rol: rolResuelto ? String(rolResuelto).toUpperCase() : undefined,
-              });
-            }
-          }
+    const poblarDesdeRespuesta = (data: any) => {
+      const items = data?.datos || data?.usuarios || data;
+      if (!Array.isArray(items)) return;
+      for (const item of items) {
+        const id = item?.id_usuario || item?.id || item?.userId;
+        if (id) {
+          const rolResuelto =
+            typeof item.rol === 'string'
+              ? item.rol
+              : item.rol?.nombre_rol || item.rol?.nombre || item.role;
+          mapa.set(id, {
+            nombre: item.nombre || 'Usuario',
+            apellido: item.apellido,
+            email: item.email || item.correo,
+            rol: rolResuelto ? String(rolResuelto).toUpperCase() : undefined,
+          });
         }
       }
-    } catch {
-      // Continúa a consulta de respaldo en BD compartida si ms-auth no responde o restringe por rol
+    };
+
+    if (typeof this.httpService?.get === 'function') {
+      // Intenta primero /auth/usuarios (incluye email + rol para notificaciones a supervisores)
+      // y cae a /auth/usuarios/resumen (accesible para cualquier rol autenticado en Trazabilidad/Historial).
+      const rutasAuth = [
+        `${this.authUrl}/auth/usuarios?limit=50`,
+        `${this.authUrl}/auth/usuarios/resumen`,
+      ];
+
+      for (const url of rutasAuth) {
+        if (mapa.size > 0) break;
+        try {
+          const resp = await firstValueFrom(
+            this.httpService.get(url, {
+              timeout: 1500,
+              ...(authHeader ? { headers: { Authorization: authHeader } } : {}),
+            }),
+          );
+          poblarDesdeRespuesta(resp?.data);
+        } catch {
+          // Intentar siguiente ruta o fallback SQL si ms-auth restringe o no responde
+        }
+      }
     }
 
     if (

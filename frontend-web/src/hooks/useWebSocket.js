@@ -335,10 +335,11 @@ export const aplicarTokenEnSocket = (targetSocket, nuevoToken) => {
     bearer: `Bearer ${nuevoToken}`,
   };
   if (targetSocket.io?.opts) {
-    targetSocket.io.opts.query = {
-      ...(targetSocket.io.opts.query || {}),
-      token: nuevoToken,
-    };
+    // Nunca exponer el JWT en query string HTTP (polling/logs de proxy); usar solo auth y cabecera Authorization
+    if (targetSocket.io.opts.query && 'token' in targetSocket.io.opts.query) {
+      const { token: _removedToken, ...restQuery } = targetSocket.io.opts.query;
+      targetSocket.io.opts.query = restQuery;
+    }
     targetSocket.io.opts.extraHeaders = {
       ...(targetSocket.io.opts.extraHeaders || {}),
       Authorization: `Bearer ${nuevoToken}`,
@@ -510,6 +511,14 @@ export const procesarCambioSesionWs = ({
   if (!nuevoToken) {
     limpiarTimerReconexion();
     socket.auth = {};
+    if (socket.io?.opts?.query && 'token' in socket.io.opts.query) {
+      const { token: _removedToken, ...restQuery } = socket.io.opts.query;
+      socket.io.opts.query = restQuery;
+    }
+    if (socket.io?.opts?.extraHeaders && 'Authorization' in socket.io.opts.extraHeaders) {
+      const { Authorization: _removedAuth, ...restHeaders } = socket.io.opts.extraHeaders;
+      socket.io.opts.extraHeaders = restHeaders;
+    }
     socket.disconnect?.();
     setDesconectado();
     return 'disconnected';
@@ -742,7 +751,6 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
     if (rol) query.rol = rol;
     if (idIncidencia) query.incidencia = idIncidencia;
     if (idEdificio) query.edificio = idEdificio;
-    if (token) query.token = token;
 
     const sock = socketFactory(wsUrl, {
       autoConnect: Boolean(token),
@@ -769,7 +777,22 @@ export const useWebSocket = (callbacks = {}, options = {}) => {
 
       // Deduplicación contra ráfagas de red y alias (ej. 'nueva_incidencia' y 'nueva-incidencia')
       const idRecurso = rawPayload?.id_incidencia || rawPayload?.id_orden || rawPayload?.id || '';
-      const subTipo = rawPayload?.nuevo_estado || rawPayload?.estado || rawPayload?.tipo_evento || '';
+      const esCambioPrioridad = Boolean(
+        rawPayload?.cambio_prioridad === true ||
+          rawPayload?.accion === 'CAMBIO_PRIORIDAD' ||
+          rawPayload?.tipo_cambio === 'CAMBIO_PRIORIDAD',
+      );
+      const esAsignacion = Boolean(
+        rawPayload?.tipo_evento === 'ASIGNACION_ORDEN' ||
+          rawPayload?.accion === 'ASIGNACION' ||
+          rawPayload?.accion === 'REASIGNACION' ||
+          rawPayload?.id_orden,
+      );
+      const subTipo = esCambioPrioridad
+        ? `prio_${String(rawPayload?.prioridad || '').trim().toLowerCase()}`
+        : esAsignacion
+          ? `orden_${rawPayload?.id_orden || ''}_${rawPayload?.id_tecnico || rawPayload?.usuario_responsable || ''}`
+          : rawPayload?.nuevo_estado || rawPayload?.estado || rawPayload?.tipo_evento || '';
       if (idRecurso) {
         const ahora = Date.now();
         const clave = `${String(rawEventName).replace('-', '_')}:${idRecurso}:${subTipo}`;

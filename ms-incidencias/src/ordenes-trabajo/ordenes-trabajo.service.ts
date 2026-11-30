@@ -225,6 +225,8 @@ export class OrdenesTrabajoService {
 
     let idActivoIncidencia: string | null = null;
     let tituloIncidencia: string | undefined;
+    let prioridadIncidencia: string | null = null;
+    let idReportanteIncidencia: string | null = null;
 
     const resultadoOrden = await this.prisma.$transaction(async (transaction) => {
       const incidencia = await transaction.incidencias.findUnique({
@@ -248,9 +250,10 @@ export class OrdenesTrabajoService {
         throw new NotFoundException('Incidencia no encontrada');
       }
 
-      tituloIncidencia = incidencia.titulo;
       idActivoIncidencia = incidencia.id_activo ?? null;
       tituloIncidencia = incidencia.titulo || undefined;
+      prioridadIncidencia = incidencia.prioridad ?? null;
+      idReportanteIncidencia = incidencia.id_reportante ?? null;
 
       const historialActual = incidencia.historial_estados?.[0] || null;
       const estadoActualObj = historialActual?.estado || null;
@@ -340,9 +343,13 @@ export class OrdenesTrabajoService {
     const payloadWs: IncidenciaActualizadaPayload = {
       id_incidencia: dto.id_incidencia,
       id_orden: (resultadoOrden as any)?.id_orden || null,
+      ...(idActivoIncidencia ? { id_activo: idActivoIncidencia } : {}),
+      ...(idReportanteIncidencia ? { id_reportante: idReportanteIncidencia } : {}),
+      ...(prioridadIncidencia ? { prioridad: prioridadIncidencia } : {}),
       titulo: tituloIncidencia,
       nuevo_estado: 'ASIGNADA',
       id_tecnico: dto.id_tecnico,
+      ...(infoTecnico.email ? { email_tecnico: infoTecnico.email } : {}),
       usuario_responsable: dto.id_tecnico,
       nombre_tecnico: infoTecnico.nombre,
       es_reasignacion: Boolean(resultadoOrden.es_reasignacion),

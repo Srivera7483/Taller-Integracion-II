@@ -2,7 +2,6 @@ import React, { useState, useEffect, useContext } from 'react';
 import {
   FiX,
   FiCheckCircle,
-  FiClock,
   FiLayers,
   FiPlus,
   FiTrash2,
@@ -36,9 +35,11 @@ const MATERIALES_FRECUENTES = [
   'Limpiador de Contactos'
 ];
 
-const BOTON_STEPPER_HORAS_CLASE =
-  'w-12 h-12 bg-white hover:bg-gray-100 active:bg-gray-200 text-gray-800 rounded-lg flex items-center justify-center font-bold text-lg border border-gray-200 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring transition-colors disabled:opacity-40 cursor-pointer';
-
+/**
+ * Modal de Confirmación y Cierre de Mantenimiento Técnico.
+ * Permite al técnico asignado registrar la resolución técnica y los materiales
+ * utilizados, avanzando la incidencia al estado "Resuelta".
+ */
 const ModalCierreMantenimiento = ({
   isOpen,
   onClose,
@@ -49,7 +50,6 @@ const ModalCierreMantenimiento = ({
   const { showToast } = useToast();
 
   const [resolucion, setResolucion] = useState('');
-  const [horasInvertidas, setHorasInvertidas] = useState(1.5);
   const [materialesUsados, setMaterialesUsados] = useState([]);
   const [nuevoMaterialTexto, setNuevoMaterialTexto] = useState('');
   const [cantidadMaterial, setCantidadMaterial] = useState(1);
@@ -72,7 +72,6 @@ const ModalCierreMantenimiento = ({
   useEffect(() => {
     if (isOpen && orden) {
       setResolucion(orden.resolucion || orden.diagnostico_tecnico || '');
-      setHorasInvertidas(orden.horasInvertidas || 1.5);
       setMaterialesUsados(orden.materialesUsados || []);
       setNuevoMaterialTexto('');
       setCantidadMaterial(1);
@@ -126,22 +125,8 @@ const ModalCierreMantenimiento = ({
   const esOrdenUuid = Boolean(idOrdenBackend && !String(idOrdenBackend).startsWith('ORD-'));
 
   const resolucionValida = resolucion.trim().length >= 10;
-  const horasValidas = Number(horasInvertidas) > 0;
-  const isFormCompletarValido = resolucionValida && horasValidas;
+  const isFormCompletarValido = resolucionValida;
   const isSubmitDisabled = isSubmitting || !isFormCompletarValido;
-
-  // Manejadores para Horas (Touch Stepper)
-  const incrementarHoras = (cantidad = 0.5) => {
-    setHorasInvertidas((prev) => Math.min(24, Math.round((Number(prev) + cantidad) * 10) / 10));
-  };
-
-  const decrementarHoras = (cantidad = 0.5) => {
-    setHorasInvertidas((prev) => Math.max(0.5, Math.round((Number(prev) - cantidad) * 10) / 10));
-  };
-
-  const setHorasPreset = (h) => {
-    setHorasInvertidas(h);
-  };
 
   // Manejadores para Materiales
   const agregarMaterialPreset = (nombre) => {
@@ -254,12 +239,9 @@ const ModalCierreMantenimiento = ({
   };
 
   const handleGuardarCierre = async () => {
-    let mensajeValidacion = null;
-    if (!resolucionValida) {
-      mensajeValidacion = 'La resolución debe contener al menos 10 caracteres detallando el trabajo.';
-    } else if (!horasValidas) {
-      mensajeValidacion = 'Debes indicar una cantidad válida de horas invertidas.';
-    }
+    const mensajeValidacion = !resolucionValida
+      ? 'La resolución debe contener al menos 10 caracteres detallando el trabajo.'
+      : null;
 
     await ejecutarOperacionEnvio({
       esValido: isFormCompletarValido,
@@ -282,7 +264,6 @@ const ModalCierreMantenimiento = ({
             estado: 'Resuelta',
             id_estado: ESTADOS_INCIDENCIA_ID.RESUELTA,
             resolucion: comentarioResolucion,
-            horasInvertidas: Number(horasInvertidas),
             materialesUsados: sinMateriales ? [] : materialesUsados,
             fechaCierre: new Date().toISOString(),
           });
@@ -473,81 +454,7 @@ const ModalCierreMantenimiento = ({
                     />
                   </div>
 
-                  {/* SECCIÓN 2: HORAS INVERTIDAS */}
-                  <div className="space-y-2 pt-1 border-t border-gray-100">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="input-horas-invertidas" className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                        <FiClock className="w-4 h-4 text-primary" />
-                        <span>Horas Invertidas</span>
-                        <span className="text-red-500">*</span>
-                      </label>
-                      <span className="text-xs text-primary font-medium bg-primary-50 px-2 py-0.5 rounded-lg border border-primary-200">
-                        Tiempo de mano de obra
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                      <div className="flex items-center gap-2 bg-gray-50 p-1.5 border border-gray-300 rounded-xl">
-                        <button
-                          type="button"
-                          id="btn-decrementar-horas"
-                          onClick={() => decrementarHoras(0.5)}
-                          disabled={isSubmitting || horasInvertidas <= 0.5}
-                          aria-label="Restar 0.5 horas"
-                          className={BOTON_STEPPER_HORAS_CLASE}
-                          title="Restar 0.5 horas"
-                        >
-                          -
-                        </button>
-                        <div className="flex-1 text-center">
-                          <input
-                            type="number"
-                            id="input-horas-invertidas"
-                            step="0.5"
-                            min="0.5"
-                            max="24"
-                            inputMode="decimal"
-                            value={horasInvertidas}
-                            onChange={(e) => setHorasInvertidas(Math.max(0, Number(e.target.value) || 0))}
-                            disabled={isSubmitting}
-                            className="w-full text-center font-bold text-xl text-gray-900 bg-transparent outline-none py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring rounded-lg"
-                          />
-                          <span className="text-[11px] text-gray-500 block -mt-1 font-medium">horas</span>
-                        </div>
-                        <button
-                          type="button"
-                          id="btn-incrementar-horas"
-                          onClick={() => incrementarHoras(0.5)}
-                          disabled={isSubmitting || horasInvertidas >= 24}
-                          aria-label="Sumar 0.5 horas"
-                          className={BOTON_STEPPER_HORAS_CLASE}
-                          title="Sumar 0.5 horas"
-                        >
-                          +
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-gray-600 w-full font-medium">Acceso rápido:</span>
-                        {[0.5, 1, 2, 3, 4, 8].map((h) => (
-                          <button
-                            key={h}
-                            type="button"
-                            onClick={() => setHorasPreset(h)}
-                            disabled={isSubmitting}
-                            className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${Number(horasInvertidas) === h
-                                ? 'bg-primary text-white border-primary shadow-xs'
-                                : 'bg-white hover:bg-primary-50 text-gray-700 border-gray-300'
-                              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
-                          >
-                            {h}h
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* SECCIÓN 3: MATERIALES USADOS */}
+                  {/* SECCIÓN 2: MATERIALES USADOS */}
                   <div className="space-y-3 pt-2 border-t border-gray-100">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                       <label className="text-sm font-bold text-gray-900 flex items-center gap-1.5">

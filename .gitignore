@@ -10,8 +10,16 @@ out/
 # Test and coverage artifacts
 **/.env
 .env
+.env.local
+**/.env.local
+.env.*.local
+**/.env.*.local
 .env.test
+**/.env.test
 .env.production
+**/.env.production
+!.env.example
+!**/.env.example
 seed.local.json
 .DS_Store
 *.log

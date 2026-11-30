@@ -225,7 +225,9 @@ export class IncidenciasController {
     @Param('id_incidencia', ParseUUIDPipe) id: string,
     @Headers('authorization') authHeader?: string,
   ) {
-    return this.incidenciasService.listarHistorial(id, authHeader);
+    return authHeader
+      ? this.incidenciasService.listarHistorial(id, authHeader)
+      : this.incidenciasService.listarHistorial(id);
   }
 
   @Get(':id_incidencia/evidencias')

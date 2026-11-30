@@ -19,6 +19,7 @@ import { useToast } from '../context/ToastContext';
 import api from '../services/api';
 import { isKillSwitchError } from '../services/killSwitchService';
 import { useDraftState } from '../hooks/useDraftState';
+import { formatearFechaChile, formatearHoraChile } from '../utils/fechaChile';
 
 const ESTADOS_CERRADOS = ['resuelta', 'verificada', 'completada', 'cerrada', 'rechazada', 'cancelada'];
 
@@ -190,7 +191,7 @@ const AsignarTecnico = () => {
           ? `${tecnicoSeleccionado.nombre || ''} ${tecnicoSeleccionado.apellido || ''}`.trim()
           : 'Técnico asignado',
         es_reasignacion: esReasignacion,
-        fecha_emision: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        fecha_emision: formatearHoraChile(new Date()),
         httpStatus: res.status || 201,
       };
 
@@ -368,7 +369,7 @@ const AsignarTecnico = () => {
                     <span className="font-bold text-gray-900 text-sm">
                       {incidenciaSeleccionada.titulo}
                     </span>
-                    <StatusBadge status={incidenciaSeleccionada.estado?.nombre_estado || incidenciaSeleccionada.estado || 'Reportada'} />
+                    <StatusBadge status={incidenciaSeleccionada.estado?.nombre_estado || incidenciaSeleccionada.estado || 'Pendiente de revisión'} />
                   </div>
 
                   {esReasignacion && (
@@ -388,7 +389,7 @@ const AsignarTecnico = () => {
                     </div>
                     <div className="flex items-center gap-1.5">
                       <FiClock className="text-gray-400" />
-                      <span>Reportado: <strong>{incidenciaSeleccionada.fecha_creacion ? new Date(incidenciaSeleccionada.fecha_creacion).toLocaleDateString() : 'Reciente'}</strong></span>
+                      <span>Reportado: <strong>{formatearFechaChile(incidenciaSeleccionada.fecha_creacion, {}, 'Reciente')}</strong></span>
                     </div>
                   </div>
                 </div>

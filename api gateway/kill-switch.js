@@ -29,7 +29,9 @@ class KillSwitchManager {
             ['incidencias'];
 
         this.activatedAt = this.enabled ? new Date().toISOString() : null;
-        this.adminApiKey = options.adminApiKey || process.env.ADMIN_API_KEY || 'admin-killswitch-secret';
+        const configuredAdminKey = String(options.adminApiKey ?? process.env.ADMIN_API_KEY ?? '').trim();
+        this.adminApiKey =
+            configuredAdminKey || (process.env.NODE_ENV === 'production' ? '' : 'admin-killswitch-secret');
     }
 
     getStatus() {
@@ -129,7 +131,7 @@ class KillSwitchManager {
             request.headers['x-kill-switch-key'] ||
             request.headers['x-api-key'];
 
-        if (apiKeyHeader && apiKeyHeader === this.adminApiKey) {
+        if (this.adminApiKey && apiKeyHeader && apiKeyHeader === this.adminApiKey) {
             return { authorized: true, user: { role: 'ADMINISTRADOR', authMethod: 'api-key' } };
         }
 

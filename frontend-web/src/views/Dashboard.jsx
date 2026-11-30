@@ -31,6 +31,7 @@ import {
   obtenerIdEstadoIncidencia,
   obtenerNombreEstadoCanonico,
 } from '../constants/estadosIncidencia.js';
+import { formatearFechaChile } from '../utils/fechaChile';
 
 const obtenerClaveIncidencia = (incidencia) =>
   incidencia?.id_incidencia || incidencia?.id || null;
@@ -194,7 +195,7 @@ const Dashboard = () => {
 
     incidencias.forEach((item) => {
       const idEstado = obtenerIdEstadoIncidencia(item.estado);
-      const prioridadNombre = (item.prioridad || '')
+      const prioridadNombre = (item.prioridad_relativa || item.prioridad || '')
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '');
@@ -376,7 +377,7 @@ const Dashboard = () => {
                   const idTexto = inc.id_incidencia || inc.id;
                   
                   const fechaTexto = inc.fecha_creacion
-                    ? new Date(inc.fecha_creacion).toLocaleDateString()
+                    ? formatearFechaChile(inc.fecha_creacion, {}, inc.fecha || 'Reciente')
                     : (inc.fecha || 'Reciente');
 
                   // Mapeo seguro para el técnico asignado o reportante real (evitando UUIDs crudos)
