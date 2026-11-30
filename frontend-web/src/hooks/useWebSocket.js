@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { io as createSocketClient } from 'socket.io-client';
 import { limpiarActivoTrazabilidadSesion } from '../utils/trazabilidadSessionStorage.js';
+import { clearAllDrafts } from './useDraftState.js';
 
 /**
  * @typedef {Object} EstadoCambiadoPayload
@@ -391,6 +392,7 @@ export const renovarTokenCompartidoWs = async ({
           storage.removeItem?.('refreshToken');
           storage.removeItem?.('refresh_token');
           storage.removeItem?.('usuario');
+          clearAllDrafts(storage);
           limpiarActivoTrazabilidadSesion();
           if (windowObj && typeof windowObj.dispatchEvent === 'function') {
             windowObj.dispatchEvent(new Event('tecnico-cambiado'));

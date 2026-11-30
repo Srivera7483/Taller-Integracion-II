@@ -18,7 +18,7 @@ import SkeletonCard from '../components/SkeletonCard';
 import { useToast } from '../context/ToastContext';
 import api from '../services/api';
 import { isKillSwitchError } from '../services/killSwitchService';
-import { useDraftState } from '../hooks/useDraftState';
+import { useDraftState, clearDrafts } from '../hooks/useDraftState';
 
 const ESTADOS_CERRADOS = ['resuelta', 'completada', 'cerrada', 'rechazada', 'cancelada'];
 
@@ -194,6 +194,7 @@ const AsignarTecnico = () => {
         httpStatus: res.status || 201,
       };
 
+      clearDrafts('asignacion');
       setSelectedIncidenciaId('');
       setSelectedTecnicoId('');
       setOrdenEmitida(datosOrdenEmitida);
