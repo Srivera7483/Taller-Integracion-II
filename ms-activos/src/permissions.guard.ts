@@ -38,7 +38,7 @@ export class PermissionsGuard implements CanActivate {
       throw new UnauthorizedException('Token invalido o expirado');
     }
 
-    if (payload?.tokenUse === 'refresh') {
+    if (payload?.tokenUse && payload.tokenUse !== 'access') {
       throw new UnauthorizedException(
         'No se permite utilizar un refresh token como token de acceso',
       );

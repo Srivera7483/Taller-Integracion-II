@@ -345,9 +345,13 @@ class AuditLogger {
                 return;
             }
 
+            const internalApiKey = String(process.env.INTERNAL_API_KEY || '').trim();
             fetch(`${baseNotifUrl}/eventos/auditoria`, {
                 method: 'POST',
-                headers: { 'content-type': 'application/json' },
+                headers: {
+                    'content-type': 'application/json',
+                    ...(internalApiKey ? { 'x-internal-api-key': internalApiKey } : {}),
+                },
                 body: JSON.stringify(eventoDto),
                 signal: AbortSignal.timeout(this.auditDispatchTimeoutMs),
             })

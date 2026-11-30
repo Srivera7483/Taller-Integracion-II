@@ -9,6 +9,7 @@ import {
   Optional,
   Post,
   ServiceUnavailableException,
+  UseGuards,
   forwardRef,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -24,6 +25,7 @@ import { NotificacionEventoDto } from '../rabbitmq/dto/notificacion-evento.dto';
 import { AuditoriaEventoDto } from '../rabbitmq/dto/auditoria-evento.dto';
 import { RabbitmqPublisherService } from '../rabbitmq/rabbitmq-publisher.service';
 import { RabbitmqConsumerService } from '../rabbitmq/rabbitmq-consumer.service';
+import { InternalAuthGuard } from '../common/guards/internal-auth.guard';
 
 @Controller()
 export class NotificacionesController {
@@ -69,12 +71,14 @@ export class NotificacionesController {
   }
 
   @Post('notificar')
+  @UseGuards(InternalAuthGuard)
   @HttpCode(HttpStatus.OK)
   async notificar(@Body() payload: CreateNotificacionDto) {
     return await this.notificacionesService.notificar(payload);
   }
 
   @Post('eventos/notificaciones')
+  @UseGuards(InternalAuthGuard)
   @HttpCode(HttpStatus.OK)
   async enviarNotificacion(@Body() payload: NotificacionEventoDto) {
     const ok = await this.rabbitmqPublisherService.publicarNotificacion(
@@ -85,6 +89,7 @@ export class NotificacionesController {
   }
 
   @Post('eventos/auditoria')
+  @UseGuards(InternalAuthGuard)
   @HttpCode(HttpStatus.OK)
   async enviarAuditoria(@Body() payload: AuditoriaEventoDto) {
     const ok = await this.rabbitmqPublisherService.publicarAuditoria(
@@ -95,24 +100,28 @@ export class NotificacionesController {
   }
 
   @Post('notificaciones/incidencias/critica')
+  @UseGuards(InternalAuthGuard)
   @HttpCode(HttpStatus.OK)
   async dispararIncidenciaCritica(@Body() payload: any) {
     return await this.notificacionesService.procesarIncidenciaCritica(payload);
   }
 
   @Post('notificaciones/ordenes/asignada')
+  @UseGuards(InternalAuthGuard)
   @HttpCode(HttpStatus.OK)
   async dispararOrdenAsignada(@Body() payload: any) {
     return await this.notificacionesService.procesarOrdenAsignada(payload);
   }
 
   @Post('notificaciones/incidencias/resuelta')
+  @UseGuards(InternalAuthGuard)
   @HttpCode(HttpStatus.OK)
   async dispararIncidenciaResuelta(@Body() payload: any) {
     return await this.notificacionesService.procesarIncidenciaResuelta(payload);
   }
 
   @Post('notificaciones/activos/mantenimiento-preventivo')
+  @UseGuards(InternalAuthGuard)
   @HttpCode(HttpStatus.OK)
   async dispararMantenimientoPreventivo(@Body() payload: any) {
     return await this.notificacionesService.procesarMantenimientoPreventivo(

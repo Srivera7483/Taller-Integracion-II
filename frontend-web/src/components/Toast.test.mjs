@@ -173,7 +173,7 @@ describe('TAL-189: Sistema de Notificaciones Toast Flotantes en Tiempo Real', ()
     assert.equal(puedeSuscribirseASalaCoordinadores(tecnico), false);
     assert.deepEqual(resolverSalasSuscripcionToast(tecnico), ['incidencias']);
 
-    // Supervisor / Administrador con permiso 'ordenes:asignar' SÍ se une a 'coordinadores'
+    // Supervisor con permiso 'ordenes:asignar' SÍ se une a 'coordinadores'
     const supervisor = {
       id_usuario: 'sup-1',
       rol: { nombre_rol: 'SUPERVISOR' },

@@ -4,12 +4,13 @@ import { FastifyAdapter } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { hash } from 'argon2';
 import request from 'supertest';
-import { App } from 'supertest/types';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { RolesGuard } from './roles.guard.js';
 import { UserRepository } from './user.repository.js';
+
+type App = Parameters<typeof request>[0];
 
 const jwtSecret = 'test-access-secret';
 const refreshSecret = 'test-refresh-secret';
@@ -72,7 +73,7 @@ describe('Auth refresh flow (e2e)', () => {
       ],
     }).compile();
 
-    app = moduleFixture.createNestApplication<App>(new FastifyAdapter());
+    app = moduleFixture.createNestApplication<INestApplication<App>>(new FastifyAdapter());
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
   });
@@ -94,7 +95,7 @@ describe('Auth refresh flow (e2e)', () => {
     });
     expect(loginResponse.body).not.toHaveProperty('refreshToken');
 
-    const setCookie = loginResponse.headers['set-cookie'] as string[];
+    const setCookie = loginResponse.headers['set-cookie'] as unknown as string[];
     expect(setCookie[0]).toContain('refresh_token=');
     expect(setCookie[0]).toContain('HttpOnly');
     expect(setCookie[0]).toContain('SameSite=Strict');

@@ -1,40 +1,65 @@
 openapi: 3.0.3
 info:
   title: SCGI API
-  version: 1.6.0
+  version: 1.7.0
   license:
     name: UNLICENSED
     url: https://github.com/Srivera7483/Taller-Integracion-II
   description: |
-    Contrato de la API REST del Sistema Centralizado de Gestion de Infraestructura (SCGI),
+    Contrato unificado de la API REST del Sistema Centralizado de Gestion de Infraestructura (SCGI),
     acordado entre Taller de Integracion II (backend y web) y Taller de Integracion IV (app movil).
 
     Servicios (un microservicio por grupo de rutas):
     - Autenticacion: usuarios, roles y permisos (tablas USUARIOS, ROLES, PERMISOS, ROL_PERMISOS).
     - Activos: activos de infraestructura y mantenimientos preventivos (tablas ACTIVOS, MANTENIMIENTOS_PREVENTIVOS).
-    - Incidencias: incidencias, historial de estados, ordenes de trabajo y evidencias (tablas INCIDENCIAS, ESTADOS_INCIDENCIA, HISTORIAL_ESTADOS, ORDENES_TRABAJO, EVIDENCIAS, TIPOS_EVIDENCIA).
+    - Incidencias: incidencias, ciclo de vida de 8 estados, historial de estados, ordenes de trabajo y evidencias
+      (tablas INCIDENCIAS, ESTADOS_INCIDENCIA, HISTORIAL_ESTADOS, ORDENES_TRABAJO, EVIDENCIAS, TIPOS_EVIDENCIA).
     - Notificaciones: consumidor AMQP / SMTP stateless sin tablas en base de datos.
+    - Gateway / Sistema: salud operativa, suspension de emergencia (Kill Switch) y bitacora de auditoria PBAC.
 
     Reglas:
     - Todas las rutas van bajo /api/v1 y se sirven solo por HTTPS (RNF3).
-    - Todas las rutas, salvo el inicio de sesion, exigen el token JWT (RNF4).
+    - Todas las rutas, salvo el inicio de sesion, registro publico, renovacion por refresh token,
+      cierre de sesion, /health y consulta de /kill-switch, exigen el token JWT (RNF4).
     - Todos los errores responden con el esquema Error.
     - Los nombres de campos van en espanol, sin tildes ni la letra n con virgulilla.
-      Las excepciones son los campos estandar del JWT y los campos de monitoreo
-      del esquema Error, que TI2 necesita con esos nombres.
+      Las excepciones son los campos estandar del JWT, los campos de monitoreo del esquema Error
+      y los alias camelCase que TI2 mantiene por compatibilidad con el panel web.
     - El servicio de incidencias guarda solo los identificadores de usuarios y activos,
       porque viven en otras bases de datos. La app los consulta en su propio servicio.
+    - En cumplimiento del Diagrama MER Definitivo y el Acta de Compatibilidad TI-II / TI-IV (TAL-199),
+      no se exponen catalogos ni tablas ajenas al MER; en Activo, estado y categoria son enumeraciones
+      tipadas y ubicacion es un atributo descriptivo.
 
     Versionado:
-    - Agregar rutas o campos opcionales sube la version menor (1.1.0 a 1.2.0).
+    - Agregar rutas o campos opcionales sube la version menor (1.6.0 a 1.7.0).
     - Quitar o renombrar rutas o campos, o cambiar su tipo, sube la version mayor (2.0.0)
       y la ruta base pasa a /api/v2.
     - Todo cambio se acuerda entre TI2 y TI4 antes de implementarlo.
 
+    Cambios de la version 1.7.0:
+    - Unificacion contractual definitiva entre los acuerdos TI-IV v1.3.0 y las funcionalidades posteriores de TI-II:
+      - Se recuperan en el contrato los acuerdos de TI-IV v1.3.0 / TAL-199: `accessToken` y detalle de TTL
+        (`15m` / `7d`) en `SesionIniciada`, retorno de `permissions` junto a `accessToken` en `/auth/refresh`
+        y `/autenticacion/renovar-token`, esquema reutilizable `PrioridadIncidencia` y `ClasificarPrioridad`
+        con `409 Conflict` homogeneo en `/prioridad` y `/clasificacion` (sin bloqueo 409 al asignar tecnico),
+        respuesta paginada completa de `GET /usuarios` y soporte de `comentario` (max 500) en `HISTORIAL_ESTADOS`.
+      - Se consolidan todas las capacidades incorporadas posteriormente por TI-II alineadas 1:1 con el API Gateway
+        y los microservicios: ciclo de 8 estados (`GET /estados-incidencia`, `GET /estados-incidencia/transiciones`),
+        `PATCH /incidencias/{id_incidencia}/resolver`, `GET /incidencias/resumen`, `GET /incidencias/exportar`,
+        `GET /incidencias/prioridades-dinamicas`, `GET /incidencias/{id_incidencia}/prioridad-dinamica`,
+        `POST /incidencias/{id_incidencia}/evidencias/upload`, `POST /ordenes-trabajo/diagnostico`,
+        `GET /ordenes-trabajo/mis-ordenes`, `GET /ordenes-trabajo/tecnico/{id_tecnico}`, concurrencia optimista
+        `fecha_referencia` (`409`) en diagnostico, CRUD de `/activos` y `GET /activos/estadisticas`,
+        filtros de fechas y alias `POST /mantenimientos/planificar`, gestion de usuarios
+        (`POST /auth/register`, `POST /autenticacion/registro`, `GET /usuarios/resumen`,
+        `PATCH /usuarios/{id_usuario}/rol`, `DELETE /usuarios/{id_usuario}`), `POST /notificaciones`,
+        `GET /health` y endpoints de Kill Switch (`/kill-switch`, `/kill-switch/status`).
+
     Cambios de la version 1.6.0:
     - Se agrega GET /auditoria para consulta administrativa paginada y filtrable de transacciones
       mutantes registradas en el API Gateway y estado de salud de los microservicios (TAL-178).
-    - Homologacion final con App Movil TI-IV (TAL-199): soporte de cabecera X-Client-Type: mobile
+    - Homologacion con App Movil TI-IV (TAL-199): soporte de cabecera X-Client-Type: mobile
       en inicio de sesion y cuerpo refreshToken en /auth/refresh, listado paginado GET /usuarios
       con filtro por rol, filtro prioridad en GET /incidencias y alias PATCH /incidencias/{id_incidencia}/clasificacion.
 
@@ -42,14 +67,14 @@ info:
     - Se agregan GET /estadisticas/tiempo-resolucion y GET /incidencias/estadisticas/tiempo-resolucion
       para consulta de MTTR (Tiempo de Resolucion Promedio) e indicadores globales (TAL-128).
 
-    Cambios de la version 1.3.0:
-    - Se incorporan los endpoints de ordenes de trabajo, diagnostico tecnico,
-      estados de incidencia y tipos de evidencia.
-
     Cambios de la version 1.4.0:
     - Se agrega POST /sincronizacion/lote para sincronizacion masiva en lote
       de acciones offline (Offline-First). Admite hasta 50 acciones por llamada
-      con procesamiento de fallo parcial aislado (HTTP 207) y reporte por ítem.
+      con procesamiento de fallo parcial aislado (HTTP 207) y reporte por item.
+
+    Cambios de la version 1.3.0:
+    - Se incorporan los endpoints de ordenes de trabajo, diagnostico tecnico,
+      estados de incidencia y tipos de evidencia, asi como los acuerdos de integracion movil con TI-IV.
 
     Cambios de la version 1.2.0:
     - Se agrega a Incidencia el arreglo opcional evidencias (RF4).
@@ -72,13 +97,17 @@ security:
 
 tags:
   - name: Autenticacion
-    description: Inicio de sesion, usuario actual y roles (RF1).
+    description: Inicio de sesion, renovacion movil/web, registro, usuario actual y gestion de usuarios (RF1).
   - name: Activos
-    description: Activos, sus catalogos y mantenimientos preventivos (RF2, RF9).
+    description: Activos de infraestructura, codigos QR, trazabilidad, estadisticas y mantenimientos preventivos (RF2, RF9).
   - name: Incidencias
-    description: Incidencias, ciclo de vida, ordenes de trabajo y evidencias (RF3 a RF7).
+    description: Incidencias, ciclo de vida de 8 estados, prioridades dinamicas, ordenes de trabajo, evidencias, exportacion y sincronizacion offline (RF3 a RF7).
+  - name: Notificaciones
+    description: Envio stateless de alertas por correo SMTP / mensajeria AMQP (ms-notificaciones).
   - name: Auditoria
     description: Bitacora estructurada de transacciones mutantes y salud operativa de microservicios (TAL-178).
+  - name: Sistema
+    description: Disponibilidad del API Gateway (/health) y suspension de emergencia Kill Switch (TAL-4, TAL-180, TAL-188).
 
 paths:
 
@@ -91,6 +120,12 @@ paths:
       tags:
         - Autenticacion
       summary: Iniciar sesion con correo y contrasena (alias /autenticacion/inicio-sesion)
+      description: |
+        Emite un access token JWT con vigencia de 15 minutos (`JWT_EXPIRATION`) y un refresh token
+        con vigencia de 7 dias en cookie `HttpOnly; SameSite=Strict`.
+        Si el cliente envia la cabecera `X-Client-Type: mobile`, la respuesta JSON incluye ademas
+        el campo `refreshToken` para su almacenamiento seguro en la app movil sin cookies (acuerdo TI-IV v1.3.0).
+        Acepta tanto `{ email, password }` como los alias en espanol `{ correo, contrasena }`.
       operationId: iniciarSesion
       security: []
       parameters:
@@ -120,6 +155,7 @@ paths:
                 $ref: '#/components/schemas/SesionIniciada'
               example:
                 token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example
+                accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example
                 usuario:
                   id_usuario: 3fa85f64-5717-4562-b3fc-2c963f66afa6
                   rut_o_id: 12.345.678-9
@@ -129,6 +165,12 @@ paths:
                   rol:
                     id_rol: 3
                     nombre_rol: TECNICO
+                  permissions:
+                    - incidencias:ver
+                    - incidencias:crear
+                    - incidencias:resolver
+                    - ordenes:diagnosticar
+                    - evidencias:subir
                   fecha_creacion: '2026-10-31T18:00:00.000Z'
         '400':
           $ref: '#/components/responses/DatosInvalidos'
@@ -149,9 +191,10 @@ paths:
         - Autenticacion
       summary: Renovar el token de acceso (alias /autenticacion/renovar-token)
       description: |
+        Renueva el access token (vigencia 15 minutos) validando un refresh token vigente (7 dias).
         En clientes web el refresh token se lee desde la cookie HttpOnly `refresh_token`.
-        En clientes moviles (`X-Client-Type: mobile`) tambien puede enviarse en el cuerpo JSON
-        como `{ "refreshToken": "<token>" }`.
+        En clientes moviles (`X-Client-Type: mobile`) puede enviarse en el cuerpo JSON
+        como `{ "refreshToken": "<token>" }` (acuerdo TI-IV v1.3.0).
       operationId: renovarSesion
       security: []
       requestBody:
@@ -163,21 +206,19 @@ paths:
               properties:
                 refreshToken:
                   type: string
-                  description: Refresh token emitido para clientes moviles.
+                  description: "Refresh token emitido por /auth/login cuando se envio la cabecera X-Client-Type: mobile."
       responses:
         '200':
-          description: Nuevo token de acceso emitido.
+          description: Nuevo token de acceso emitido junto con los permisos PBAC vigentes del usuario.
           content:
             application/json:
               schema:
-                type: object
-                required: [accessToken]
-                properties:
-                  accessToken:
-                    type: string
-                    example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh.example
+                $ref: '#/components/schemas/TokenRenovado'
               example:
                 accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh.example
+                permissions:
+                  - incidencias:ver
+                  - incidencias:resolver
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '500':
@@ -188,7 +229,7 @@ paths:
       tags:
         - Autenticacion
       summary: Obtener el usuario dueno del token (alias /autenticacion/usuario-actual)
-      description: Se usa al abrir la app para comprobar que el token guardado sigue siendo valido.
+      description: Se usa al abrir la app para comprobar que el token guardado sigue siendo valido y refrescar sus permisos.
       operationId: obtenerUsuarioActual
       responses:
         '200':
@@ -217,9 +258,46 @@ paths:
               schema:
                 type: object
                 properties:
+                  message:
+                    type: string
+                    example: Sesion cerrada exitosamente
                   mensaje:
                     type: string
                     example: Sesion cerrada exitosamente
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /auth/register:
+    post:
+      tags:
+        - Autenticacion
+      summary: Registrar un nuevo usuario con correo institucional (alias /autenticacion/registro)
+      description: |
+        Registro publico de cuenta institucional (`@uct.cl`). El usuario se crea automaticamente
+        con el rol base `REPORTANTE` (TAL-109).
+      operationId: registrarUsuario
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UsuarioRegistro'
+      responses:
+        '201':
+          description: Usuario registrado exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistroUsuarioResponse'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '409':
+          description: El correo electronico o el RUT/identificador ya se encuentra registrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -228,12 +306,16 @@ paths:
       tags:
         - Autenticacion
       summary: Alias en espanol de POST /auth/login
+      description: |
+        Equivalente a `POST /auth/login`. Comparte el limite de 5 intentos por IP cada 15 minutos
+        y soporta la cabecera opcional `X-Client-Type: mobile` para recibir `refreshToken` en JSON.
       operationId: iniciarSesionEspanol
       security: []
       parameters:
         - name: X-Client-Type
           in: header
           required: false
+          description: Enviar `mobile` para incluir `refreshToken` (7d) en el cuerpo JSON.
           schema:
             type: string
             enum: [web, mobile]
@@ -264,6 +346,9 @@ paths:
       tags:
         - Autenticacion
       summary: Alias en espanol de POST /auth/refresh
+      description: |
+        Equivalente a `POST /auth/refresh`. Acepta cookie HttpOnly `refresh_token` o cuerpo JSON
+        `{ "refreshToken": "<token>" }` y devuelve `{ accessToken, permissions }`.
       operationId: renovarSesionEspanol
       security: []
       requestBody:
@@ -277,15 +362,11 @@ paths:
                   type: string
       responses:
         '200':
-          description: Nuevo token de acceso emitido.
+          description: Nuevo token de acceso emitido junto con los permisos vigentes del usuario.
           content:
             application/json:
               schema:
-                type: object
-                required: [accessToken]
-                properties:
-                  accessToken:
-                    type: string
+                $ref: '#/components/schemas/TokenRenovado'
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '500':
@@ -324,8 +405,41 @@ paths:
               schema:
                 type: object
                 properties:
+                  message:
+                    type: string
                   mensaje:
                     type: string
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /autenticacion/registro:
+    post:
+      tags:
+        - Autenticacion
+      summary: Alias en espanol de POST /auth/register
+      operationId: registrarUsuarioEspanol
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UsuarioRegistro'
+      responses:
+        '201':
+          description: Usuario registrado exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistroUsuarioResponse'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '409':
+          description: El correo electronico o el RUT/identificador ya se encuentra registrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -334,7 +448,7 @@ paths:
       tags:
         - Autenticacion
       summary: Listar usuarios paginados con filtro opcional por rol
-      description: Requiere permiso usuarios:ver (SUPERVISOR o ADMINISTRADOR).
+      description: Requiere permiso `usuarios:ver` (SUPERVISOR o ADMINISTRADOR).
       operationId: listarUsuarios
       parameters:
         - name: page
@@ -355,7 +469,7 @@ paths:
         - name: rol
           in: query
           required: false
-          description: Filtra por nombre de rol (ej. TECNICO, SUPERVISOR, REPORTANTE, ADMINISTRADOR).
+          description: Filtra por nombre de rol (insensible a mayusculas/minusculas).
           schema:
             type: string
             enum:
@@ -365,27 +479,42 @@ paths:
               - ADMINISTRADOR
       responses:
         '200':
-          description: Pagina de usuarios activos.
+          description: Pagina de usuarios registrados con metadatos de paginacion en espanol e ingles.
           content:
             application/json:
               schema:
                 type: object
                 required:
                   - datos
+                  - total
                   - totalItems
+                  - pagina
                   - currentPage
+                  - page
+                  - limite
                   - limit
+                  - totalPaginas
                   - totalPages
                 properties:
                   datos:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Usuario'
+                      $ref: '#/components/schemas/UsuarioListado'
+                  total:
+                    type: integer
                   totalItems:
+                    type: integer
+                  pagina:
                     type: integer
                   currentPage:
                     type: integer
+                  page:
+                    type: integer
+                  limite:
+                    type: integer
                   limit:
+                    type: integer
+                  totalPaginas:
                     type: integer
                   totalPages:
                     type: integer
@@ -393,6 +522,106 @@ paths:
           $ref: '#/components/responses/NoAutenticado'
         '403':
           $ref: '#/components/responses/SinPermiso'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /usuarios/resumen:
+    get:
+      tags:
+        - Autenticacion
+      summary: Consultar directorio basico de usuarios (nombres y rol) por lista opcional de IDs
+      description: |
+        Disponible para cualquier usuario autenticado. Permite resolver nombres de tecnicos,
+        supervisores o reportantes en incidencias e historiales sin requerir `usuarios:ver`.
+      operationId: listarResumenUsuarios
+      parameters:
+        - name: ids
+          in: query
+          required: false
+          description: Lista opcional de UUIDs de usuario separados por comas.
+          schema:
+            type: string
+            example: 3fa85f64-5717-4562-b3fc-2c963f66afa6,7bc12d89-4120-4881-a1de-9f8831a7bc10
+      responses:
+        '200':
+          description: Directorio basico de usuarios.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - datos
+                properties:
+                  datos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UsuarioResumen'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /usuarios/{id_usuario}/rol:
+    patch:
+      tags:
+        - Autenticacion
+      summary: Actualizar el rol de un usuario existente
+      description: |
+        Requiere permiso PBAC `usuarios:gestionar` (ADMINISTRADOR). Un administrador no puede
+        modificar el rol de su propia cuenta activa (TAL-47).
+      operationId: actualizarRolUsuario
+      parameters:
+        - $ref: '#/components/parameters/IdUsuario'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActualizarRolUsuario'
+      responses:
+        '200':
+          description: Rol actualizado exitosamente.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /usuarios/{id_usuario}:
+    delete:
+      tags:
+        - Autenticacion
+      summary: Dar de baja (eliminacion logica) a un usuario
+      description: |
+        Requiere permiso PBAC `usuarios:gestionar` (ADMINISTRADOR). Marca `fecha_eliminacion`
+        sin borrar el registro historico. No permite eliminar la cuenta propia activa.
+      operationId: eliminarUsuario
+      parameters:
+        - $ref: '#/components/parameters/IdUsuario'
+      responses:
+        '200':
+          description: Usuario eliminado logicamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsuarioEliminadoResponse'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -478,6 +707,82 @@ paths:
           $ref: '#/components/responses/DatosInvalidos'
         '401':
           $ref: '#/components/responses/NoAutenticado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+    post:
+      tags:
+        - Activos
+      summary: Registrar un nuevo activo de infraestructura en el inventario
+      description: Requiere permiso PBAC `activos:gestionar` (ADMINISTRADOR). Valida unicidad de `codigoQr` / `codigo_qr`.
+      operationId: crearActivo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NuevoActivo'
+      responses:
+        '201':
+          description: Activo registrado exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivoMutacionResponse'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '409':
+          description: Ya existe un activo registrado con ese codigo QR.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /activos/estadisticas:
+    get:
+      tags:
+        - Activos
+      summary: Obtener estadisticas agregadas del inventario de activos (TAL-6 / TAL-207)
+      description: |
+        Entrega distribucion por estado, categoria, ubicacion y tasas de operatividad.
+        Requiere permiso PBAC `estadisticas:ver`.
+      operationId: obtenerEstadisticasActivos
+      parameters:
+        - name: ubicacion
+          in: query
+          required: false
+          description: Filtro opcional por ubicacion.
+          schema:
+            type: string
+        - name: categoria
+          in: query
+          required: false
+          description: Filtro opcional por categoria de activo.
+          schema:
+            type: string
+            enum:
+              - AUDIOVISUAL
+              - COMPUTO
+              - REDES
+              - ELECTRICO
+              - MOBILIARIO
+              - OTRO
+      responses:
+        '200':
+          description: Estadisticas agregadas del inventario obtenidas exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadisticasActivosResponse'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -619,6 +924,68 @@ paths:
           $ref: '#/components/responses/NoEncontrado'
         '500':
           $ref: '#/components/responses/ErrorServidor'
+    patch:
+      tags:
+        - Activos
+      summary: Actualizar parcialmente un activo del inventario
+      description: Requiere permiso PBAC `activos:gestionar` (ADMINISTRADOR).
+      operationId: actualizarActivo
+      parameters:
+        - $ref: '#/components/parameters/IdActivo'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActualizarActivo'
+      responses:
+        '200':
+          description: Activo actualizado exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivoMutacionResponse'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          description: Conflicto por codigo QR duplicado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+    delete:
+      tags:
+        - Activos
+      summary: Dar de baja un activo del inventario
+      description: |
+        Requiere permiso PBAC `activos:gestionar` (ADMINISTRADOR). Cambia el estado del activo
+        a `DADO_DE_BAJA` (baja logica operativa, impidiendo nuevos reportes de incidencia sobre el activo).
+      operationId: darDeBajaActivo
+      parameters:
+        - $ref: '#/components/parameters/IdActivo'
+      responses:
+        '200':
+          description: Activo dado de baja exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivoMutacionResponse'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
 
   /activos/{id_activo}/trazabilidad:
     get:
@@ -681,6 +1048,7 @@ paths:
       tags:
         - Activos
       summary: Listar los mantenimientos preventivos programados
+      description: Requiere permiso PBAC `mantenimientos:crear`. Admite filtro por activo y rango de fechas.
       operationId: listarMantenimientos
       parameters:
         - name: id_activo
@@ -690,6 +1058,18 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: startDate
+          in: query
+          required: false
+          description: Fecha inicial del rango de programacion (ISO 8601 o YYYY-MM-DD).
+          schema:
+            type: string
+        - name: endDate
+          in: query
+          required: false
+          description: Fecha final del rango de programacion (ISO 8601 o YYYY-MM-DD).
+          schema:
+            type: string
       responses:
         '200':
           description: Mantenimientos programados.
@@ -703,14 +1083,47 @@ paths:
           $ref: '#/components/responses/DatosInvalidos'
         '401':
           $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '500':
           $ref: '#/components/responses/ErrorServidor'
     post:
       tags:
         - Activos
-      summary: Programar un mantenimiento preventivo
-      description: Solo para el rol ADMINISTRADOR.
+      summary: Programar un mantenimiento preventivo (alias /mantenimientos/planificar)
+      description: Requiere permiso PBAC `mantenimientos:crear` (SUPERVISOR / ADMINISTRADOR).
       operationId: programarMantenimiento
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NuevoMantenimiento'
+      responses:
+        '201':
+          description: Mantenimiento programado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MantenimientoPreventivo'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /mantenimientos/planificar:
+    post:
+      tags:
+        - Activos
+      summary: Alias de POST /mantenimientos para planificacion preventiva (TAL-123)
+      description: Equivalente a `POST /mantenimientos`. Requiere permiso PBAC `mantenimientos:crear`.
+      operationId: planificarMantenimientoAlias
       requestBody:
         required: true
         content:
@@ -744,6 +1157,7 @@ paths:
       tags:
         - Incidencias
       summary: Listar incidencias
+      description: Requiere permiso PBAC `incidencias:ver`. Soporta filtros combinables y paginacion en espanol (`pagina`, `limite`) o ingles (`page`, `limit`).
       operationId: listarIncidencias
       parameters:
         - name: id_activo
@@ -759,17 +1173,14 @@ paths:
           description: Filtra por el estado actual de la incidencia (1 Pendiente de revision, 2 Clasificada, 3 Asignada, 4 En diagnostico, 5 En reparacion, 6 Resuelta, 7 Verificada, 8 Cerrada).
           schema:
             type: integer
+            minimum: 1
+            maximum: 8
         - name: prioridad
           in: query
           required: false
-          description: Filtra por nivel de prioridad de la incidencia.
+          description: Filtra por nivel de prioridad de la incidencia (insensible a mayusculas y tildes).
           schema:
-            type: string
-            enum:
-              - baja
-              - media
-              - alta
-              - critica
+            $ref: '#/components/schemas/PrioridadIncidencia'
         - name: id_tecnico
           in: query
           required: false
@@ -787,7 +1198,15 @@ paths:
         - name: pagina
           in: query
           required: false
-          description: Numero de pagina (tambien acepta page).
+          description: Numero de pagina (alias `page`).
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page
+          in: query
+          required: false
+          description: Alias en ingles de `pagina`.
           schema:
             type: integer
             minimum: 1
@@ -795,7 +1214,16 @@ paths:
         - name: limite
           in: query
           required: false
-          description: Cantidad maxima de resultados.
+          description: Cantidad maxima de resultados por pagina (alias `limit`).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: limit
+          in: query
+          required: false
+          description: Alias en ingles de `limite`.
           schema:
             type: integer
             minimum: 1
@@ -814,6 +1242,8 @@ paths:
           $ref: '#/components/responses/DatosInvalidos'
         '401':
           $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '500':
           $ref: '#/components/responses/ErrorServidor'
     post:
@@ -821,9 +1251,10 @@ paths:
         - Incidencias
       summary: Registrar una incidencia sobre un activo
       description: |
-        El reportante es el usuario del token. La incidencia nace en el primer estado
-        del ciclo de vida (Pendiente). Cualquier rol autenticado puede reportar (RF3).
-        Las evidencias se adjuntan despues con POST /incidencias/{id_incidencia}/evidencias.
+        El reportante es el usuario del token (`incidencias:crear`). La incidencia nace en estado
+        `1` (`Pendiente de revision`) del ciclo de 8 estados. Se valida contra `ms-activos` que el
+        activo exista y no este en estado `DADO_DE_BAJA`.
+        Las evidencias se adjuntan despues con `POST /incidencias/{id_incidencia}/evidencias`.
       operationId: registrarIncidencia
       requestBody:
         required: true
@@ -833,27 +1264,209 @@ paths:
               $ref: '#/components/schemas/NuevaIncidencia'
       responses:
         '201':
-          description: Incidencia registrada en estado Pendiente.
+          description: Incidencia registrada en estado 1 (Pendiente de revision).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Incidencia'
         '400':
           description: |
-            Faltan id_activo, titulo o descripcion, superan el largo maximo,
-            o id_activo no es un UUID.
+            Faltan id_activo, titulo o descripcion, superan el largo maximo (titulo <= 100, descripcion <= 1000),
+            id_activo no es un UUID, prioridad invalida o activo DADO_DE_BAJA.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '404':
-          description: El activo indicado en id_activo no existe.
+          description: El activo indicado en id_activo no existe en ms-activos.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /incidencias/resumen:
+    get:
+      tags:
+        - Incidencias
+      summary: Obtener conteos resumidos de incidencias para tarjetas KPI del tablero
+      description: Devuelve metricas globales agrupadas sobre los 8 estados del ciclo de vida y prioridades criticas/altas.
+      operationId: obtenerResumenIncidencias
+      responses:
+        '200':
+          description: Resumen operativo de incidencias.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResumenIncidenciasResponse'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /incidencias/prioridades-dinamicas:
+    get:
+      tags:
+        - Incidencias
+      summary: Consultar reporte de prioridades dinamicas escaladas por antiguedad (TAL-1)
+      description: |
+        Evalua el escalamiento automatico de prioridad relativa segun tiempo transcurrido en estados activos
+        (suspendido en estados 6 Resuelta, 7 Verificada y 8 Cerrada).
+      operationId: listarPrioridadesDinamicas
+      parameters:
+        - name: solo_escaladas
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: excluir_fines_de_semana
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: pagina
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+        - name: limite
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+      responses:
+        '200':
+          description: Reporte de prioridades dinamicas calculadas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportePrioridadesDinamicasResponse'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /incidencias/exportar:
+    get:
+      tags:
+        - Incidencias
+      summary: Exportar incidencias filtradas en formato Excel (.xlsx) o CSV
+      description: Requiere permiso PBAC `reportes:exportar` (SUPERVISOR / ADMINISTRADOR).
+      operationId: exportarIncidencias
+      parameters:
+        - name: formato
+          in: query
+          required: false
+          description: Formato del archivo descargable (`xlsx`, `excel` o `csv`).
+          schema:
+            type: string
+            enum:
+              - xlsx
+              - excel
+              - csv
+            default: xlsx
+        - name: id_activo
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: id_estado
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 8
+        - name: fecha_inicio
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: fecha_fin
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Archivo binario descargable con las incidencias filtradas.
+          headers:
+            Content-Disposition:
+              description: Nombre del archivo adjunto generado.
+              schema:
+                type: string
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /incidencias/{id_incidencia}/prioridad-dinamica:
+    get:
+      tags:
+        - Incidencias
+      summary: Consultar calculo de prioridad dinamica de una incidencia especifica (TAL-1)
+      operationId: obtenerPrioridadDinamicaIncidencia
+      parameters:
+        - $ref: '#/components/parameters/IdIncidencia'
+        - name: excluir_fines_de_semana
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Calculo de prioridad relativa para la incidencia.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrioridadDinamicaItem'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -929,9 +1542,11 @@ paths:
         - Incidencias
       summary: Clasificar la prioridad de una incidencia
       description: |
-        Requiere permiso incidencias:clasificar_prioridad. Si la incidencia esta en estado 1 (Pendiente de revision),
+        Requiere permiso `incidencias:clasificar_prioridad`. Si la incidencia esta en estado 1 (Pendiente de revision),
         transiciona automaticamente a estado 2 (Clasificada) y guarda el comentario opcional en HISTORIAL_ESTADOS.
         En cualquier otro estado activo (2..7) solo actualiza la prioridad.
+        Conforme al acuerdo TI-IV v1.3.0, clasificar prioridad no es prerrequisito bloqueante (no devuelve 409)
+        para asignar un tecnico mediante `/ordenes-trabajo`.
       operationId: clasificarPrioridadIncidencia
       parameters:
         - $ref: '#/components/parameters/IdIncidencia'
@@ -940,21 +1555,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required:
-                - prioridad
-              properties:
-                prioridad:
-                  type: string
-                  enum:
-                    - baja
-                    - media
-                    - alta
-                    - critica
-                comentario:
-                  type: string
-                  maxLength: 500
-                  description: Comentario opcional registrado en HISTORIAL_ESTADOS al pasar a Clasificada (2).
+              $ref: '#/components/schemas/ClasificarPrioridad'
       responses:
         '200':
           description: Incidencia actualizada con su nueva prioridad.
@@ -983,10 +1584,10 @@ paths:
     patch:
       tags:
         - Incidencias
-      summary: Alias movil para clasificar la prioridad de una incidencia (homologado TI-IV)
+      summary: Alias movil para clasificar la prioridad de una incidencia (homologado TI-IV v1.3.0)
       description: |
-        Equivalente a PATCH /incidencias/{id_incidencia}/prioridad. Requiere permiso incidencias:clasificar_prioridad.
-        Acepta comentario opcional y transiciona 1 -> 2 automaticamente.
+        Equivalente a `PATCH /incidencias/{id_incidencia}/prioridad`. Requiere permiso `incidencias:clasificar_prioridad`.
+        Acepta comentario opcional y transiciona 1 -> 2 automaticamente. No bloquea con 409 la asignacion de tecnico.
       operationId: clasificarIncidenciaAliasMovil
       parameters:
         - $ref: '#/components/parameters/IdIncidencia'
@@ -995,21 +1596,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required:
-                - prioridad
-              properties:
-                prioridad:
-                  type: string
-                  enum:
-                    - baja
-                    - media
-                    - alta
-                    - critica
-                comentario:
-                  type: string
-                  maxLength: 500
-                  description: Comentario opcional registrado en HISTORIAL_ESTADOS al pasar a Clasificada (2).
+              $ref: '#/components/schemas/ClasificarPrioridad'
       responses:
         '200':
           description: Incidencia actualizada con su nueva prioridad.
@@ -1025,6 +1612,54 @@ paths:
           $ref: '#/components/responses/SinPermiso'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+        '409':
+          description: La incidencia esta en estado final Cerrada (8).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /incidencias/{id_incidencia}/resolver:
+    patch:
+      tags:
+        - Incidencias
+      summary: Resolver una incidencia en reparacion (transicion 5 -> 6)
+      description: |
+        Requiere permiso PBAC `incidencias:resolver`, rol `TECNICO` y titularidad (*ownership*) sobre la
+        orden de trabajo vigente. Exige `comentario` de resolucion no vacio (max 500 caracteres) y solo
+        admite incidencias en estado `5` (`En reparacion`).
+      operationId: resolverIncidencia
+      parameters:
+        - $ref: '#/components/parameters/IdIncidencia'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolverIncidencia'
+      responses:
+        '200':
+          description: Incidencia marcada como Resuelta (estado 6).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Incidencia'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          description: La incidencia no se encuentra en estado 5 (En reparacion).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -1033,6 +1668,9 @@ paths:
       tags:
         - Incidencias
       summary: Listar el historial de estados de una incidencia
+      description: |
+        Devuelve cronologicamente (del mas antiguo al mas reciente) los registros de `HISTORIAL_ESTADOS`,
+        incluyendo siempre el campo `comentario` (texto o `null`) para trazabilidad RF6.
       operationId: listarHistorialIncidencia
       parameters:
         - $ref: '#/components/parameters/IdIncidencia'
@@ -1045,6 +1683,33 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/HistorialEstado'
+              example:
+                - id_historial: 7b9b5f24-0e61-4d62-b1a1-5b4b71f66f10
+                  id_incidencia: c2834b9d-472e-4e44-8d99-52e85e282570
+                  estado:
+                    id_estado: 1
+                    nombre_estado: Pendiente de revision
+                    es_final: false
+                    orden: 1
+                  id_usuario_cambio: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                  usuario_cambio:
+                    nombre: Camila
+                    apellido: Rojas
+                  comentario: null
+                  fecha_creacion: '2026-11-28T10:00:00.000Z'
+                - id_historial: 9a441234-22b1-4a7e-9c22-1f8e7d6c5b4a
+                  id_incidencia: c2834b9d-472e-4e44-8d99-52e85e282570
+                  estado:
+                    id_estado: 6
+                    nombre_estado: Resuelta
+                    es_final: false
+                    orden: 6
+                  id_usuario_cambio: 7bc12d89-4120-4881-a1de-9f8831a7bc10
+                  usuario_cambio:
+                    nombre: Ana
+                    apellido: Perez
+                  comentario: Se reemplazo el fusible de la fuente y se probo el encendido.
+                  fecha_creacion: '2026-11-28T12:30:00.000Z'
         '400':
           $ref: '#/components/responses/DatosInvalidos'
         '401':
@@ -1084,8 +1749,10 @@ paths:
         - Incidencias
       summary: Adjuntar una evidencia a una incidencia
       description: |
-        La app sube el archivo a Cloudinary y envia aqui la direccion resultante (RF4).
-        Se envia una peticion por cada foto. Una incidencia admite como maximo 5 evidencias.
+        Requiere permiso PBAC `evidencias:subir`. La app movil sube el archivo a Cloudinary y envia aqui la
+        direccion HTTPS resultante (`url_evidencia` o `url_cloudinary`, acuerdo TI-IV v1.2.0/v1.3.0, RF4).
+        Tambien admite carga directa `multipart/form-data` con campo `file`. Una incidencia admite como maximo
+        5 evidencias y responde `409 Conflict` al superar el limite.
       operationId: adjuntarEvidencia
       parameters:
         - $ref: '#/components/parameters/IdIncidencia'
@@ -1095,6 +1762,15 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/NuevaEvidencia'
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                id_tipo_evidencia:
+                  type: integer
+                file:
+                  type: string
+                  format: binary
       responses:
         '201':
           description: Evidencia adjuntada.
@@ -1103,13 +1779,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Evidencia'
         '400':
-          description: Falta url_evidencia, no es una direccion valida o id_tipo_evidencia no existe.
+          description: Falta url_evidencia/archivo, no es una direccion Cloudinary HTTPS valida o id_tipo_evidencia no existe.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '404':
           description: La incidencia indicada no existe.
           content:
@@ -1125,12 +1803,62 @@ paths:
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
+  /incidencias/{id_incidencia}/evidencias/upload:
+    post:
+      tags:
+        - Incidencias
+      summary: Subir y procesar archivo binario de evidencia directamente al servidor (TAL-14)
+      description: |
+        Requiere permiso PBAC `evidencias:subir`. Valida MIME real del archivo, procesa/almacena la imagen
+        y la registra en `EVIDENCIAS` respetando el tope maximo de 5 evidencias por incidencia.
+      operationId: subirArchivoEvidencia
+      parameters:
+        - $ref: '#/components/parameters/IdIncidencia'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+                - id_tipo_evidencia
+              properties:
+                id_tipo_evidencia:
+                  type: integer
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Archivo de evidencia procesado y adjuntado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Evidencia'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          description: La incidencia ya tiene el maximo de 5 evidencias.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
   /ordenes-trabajo:
     get:
       tags:
         - Incidencias
       summary: Listar ordenes de trabajo paginadas
-      description: Requiere permiso ordenes:asignar (SUPERVISOR o ADMINISTRADOR).
+      description: Requiere permiso `ordenes:asignar` (SUPERVISOR o ADMINISTRADOR).
       operationId: listarOrdenesTrabajo
       parameters:
         - name: id_incidencia
@@ -1162,6 +1890,27 @@ paths:
             minimum: 1
             maximum: 50
             default: 10
+        - name: orden
+          in: query
+          required: false
+          description: Ordenamiento cronologico (`asc` o `desc`).
+          schema:
+            type: string
+            enum:
+              - asc
+              - desc
+        - name: fechaDesde
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: fechaHasta
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
       responses:
         '200':
           description: Pagina de ordenes de trabajo que coinciden.
@@ -1240,7 +1989,9 @@ paths:
       tags:
         - Incidencias
       summary: Asignar o reasignar una orden de trabajo a un tecnico
-      description: Requiere permiso PBAC ordenes:asignar.
+      description: |
+        Requiere permiso PBAC `ordenes:asignar`. Transiciona automaticamente incidencias en estado `1` o `2`
+        hacia `3` (`Asignada`) sin exigir clasificacion previa (acuerdo TI-IV v1.3.0).
       operationId: asignarOrdenTrabajo
       requestBody:
         required: true
@@ -1263,6 +2014,158 @@ paths:
           $ref: '#/components/responses/SinPermiso'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /ordenes-trabajo/diagnostico:
+    post:
+      tags:
+        - Incidencias
+      summary: Registrar o actualizar diagnostico tecnico indicando incidencia y tecnico (TAL-58)
+      description: Requiere permiso PBAC `ordenes:diagnosticar` y titularidad del tecnico asignado.
+      operationId: crearDiagnosticoOrdenTrabajo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NuevaOrdenTrabajo'
+      responses:
+        '201':
+          description: Diagnostico registrado sobre la orden de trabajo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrdenTrabajo'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /ordenes-trabajo/mis-ordenes:
+    get:
+      tags:
+        - Incidencias
+      summary: Listar las ordenes de trabajo asignadas al tecnico autenticado (TAL-55)
+      description: |
+        Inyecta la identidad del tecnico directamente desde el JWT (`sub`).
+        Requiere permiso PBAC `ordenes:diagnosticar`.
+      operationId: listarMisOrdenesTrabajo
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+        - name: orden
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - asc
+              - desc
+        - name: fechaDesde
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: fechaHasta
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Pagina de ordenes de trabajo del tecnico autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrdenesTrabajoPaginadas'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /ordenes-trabajo/tecnico/{id_tecnico}:
+    get:
+      tags:
+        - Incidencias
+      summary: Listar ordenes de trabajo asignadas a un tecnico especifico (TAL-54)
+      description: |
+        Requiere permiso PBAC `ordenes:diagnosticar`. Un usuario con rol `TECNICO` solo puede consultar
+        su propio `id_tecnico` (cualquier otro ID responde `403 Forbidden`).
+      operationId: listarOrdenesPorTecnico
+      parameters:
+        - $ref: '#/components/parameters/IdTecnico'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+        - name: orden
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - asc
+              - desc
+        - name: fechaDesde
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: fechaHasta
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Pagina de ordenes de trabajo del tecnico consultado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrdenesTrabajoPaginadas'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -1295,7 +2198,10 @@ paths:
       tags:
         - Incidencias
       summary: Registrar el diagnostico tecnico de una orden de trabajo
-      description: Solo para el rol TECNICO, y solo el tecnico asignado a la orden.
+      description: |
+        Solo para el rol `TECNICO` titular de la orden (permiso `ordenes:diagnosticar`).
+        Soporta control de concurrencia optimista mediante el campo opcional `fecha_referencia` (TAL-193):
+        si la orden fue modificada con posterioridad, responde `409 Conflict`.
       operationId: registrarDiagnosticoTecnico
       parameters:
         - $ref: '#/components/parameters/IdOrden'
@@ -1320,6 +2226,12 @@ paths:
           $ref: '#/components/responses/SinPermiso'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+        '409':
+          description: Conflicto de concurrencia optimista (fecha_referencia desactualizada).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -1601,6 +2513,118 @@ paths:
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
+  # ----------------------------------------------------------------
+  # Servicio de notificaciones (stateless SMTP / AMQP)
+  # ----------------------------------------------------------------
+
+  /notificaciones:
+    post:
+      tags:
+        - Notificaciones
+      summary: Enviar una notificacion de correo electronico via ms-notificaciones (TAL-106 / TAL-113)
+      description: |
+        Proxy del API Gateway hacia `POST /notificar` de `ms-notificaciones` (servicio stateless sin tablas
+        en base de datos). Valida email, asunto y cuerpoMensaje antes de despachar el correo.
+      operationId: enviarNotificacionCorreo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NuevaNotificacion'
+      responses:
+        '200':
+          description: Notificacion procesada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificacionResponse'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  # ----------------------------------------------------------------
+  # Sistema: disponibilidad (/health) y Kill Switch (TAL-4, TAL-180, TAL-188)
+  # ----------------------------------------------------------------
+
+  /health:
+    get:
+      tags:
+        - Sistema
+      summary: Comprobar estado de disponibilidad (heartbeat) del API Gateway (TAL-180)
+      description: Endpoint publico exento de rate limit usado por el monitor de conectividad y sondas de Kubernetes/Kubero.
+      operationId: verificarSaludGateway
+      security: []
+      responses:
+        '200':
+          description: API Gateway operativo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /kill-switch:
+    get:
+      tags:
+        - Sistema
+      summary: Consultar el estado actual del Kill Switch de emergencia (alias /kill-switch/status)
+      description: |
+        Endpoint publico exento de rate limit consultado por la aplicacion web y movil (TAL-4 / TAL-188).
+        Cuando `activo` es `true`, incluye la cabecera `X-Kill-Switch: true` y el gateway bloquea operaciones
+        afectadas con HTTP `503 Service Unavailable`.
+      operationId: obtenerEstadoKillSwitch
+      security: []
+      responses:
+        '200':
+          description: Estado vigente del Kill Switch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchStatus'
+    post:
+      tags:
+        - Sistema
+      summary: Activar o desactivar el Kill Switch de emergencia (aliases PUT /kill-switch y POST /admin/kill-switch)
+      description: |
+        Control operativo exclusivo para `ADMINISTRADOR` (JWT con rol `ADMINISTRADOR` o clave administrativa
+        configurada en el Gateway, TAL-4).
+      operationId: actualizarEstadoKillSwitch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KillSwitchUpdateRequest'
+      responses:
+        '200':
+          description: Estado del Kill Switch actualizado exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchUpdateResponse'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /kill-switch/status:
+    get:
+      tags:
+        - Sistema
+      summary: Alias de GET /kill-switch para consultar el estado de suspension de emergencia
+      operationId: obtenerEstadoKillSwitchAlias
+      security: []
+      responses:
+        '200':
+          description: Estado vigente del Kill Switch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchStatus'
+
 components:
 
   securitySchemes:
@@ -1620,6 +2644,20 @@ components:
         Los nombres sub y exp estan fijados por el estandar del JWT y por eso no se traducen.
 
   parameters:
+    IdUsuario:
+      name: id_usuario
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdTecnico:
+      name: id_tecnico
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     IdActivo:
       name: id_activo
       in: path
@@ -1652,7 +2690,7 @@ components:
           example:
             statusCode: 400
             mensaje: Los datos enviados no son validos.
-            message: "titulo must be shorter than or equal to 255 characters"
+            message: "titulo no puede exceder 100 caracteres"
             timestamp: '2026-10-31T18:00:00.000Z'
             path: /api/v1/incidencias
     NoAutenticado:
@@ -1742,9 +2780,9 @@ components:
 
     CredencialesAcceso:
       type: object
-      required:
-        - email
-        - password
+      description: |
+        Credenciales de inicio de sesion. Acepta `{ email, password }` o sus alias en espanol
+        `{ correo, contrasena }` (soportados de forma dual por `LoginDto` en `ms-auth`).
       properties:
         email:
           type: string
@@ -1754,10 +2792,21 @@ components:
           type: string
           format: password
           writeOnly: true
-          example: Admin123!
+          example: password123
+        correo:
+          type: string
+          format: email
+          description: Alias en espanol de `email`.
+          example: tecnico@scgi.cl
+        contrasena:
+          type: string
+          format: password
+          writeOnly: true
+          description: Alias en espanol de `password`.
+          example: password123
       example:
         email: tecnico@scgi.cl
-        password: Admin123!
+        password: password123
 
     SesionIniciada:
       type: object
@@ -1767,13 +2816,38 @@ components:
       properties:
         token:
           type: string
-          description: JWT firmado. Su contenido se describe en autenticacionJwt.
+          description: JWT firmado (access token, vigencia 15 minutos). Su contenido se describe en autenticacionJwt.
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example.signature
+        accessToken:
+          type: string
+          description: Alias del access token JWT (vigencia 15 minutos, acuerdo TI-IV v1.3.0).
           example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example.signature
         refreshToken:
           type: string
-          description: Incluido en el cuerpo JSON solo cuando se envia la cabecera X-Client-Type: mobile.
+          description: "Refresh token JWT (vigencia 7 dias). Incluido en el cuerpo JSON solo cuando se envia la cabecera X-Client-Type: mobile."
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh.signature
         usuario:
           $ref: '#/components/schemas/Usuario'
+
+    TokenRenovado:
+      type: object
+      description: Respuesta de renovacion de sesion en `/auth/refresh` y `/autenticacion/renovar-token` (acuerdo TI-IV v1.3.0).
+      required:
+        - accessToken
+        - permissions
+      properties:
+        accessToken:
+          type: string
+          description: Nuevo JWT de acceso con vigencia de 15 minutos.
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh.example
+        permissions:
+          type: array
+          description: Permisos PBAC vigentes del rol del usuario.
+          items:
+            type: string
+          example:
+            - incidencias:ver
+            - incidencias:resolver
 
     Permiso:
       type: object
@@ -1808,7 +2882,7 @@ components:
             - ADMINISTRADOR
         permisos:
           type: array
-          description: Permisos del rol (tabla ROLES_PERMISOS). Solo se envia en la ruta de roles.
+          description: Permisos del rol (tabla ROL_PERMISOS).
           items:
             $ref: '#/components/schemas/Permiso'
 
@@ -1822,7 +2896,6 @@ components:
         - apellido
         - correo
         - rol
-        - fecha_creacion
       properties:
         id_usuario:
           type: string
@@ -1838,10 +2911,340 @@ components:
           format: email
         rol:
           $ref: '#/components/schemas/Rol'
+        permissions:
+          type: array
+          description: Lista plana de permisos PBAC del usuario.
+          items:
+            type: string
         fecha_creacion:
           type: string
           format: date-time
           readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Alias ISO 8601 devuelto por `ms-auth` en `/auth/login` y `/auth/me`.
+
+    UsuarioRegistro:
+      type: object
+      description: Datos requeridos para auto-registro de un usuario institucional (`@uct.cl`, rol inicial REPORTANTE).
+      required:
+        - rut_o_id
+        - nombre
+        - apellido
+        - email
+        - password
+      properties:
+        rut_o_id:
+          type: string
+          example: 20.123.456-7
+        nombre:
+          type: string
+          example: Camila
+        apellido:
+          type: string
+          example: Rojas
+        email:
+          type: string
+          format: email
+          description: Correo institucional terminado en `@uct.cl`.
+          example: crojas@uct.cl
+        password:
+          type: string
+          format: password
+          minLength: 6
+          writeOnly: true
+
+    RegistroUsuarioResponse:
+      type: object
+      required:
+        - message
+        - usuario
+      properties:
+        message:
+          type: string
+          example: Usuario registrado exitosamente
+        usuario:
+          type: object
+          required:
+            - id_usuario
+            - rut_o_id
+            - nombre
+            - apellido
+            - correo
+            - rol
+          properties:
+            id_usuario:
+              type: string
+              format: uuid
+            rut_o_id:
+              type: string
+            nombre:
+              type: string
+            apellido:
+              type: string
+            correo:
+              type: string
+              format: email
+            rol:
+              type: string
+              enum:
+                - REPORTANTE
+                - SUPERVISOR
+                - TECNICO
+                - ADMINISTRADOR
+
+    UsuarioListado:
+      type: object
+      description: Elemento de usuario devuelto por `GET /usuarios` (alineado 1:1 con `AuthService.listUsers`).
+      required:
+        - id_usuario
+        - rut_o_id
+        - nombre
+        - apellido
+        - correo
+        - rol
+        - fecha_creacion
+        - estado
+      properties:
+        id_usuario:
+          type: string
+          format: uuid
+        rut_o_id:
+          type: string
+        nombre:
+          type: string
+        apellido:
+          type: string
+        correo:
+          type: string
+          format: email
+        email:
+          type: string
+          format: email
+        rol:
+          type: string
+          enum:
+            - REPORTANTE
+            - SUPERVISOR
+            - TECNICO
+            - ADMINISTRADOR
+        rol_info:
+          $ref: '#/components/schemas/Rol'
+        fecha_creacion:
+          type: string
+          format: date-time
+        fecha_eliminacion:
+          type: string
+          format: date-time
+          nullable: true
+        estado:
+          type: string
+          enum:
+            - activo
+            - inactivo
+
+    UsuarioResumen:
+      type: object
+      description: Perfil minimo de usuario devuelto por `GET /usuarios/resumen`.
+      required:
+        - id_usuario
+        - nombre
+        - apellido
+      properties:
+        id_usuario:
+          type: string
+          format: uuid
+        nombre:
+          type: string
+        apellido:
+          type: string
+        rol:
+          type: string
+          nullable: true
+
+    ActualizarRolUsuario:
+      type: object
+      required:
+        - rol
+      properties:
+        rol:
+          type: string
+          enum:
+            - ADMINISTRADOR
+            - SUPERVISOR
+            - TECNICO
+            - REPORTANTE
+
+    UsuarioEliminadoResponse:
+      type: object
+      required:
+        - message
+        - id_usuario
+      properties:
+        message:
+          type: string
+          example: Usuario eliminado exitosamente
+        id_usuario:
+          type: string
+          format: uuid
+
+    NuevoActivo:
+      type: object
+      description: Datos para registrar un activo en `POST /activos` (acepta `codigoQr`/`codigo_qr` y `numeroSerie`/`numero_serie`).
+      required:
+        - nombre
+        - ubicacion
+      properties:
+        nombre:
+          type: string
+        codigoQr:
+          type: string
+        codigo_qr:
+          type: string
+        ubicacion:
+          type: string
+        categoria:
+          type: string
+          enum:
+            - AUDIOVISUAL
+            - COMPUTO
+            - REDES
+            - ELECTRICO
+            - MOBILIARIO
+            - OTRO
+          default: OTRO
+        estado:
+          type: string
+          enum:
+            - OPERATIVO
+            - EN_MANTENIMIENTO
+            - EN_REVISION
+            - DADO_DE_BAJA
+          default: OPERATIVO
+        modelo:
+          type: string
+          nullable: true
+        numeroSerie:
+          type: string
+          nullable: true
+        numero_serie:
+          type: string
+          nullable: true
+
+    ActualizarActivo:
+      type: object
+      description: Campos editables en `PATCH /activos/{id_activo}`.
+      properties:
+        nombre:
+          type: string
+        codigoQr:
+          type: string
+        codigo_qr:
+          type: string
+        ubicacion:
+          type: string
+        categoria:
+          type: string
+          enum:
+            - AUDIOVISUAL
+            - COMPUTO
+            - REDES
+            - ELECTRICO
+            - MOBILIARIO
+            - OTRO
+        estado:
+          type: string
+          enum:
+            - OPERATIVO
+            - EN_MANTENIMIENTO
+            - EN_REVISION
+            - DADO_DE_BAJA
+        modelo:
+          type: string
+          nullable: true
+        numeroSerie:
+          type: string
+          nullable: true
+        numero_serie:
+          type: string
+          nullable: true
+
+    ActivoMutacionResponse:
+      type: object
+      required:
+        - valido
+        - mensaje
+        - datos
+      properties:
+        valido:
+          type: boolean
+        mensaje:
+          type: string
+        datos:
+          $ref: '#/components/schemas/Activo'
+
+    EstadisticasActivosResponse:
+      type: object
+      required:
+        - valido
+        - mensaje
+        - datos
+      properties:
+        valido:
+          type: boolean
+        mensaje:
+          type: string
+        datos:
+          type: object
+          required:
+            - totalActivos
+            - porEstado
+            - porCategoria
+            - porUbicacion
+            - porcentajes
+            - resumen
+          properties:
+            totalActivos:
+              type: integer
+            porEstado:
+              type: object
+              properties:
+                operativos:
+                  type: integer
+                enMantenimiento:
+                  type: integer
+                enRevision:
+                  type: integer
+                dadosDeBaja:
+                  type: integer
+            porCategoria:
+              type: object
+              additionalProperties:
+                type: integer
+            porUbicacion:
+              type: object
+              additionalProperties:
+                type: integer
+            porcentajes:
+              type: object
+              properties:
+                tasaOperatividad:
+                  type: number
+                tasaMantenimiento:
+                  type: number
+                tasaRevision:
+                  type: number
+                tasaBaja:
+                  type: number
+            resumen:
+              type: object
+              properties:
+                disponibles:
+                  type: integer
+                noDisponibles:
+                  type: integer
 
     Activo:
       type: object
@@ -1993,6 +3396,118 @@ components:
         requiere_comentario:
           type: boolean
 
+    PrioridadIncidencia:
+      type: string
+      description: Nivel de prioridad de una incidencia (acuerdo TI-IV v1.3.0; insensible a mayusculas y tildes en entrada).
+      enum:
+        - baja
+        - media
+        - alta
+        - critica
+
+    ClasificarPrioridad:
+      type: object
+      description: Cuerpo para `PATCH /incidencias/{id_incidencia}/prioridad` y su alias `/clasificacion`.
+      required:
+        - prioridad
+      properties:
+        prioridad:
+          $ref: '#/components/schemas/PrioridadIncidencia'
+        comentario:
+          type: string
+          maxLength: 500
+          description: Comentario opcional registrado en `HISTORIAL_ESTADOS` al transicionar 1 -> 2 (Clasificada).
+
+    ResolverIncidencia:
+      type: object
+      description: Cuerpo para `PATCH /incidencias/{id_incidencia}/resolver` (transicion 5 En reparacion -> 6 Resuelta).
+      required:
+        - comentario
+      properties:
+        comentario:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Comentario de resolucion tecnica obligatorio registrado en `HISTORIAL_ESTADOS`.
+
+    ResumenIncidenciasResponse:
+      type: object
+      description: Metricas resumidas para tarjetas KPI del tablero devueltas por `GET /incidencias/resumen`.
+      properties:
+        total:
+          type: integer
+        pendientes:
+          type: integer
+        en_proceso:
+          type: integer
+        activas:
+          type: integer
+        reportadas:
+          type: integer
+        pendientes_revision:
+          type: integer
+        clasificadas:
+          type: integer
+        asignadas:
+          type: integer
+        criticas:
+          type: integer
+        resueltas:
+          type: integer
+        verificadas:
+          type: integer
+        cerradas:
+          type: integer
+        resueltas_totales:
+          type: integer
+        sin_asignar:
+          type: integer
+
+    PrioridadDinamicaItem:
+      type: object
+      description: Resultado del calculo de prioridad relativa dinamica de una incidencia (TAL-1).
+      properties:
+        valido:
+          type: boolean
+        id_incidencia:
+          type: string
+          format: uuid
+        titulo:
+          type: string
+        id_activo:
+          type: string
+          format: uuid
+        fecha_creacion:
+          type: string
+          format: date-time
+        prioridad_base:
+          $ref: '#/components/schemas/PrioridadIncidencia'
+        prioridad_relativa:
+          $ref: '#/components/schemas/PrioridadIncidencia'
+        escalada:
+          type: boolean
+        suspendida:
+          type: boolean
+        horas_transcurridas:
+          type: number
+
+    ReportePrioridadesDinamicasResponse:
+      type: object
+      description: Reporte paginado de prioridades dinamicas devuelto por `GET /incidencias/prioridades-dinamicas`.
+      properties:
+        total:
+          type: integer
+        escaladas:
+          type: integer
+        pagina:
+          type: integer
+        limite:
+          type: integer
+        datos:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrioridadDinamicaItem'
+
     Incidencia:
       type: object
       description: |
@@ -2025,12 +3540,10 @@ components:
         descripcion:
           type: string
         prioridad:
-          type: string
-          enum:
-            - baja
-            - media
-            - alta
-            - critica
+          nullable: true
+          description: Prioridad asignada por un Supervisor (`incidencias:clasificar_prioridad`). Es `null` (Sin clasificar) mientras no haya sido clasificada.
+          allOf:
+            - $ref: '#/components/schemas/PrioridadIncidencia'
         id_tecnico_asignado:
           type: string
           format: uuid
@@ -2049,7 +3562,7 @@ components:
 
     NuevaIncidencia:
       type: object
-      description: Datos requeridos para registrar una incidencia.
+      description: Datos requeridos para registrar una incidencia (`titulo` max 100 conforme a Prisma VARCHAR(100) y DTO).
       required:
         - id_activo
         - titulo
@@ -2065,14 +3578,12 @@ components:
         descripcion:
           type: string
           minLength: 1
+          maxLength: 1000
         prioridad:
-          type: string
-          enum:
-            - baja
-            - media
-            - alta
-            - critica
-          default: media
+          nullable: true
+          description: Prioridad asignada por un Supervisor (`incidencias:clasificar_prioridad`). Es `null` (Sin clasificar) mientras no haya sido clasificada.
+          allOf:
+            - $ref: '#/components/schemas/PrioridadIncidencia'
 
     CambioEstado:
       type: object
@@ -2085,17 +3596,22 @@ components:
         comentario:
           type: string
           maxLength: 500
-          description: Comentario opcional en cualquier transicion y obligatorio cuando requiere_comentario es true (1->8, 5->6, 6->5).
+          description: Comentario opcional en cualquier transicion y obligatorio cuando requiere_comentario es true (1->8, 5->6, 6->5, RF6).
+        motivo_rechazo:
+          type: string
+          maxLength: 500
+          description: Alias retrocompatible de `comentario` aceptado por `ActualizarEstadoDto`.
 
     HistorialEstado:
       type: object
-      description: Cambio de estado de una incidencia (tabla HISTORIAL_ESTADOS).
+      description: Cambio de estado de una incidencia (tabla HISTORIAL_ESTADOS, incluyendo comentario RF6).
       required:
         - id_historial
         - id_incidencia
         - estado
         - id_usuario_cambio
         - usuario_cambio
+        - comentario
         - fecha_creacion
       properties:
         id_historial:
@@ -2119,9 +3635,15 @@ components:
               type: string
             apellido:
               type: string
+        nombre_usuario:
+          type: string
+          nullable: true
+          description: Nombre completo resuelto del usuario que realizo el cambio (opcional).
         comentario:
           type: string
           nullable: true
+          maxLength: 500
+          description: Comentario asociado al cambio de estado persistido en `HISTORIAL_ESTADOS.comentario` (RF6).
         fecha_creacion:
           type: string
           format: date-time
@@ -2154,6 +3676,37 @@ components:
           format: date-time
           readOnly: true
 
+    OrdenesTrabajoPaginadas:
+      type: object
+      required:
+        - total
+        - totalItems
+        - currentPage
+        - limit
+        - totalPages
+        - data
+      properties:
+        total:
+          type: integer
+        totalItems:
+          type: integer
+        page:
+          type: integer
+        currentPage:
+          type: integer
+        limit:
+          type: integer
+        totalPages:
+          type: integer
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrdenTrabajo'
+        datos:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrdenTrabajo'
+
     NuevaOrdenTrabajo:
       type: object
       required:
@@ -2166,6 +3719,18 @@ components:
         id_tecnico:
           type: string
           format: uuid
+        diagnostico_tecnico:
+          type: string
+          maxLength: 1000
+          description: Opcional; utilizado en `POST /ordenes-trabajo/diagnostico`.
+        instrucciones:
+          type: string
+          maxLength: 2000
+          description: Instrucciones operativas opcionales adjuntas al asignar.
+        comentario:
+          type: string
+          maxLength: 500
+          description: Comentario opcional de trazabilidad registrado en `HISTORIAL_ESTADOS` al asignar o reasignar (RF6).
 
     NuevoDiagnostico:
       type: object
@@ -2175,6 +3740,11 @@ components:
         diagnostico_tecnico:
           type: string
           minLength: 1
+          maxLength: 1000
+        fecha_referencia:
+          type: string
+          format: date-time
+          description: Timestamp ISO 8601 opcional para validacion de concurrencia optimista (TAL-193; devuelve 409 si esta desactualizado).
 
     TipoEvidencia:
       type: object
@@ -2266,7 +3836,11 @@ components:
           description: Tipo de accion a ejecutar.
         payload:
           type: object
-          description: Payload de la accion. Su estructura depende del tipo.
+          description: |
+            Payload de la accion. Su estructura depende del tipo:
+            - `crear_incidencia`: `{ id_activo, titulo, descripcion, prioridad? }`.
+            - `subir_evidencia`: `{ id_incidencia, id_tipo_evidencia, url_evidencia | url_cloudinary }`.
+            - `actualizar_estado`: `{ id_incidencia, id_estado, comentario? }` (`comentario` max 500 caracteres, obligatorio en transiciones con `requiere_comentario: true`).
         timestamp_local:
           type: string
           format: date-time
@@ -2395,14 +3969,18 @@ components:
                 format: float
         conteoPorEstado:
           type: object
-          description: Conteo global de incidencias agrupadas por su estado actual en HISTORIAL_ESTADOS.
+          description: Conteo global de incidencias agrupadas por su estado actual en HISTORIAL_ESTADOS (ciclo de 8 estados).
           additionalProperties:
             type: integer
           example:
-            Reportada: 5
+            Pendiente de revision: 3
+            Clasificada: 2
             Asignada: 2
-            Resuelta: 8
-            Cerrada: 3
+            En diagnostico: 1
+            En reparacion: 1
+            Resuelta: 5
+            Verificada: 2
+            Cerrada: 4
         conteoPorPrioridad:
           type: object
           description: Conteo global de incidencias agrupadas por prioridad.
@@ -2593,3 +4171,106 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/SaludMicroservicio'
+
+    NuevaNotificacion:
+      type: object
+      description: Payload para `POST /notificaciones` (`CreateNotificacionDto` en `ms-notificaciones`).
+      required:
+        - email
+        - asunto
+        - cuerpoMensaje
+      properties:
+        email:
+          type: string
+          format: email
+          example: supervisor@uct.cl
+        asunto:
+          type: string
+          minLength: 1
+          example: Nueva incidencia critica registrada
+        cuerpoMensaje:
+          type: string
+          minLength: 1
+          example: Se ha registrado una incidencia critica en el proyector de Sala C101.
+
+    NotificacionResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: enviada
+        messageId:
+          type: string
+          nullable: true
+        error:
+          type: string
+          nullable: true
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - uptime
+        - timestamp
+      properties:
+        status:
+          type: string
+          example: UP
+        uptime:
+          type: number
+          format: float
+        timestamp:
+          type: string
+          format: date-time
+
+    KillSwitchStatus:
+      type: object
+      required:
+        - activo
+      properties:
+        activo:
+          type: boolean
+        motivo:
+          type: string
+          nullable: true
+        servicios_afectados:
+          type: array
+          items:
+            type: string
+        fecha_activacion:
+          type: string
+          format: date-time
+          nullable: true
+
+    KillSwitchUpdateRequest:
+      type: object
+      required:
+        - activo
+      properties:
+        activo:
+          type: boolean
+        motivo:
+          type: string
+          example: Mantenimiento programado de base de datos
+        servicios_afectados:
+          type: array
+          items:
+            type: string
+          example:
+            - ALL
+
+    KillSwitchUpdateResponse:
+      type: object
+      required:
+        - statusCode
+        - message
+        - status
+      properties:
+        statusCode:
+          type: integer
+          example: 200
+        message:
+          type: string
+          example: Estado del Kill Switch actualizado exitosamente
+        status:
+          $ref: '#/components/schemas/KillSwitchStatus'

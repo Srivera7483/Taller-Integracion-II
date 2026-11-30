@@ -82,7 +82,7 @@ describe('AuthController', () => {
     it('debe enviar el refresh token de la cookie al servicio', async () => {
       vi.spyOn(authServiceMock, 'refresh').mockResolvedValue({
         accessToken: 'new-access-token',
-      });
+      } as Awaited<ReturnType<AuthService['refresh']>>);
 
       const result = await authController.refresh(
         'other=value; refresh_token=valid-refresh-token',
@@ -96,7 +96,7 @@ describe('AuthController', () => {
     it('debe renovar el token si se proporciona refreshToken en el body (fallback)', async () => {
       vi.spyOn(authServiceMock, 'refresh').mockResolvedValue({
         accessToken: 'new-token-from-body',
-      });
+      } as Awaited<ReturnType<AuthService['refresh']>>);
 
       const result = await authController.refresh(
         undefined,

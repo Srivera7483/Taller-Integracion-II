@@ -56,6 +56,7 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
       ],
       {
         sub: 'tec-1',
+        rol: 'TECNICO',
         permissions: ['incidencias:resolver'],
       },
     );
@@ -68,6 +69,10 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
   });
 
   it('aplica la actualizacion offline (200 OK) si timestamp_local es posterior al ultimo historial del servidor', async () => {
+    txMock.ordenTrabajo.findFirst.mockResolvedValue({
+      id_orden: 'ot-1',
+      id_tecnico: 'tec-1',
+    });
     txMock.historialEstados.findFirst.mockResolvedValue({
       id_estado: 5,
       fecha_creacion: new Date('2026-11-25T14:00:00.000Z'),
@@ -89,6 +94,7 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
       ],
       {
         sub: 'tec-1',
+        rol: 'TECNICO',
         permissions: ['incidencias:resolver'],
       },
     );
@@ -165,5 +171,189 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     expect(resultado.statusCode).toBe(200);
     expect(resultado.resumen).toEqual({ total: 1, exitosos: 1, errores: 0 });
     expect(resultado.detalle[0].recurso_id).toBe('ev-100');
+  });
+
+  it('preserva prioridades baja, alta y critica (incluso con tilde) y rechaza prioridades desconocidas en lote', async () => {
+    (incidenciasServiceMock.crear as jest.Mock).mockResolvedValue({
+      id_incidencia: 'inc-critica-8e',
+    });
+
+    const resultado = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-prio-critica',
+          tipo: 'crear_incidencia',
+          payload: {
+            id_activo: 'activo-real-1',
+            titulo: 'Falla critica en tablero',
+            descripcion: 'Corte total en edificio central',
+            prioridad: 'Crítica',
+          },
+          timestamp_local: '2026-11-25T15:00:00.000Z',
+        },
+        {
+          id_accion_local: 'acc-prio-invalida',
+          tipo: 'crear_incidencia',
+          payload: {
+            id_activo: 'activo-real-1',
+            titulo: 'Falla con prioridad invalida',
+            descripcion: 'No debe degradarse silenciosamente a media',
+            prioridad: 'urgente_extrema',
+          },
+          timestamp_local: '2026-11-25T15:01:00.000Z',
+        },
+      ],
+      {
+        sub: 'rep-1',
+        rol: 'SUPERVISOR',
+        email: 'rep@uct.cl',
+        permissions: ['incidencias:crear', 'incidencias:clasificar_prioridad'],
+      },
+      'Bearer jwt-sync-123',
+    );
+
+    expect(resultado.statusCode).toBe(207);
+    expect(resultado.resumen).toEqual({ total: 2, exitosos: 1, errores: 1 });
+    expect(incidenciasServiceMock.crear).toHaveBeenCalledTimes(1);
+    expect(incidenciasServiceMock.crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id_activo: 'activo-real-1',
+        prioridad: 'critica',
+      }),
+      'rep-1',
+      'rep@uct.cl',
+      'Bearer jwt-sync-123',
+      ['incidencias:crear', 'incidencias:clasificar_prioridad'],
+    );
+    expect(resultado.detalle[1].estado).toBe('ERROR');
+    expect(resultado.detalle[1].motivo).toContain('prioridad debe ser una de');
+  });
+
+  it('valida longitud maxima (500) y sanitiza XSS en comentario al ejecutar actualizar_estado', async () => {
+    const historialCreateSpy = jest.fn().mockResolvedValue({ id_historial: 'hist-xss' });
+    (prismaMock.$transaction as unknown as jest.Mock).mockImplementation(async (callback: any) =>
+      callback({
+        incidencias: {
+          findUnique: jest.fn().mockResolvedValue({ id_incidencia: 'inc-com-1' }),
+        },
+        estadoIncidencia: {
+          findUnique: jest.fn().mockResolvedValue({ id_estado: 6, nombre_estado: 'Resuelta' }),
+        },
+        historialEstados: {
+          findFirst: jest.fn().mockResolvedValue({
+            id_historial: 'hist-prev',
+            id_estado: 5,
+            fecha_creacion: new Date('2026-11-25T10:00:00.000Z'),
+            estado: { id_estado: 5, nombre_estado: 'En reparación' },
+          }),
+          create: historialCreateSpy,
+        },
+      }),
+    );
+
+    const resultado = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-com-largo',
+          tipo: 'actualizar_estado',
+          payload: {
+            id_incidencia: 'inc-com-1',
+            id_estado: 6,
+            comentario: 'x'.repeat(501),
+          },
+          timestamp_local: '2026-11-25T12:00:00.000Z',
+        },
+        {
+          id_accion_local: 'acc-com-valido',
+          tipo: 'actualizar_estado',
+          payload: {
+            id_incidencia: 'inc-com-1',
+            id_estado: 6,
+            comentario: '  <script>alert(1)</script>Falla reparada en terreno  ',
+          },
+          timestamp_local: '2026-11-25T12:05:00.000Z',
+        },
+      ],
+      {
+        sub: 'tec-1',
+        rol: 'TECNICO',
+        permissions: ['incidencias:resolver'],
+      },
+    );
+
+    expect(resultado.statusCode).toBe(207);
+    expect(resultado.resumen).toEqual({ total: 2, exitosos: 1, errores: 1 });
+    expect(resultado.detalle[0].estado).toBe('ERROR');
+    expect(resultado.detalle[0].motivo).toContain('500 caracteres');
+    expect(resultado.detalle[1].estado).toBe('OK');
+    expect(historialCreateSpy).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        id_incidencia: 'inc-com-1',
+        id_estado: 6,
+        id_usuario_cambio: 'tec-1',
+        comentario: expect.not.stringContaining('<script>'),
+      }),
+    });
+  });
+
+  it('aplica PBAC estricto por transicion y ownership tecnico en actualizar_estado offline (SUPERVISOR vs TECNICO)', async () => {
+    const historialCreateSpy = jest.fn().mockResolvedValue({ id_historial: 'hist-sup' });
+    (prismaMock.$transaction as unknown as jest.Mock).mockImplementation(async (callback: any) =>
+      callback({
+        incidencias: {
+          findUnique: jest.fn().mockResolvedValue({ id_incidencia: 'inc-pbac-1', id_reportante: 'rep-1' }),
+        },
+        estadoIncidencia: {
+          findUnique: jest.fn().mockImplementation(async ({ where }: any) => ({
+            id_estado: where.id_estado,
+            nombre_estado: where.id_estado === 7 ? 'Verificada' : 'Resuelta',
+          })),
+        },
+        ordenTrabajo: {
+          findFirst: jest.fn().mockResolvedValue({ id_orden: 'ot-1', id_tecnico: 'tec-titular' }),
+        },
+        historialEstados: {
+          findFirst: jest.fn().mockResolvedValue({
+            id_historial: 'hist-6',
+            id_estado: 6,
+            fecha_creacion: new Date('2026-11-25T10:00:00.000Z'),
+            estado: { id_estado: 6, nombre_estado: 'Resuelta' },
+          }),
+          create: historialCreateSpy,
+        },
+      }),
+    );
+
+    // 1. TECNICO intentando transicion exclusiva de SUPERVISOR (6 -> 7) -> ERROR
+    const resTecnico = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-tec-prohibida',
+          tipo: 'actualizar_estado',
+          payload: { id_incidencia: 'inc-pbac-1', id_estado: 7 },
+          timestamp_local: '2026-11-25T12:00:00.000Z',
+        },
+      ],
+      { sub: 'tec-titular', rol: 'TECNICO', permissions: ['incidencias:resolver'] },
+    );
+    expect(resTecnico.statusCode).toBe(207);
+    expect(resTecnico.detalle[0].estado).toBe('ERROR');
+    expect(resTecnico.detalle[0].motivo).toContain('Acceso denegado');
+
+    // 2. SUPERVISOR con permiso incidencias:verificar ejecutando 6 -> 7 -> OK
+    const resSupervisor = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-sup-ok',
+          tipo: 'actualizar_estado',
+          payload: { id_incidencia: 'inc-pbac-1', id_estado: 7 },
+          timestamp_local: '2026-11-25T12:05:00.000Z',
+        },
+      ],
+      { sub: 'sup-1', rol: 'SUPERVISOR', permissions: ['incidencias:verificar'] },
+    );
+    expect(resSupervisor.statusCode).toBe(200);
+    expect(resSupervisor.detalle[0].estado).toBe('OK');
+    expect(historialCreateSpy).toHaveBeenCalledTimes(1);
   });
 });

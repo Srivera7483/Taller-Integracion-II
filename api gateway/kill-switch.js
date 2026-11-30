@@ -5,6 +5,37 @@
  * ante emergencias o mantenimientos críticos, manteniendo las operaciones de lectura seguras (GET, HEAD, OPTIONS).
  */
 
+const crypto = require('node:crypto');
+
+const PERMISOS_KILL_SWITCH_PBAC = new Set(['usuarios:gestionar']);
+
+const verifySignedJwtHs256 = (token, secret) => {
+    if (!token || !secret) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+
+    const [headerB64, payloadB64, signatureB64] = parts;
+    const expectedSig = crypto
+        .createHmac('sha256', secret)
+        .update(`${headerB64}.${payloadB64}`)
+        .digest('base64url');
+
+    const sigBuf = Buffer.from(signatureB64);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+        return null;
+    }
+
+    const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (typeof decoded.exp === 'number' && decoded.exp <= Math.floor(Date.now() / 1000)) {
+        return null;
+    }
+    if (decoded.tokenUse === 'refresh') {
+        return null;
+    }
+    return decoded;
+};
+
 class KillSwitchManager {
     constructor(options = {}) {
         const envEnabled =
@@ -32,6 +63,10 @@ class KillSwitchManager {
         const configuredAdminKey = String(options.adminApiKey ?? process.env.ADMIN_API_KEY ?? '').trim();
         this.adminApiKey =
             configuredAdminKey || (process.env.NODE_ENV === 'production' ? '' : 'admin-killswitch-secret');
+        this.jwtSecret =
+            options.jwtSecret ||
+            process.env.JWT_SECRET ||
+            (process.env.NODE_ENV === 'production' ? '' : 'super_secret_key_change_me');
     }
 
     getStatus() {
@@ -135,30 +170,39 @@ class KillSwitchManager {
             return { authorized: true, user: { role: 'ADMINISTRADOR', authMethod: 'api-key' } };
         }
 
-        // 2. Token JWT en Authorization: Bearer <token>
+        // 2. Token JWT verificado criptográficamente (HS256 + expiración + PBAC)
         const authHeader = request.headers.authorization;
         if (authHeader && typeof authHeader === 'string') {
             const parts = authHeader.split(' ');
             if (parts.length === 2 && parts[0].toLowerCase() === 'bearer') {
                 const token = parts[1];
                 try {
-                    const payloadBase64 = token.split('.')[1];
-                    if (payloadBase64) {
-                        const decoded = JSON.parse(Buffer.from(payloadBase64, 'base64url').toString('utf8'));
-                        const role = (decoded.rol || decoded.role || '').toUpperCase();
-                        if (role === 'ADMINISTRADOR') {
-                            return { authorized: true, user: decoded };
+                    const decoded = verifySignedJwtHs256(token, this.jwtSecret);
+                    if (decoded) {
+                        const hasExplicitPermissions = Array.isArray(decoded.permissions);
+                        if (hasExplicitPermissions) {
+                            const hasAdminPerm = decoded.permissions.some((perm) =>
+                                PERMISOS_KILL_SWITCH_PBAC.has(perm),
+                            );
+                            if (hasAdminPerm) {
+                                return { authorized: true, user: decoded };
+                            }
+                        } else {
+                            const role = String(decoded.rol || decoded.role || '').trim().toUpperCase();
+                            if (role === 'ADMINISTRADOR') {
+                                return { authorized: true, user: decoded };
+                            }
                         }
                     }
                 } catch {
-                    // Token malformado
+                    // Token malformado o firma inválida
                 }
             }
         }
 
         return {
             authorized: false,
-            error: 'Se requiere rol ADMINISTRADOR o credencial administrativa válida para modificar el Kill Switch.',
+            error: 'Se requiere permiso administrativo PBAC (usuarios:gestionar) con JWT firmado válido o credencial de emergencia para modificar el Kill Switch.',
         };
     }
 }

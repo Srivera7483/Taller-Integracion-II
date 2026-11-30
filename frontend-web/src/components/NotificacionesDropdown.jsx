@@ -9,7 +9,7 @@ import {
   FiArrowRight,
 } from 'react-icons/fi';
 import { useWebSocket } from '../hooks/useWebSocket';
-import { getUsuarioActual } from '../services/authService';
+import { getUsuarioActual, hasPermission } from '../services/authService';
 import api from '../services/api';
 import {
   NOTIFICACIONES_INICIALES,
@@ -321,9 +321,12 @@ const NotificacionesDropdown = ({
     [dispararRebote],
   );
 
-  // Complementar salas WebSocket con 'coordinadores' según el rol del usuario autenticado (TAL-186)
-  const rolActual = obtenerRolUsuarioActual(usuarioActual);
-  const esCoordinador = ['COORDINADOR', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolActual);
+  // Complementar salas WebSocket con 'coordinadores' mediante permisos PBAC (TAL-186 / TAL-222)
+  const esCoordinador = hasPermission([
+    'ordenes:asignar',
+    'incidencias:clasificar_prioridad',
+    'usuarios:gestionar',
+  ]);
 
   const salasComplementadas = useMemo(() => {
     const conjunto = new Set(Array.isArray(wsSalas) ? wsSalas : ['incidencias']);

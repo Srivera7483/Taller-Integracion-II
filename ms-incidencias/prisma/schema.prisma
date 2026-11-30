@@ -26,10 +26,10 @@ model Incidencias {
   id_incidencia  String             @id @default(uuid()) @db.Uuid
   id_activo      String             @db.Uuid
   id_reportante  String             @db.Uuid
-  titulo         String             @db.VarChar(100)
-  descripcion    String             @db.Text
-  prioridad      PrioridadIncidencia @default(media)
-  fecha_creacion DateTime           @default(now()) @db.Timestamp()
+  titulo         String               @db.VarChar(100)
+  descripcion    String               @db.Text
+  prioridad      PrioridadIncidencia?
+  fecha_creacion DateTime             @default(now()) @db.Timestamp()
 
   historial_estados HistorialEstados[]
   ordenes_trabajo   OrdenTrabajo[]

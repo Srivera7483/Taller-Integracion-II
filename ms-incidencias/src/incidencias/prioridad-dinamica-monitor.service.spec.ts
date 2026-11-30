@@ -16,7 +16,9 @@ describe('PrioridadDinamicaMonitorService (TAL-222)', () => {
       },
     };
     rabbitmqMock = {
-      emitirCambioPrioridadDinamica: jest.fn<any>().mockResolvedValue(true),
+      emitirCambioPrioridadDinamica: jest
+        .fn<(...args: any[]) => Promise<boolean>>()
+        .mockResolvedValue(true),
     };
     monitor = new PrioridadDinamicaMonitorService(
       prismaMock,

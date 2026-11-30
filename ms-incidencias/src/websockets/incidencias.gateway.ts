@@ -41,7 +41,7 @@ export interface NuevaIncidenciaPayload {
   id?: string;
   titulo: string;
   descripcion?: string;
-  prioridad?: string;
+  prioridad?: string | null;
   id_activo?: string;
   id_reportante?: string;
   estado?:
@@ -81,8 +81,8 @@ const resolveWsCorsOrigins = (): string[] => {
   if (!raw) return DEFAULT_WS_CORS_ORIGINS;
   const parsed = raw
     .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter((o) => Boolean(o) && !(process.env.NODE_ENV === 'production' && o === '*'));
   return parsed.length > 0 ? parsed : DEFAULT_WS_CORS_ORIGINS;
 };
 

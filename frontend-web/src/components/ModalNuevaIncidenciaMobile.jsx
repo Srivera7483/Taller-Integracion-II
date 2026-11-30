@@ -19,7 +19,7 @@ import {
 } from 'react-icons/fi';
 import { useToast } from '../context/ToastContext';
 import { createIncidencia } from '../services/incidenciasService';
-import { getUsuarioActual } from '../services/authService';
+import { hasPermission } from '../services/authService';
 import api from '../services/api';
 import { isKillSwitchError } from '../services/killSwitchService';
 import { useDraftState, clearDrafts } from '../hooks/useDraftState';
@@ -38,22 +38,25 @@ const CATEGORIAS_RAPIDAS = [
   { id: 'otro', nombre: 'Otro', icon: FiHelpCircle, desc: 'Otra anomalía' },
 ];
 
+const PRIORIDADES_RAPIDAS = [
+  { id: 'baja', nombre: 'Baja' },
+  { id: 'media', nombre: 'Media' },
+  { id: 'alta', nombre: 'Alta' },
+  { id: 'critica', nombre: 'Crítica' },
+];
+
 const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const fileInputRef = useRef(null);
-  const usuarioSesion = getUsuarioActual();
-  const esRolTecnico =
-    String(usuarioSesion?.rol || usuarioSesion?.role || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim()
-      .toUpperCase() === 'TECNICO';
+  const puedeSubirEvidencia = hasPermission('evidencias:subir');
+  const puedeClasificarPrioridad = hasPermission('incidencias:clasificar_prioridad');
 
   // Estados del formulario simplificado (TAL-188: borradores locales)
   const [titulo, setTitulo] = useDraftState('incidencia-mobile', 'titulo', '');
   const [idActivo, setIdActivo] = useDraftState('incidencia-mobile', 'idActivo', '');
   const [categoria, setCategoria] = useDraftState('incidencia-mobile', 'categoria', '');
+  const [prioridad, setPrioridad] = useDraftState('incidencia-mobile', 'prioridad', '');
   const [descripcion, setDescripcion] = useDraftState('incidencia-mobile', 'descripcion', '');
   const [ubicacion, setUbicacion] = useDraftState('incidencia-mobile', 'ubicacion', '');
 
@@ -148,6 +151,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
     if (campo === 'titulo') setTitulo(valor);
     if (campo === 'idActivo') setIdActivo(valor);
     if (campo === 'categoria') setCategoria(valor);
+    if (campo === 'prioridad') setPrioridad(valor);
     if (campo === 'descripcion') setDescripcion(valor);
     if (campo === 'ubicacion') setUbicacion(valor);
 
@@ -292,6 +296,7 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
       titulo: titulo.trim(),
       id_activo: resolvedActivoId,
       descripcion: descripcionCompleta,
+      ...(puedeClasificarPrioridad && prioridad ? { prioridad } : {}),
     };
 
     let idGenerado = null;
@@ -319,9 +324,9 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
       return;
     }
 
-    // Subir evidencias adjuntas reales (máx. 5) solo si el usuario no es técnico
+    // Subir evidencias adjuntas reales (máx. 5) según permiso PBAC evidencias:subir
     let fallosSubida = 0;
-    if (!esRolTecnico && idGenerado && evidenciasAdjuntas.length > 0) {
+    if (puedeSubirEvidencia && idGenerado && evidenciasAdjuntas.length > 0) {
       for (const item of evidenciasAdjuntas.slice(0, MAX_EVIDENCIAS)) {
         if (!item.file || item.file.size > MAX_FILE_SIZE_BYTES) continue;
         try {
@@ -534,6 +539,46 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
             )}
           </div>
 
+          {/* Campo: Prioridad con Chips Táctiles (solo visible con permiso incidencias:clasificar_prioridad) */}
+          {puedeClasificarPrioridad ? (
+            <div>
+              <span className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                Prioridad <span className="text-gray-600 text-[10px] lowercase">(opcional — supervisión)</span>
+              </span>
+              <div role="group" aria-label="Prioridad de la incidencia" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {PRIORIDADES_RAPIDAS.map((prio) => {
+                  const seleccionado = prioridad === prio.id;
+                  return (
+                    <button
+                      key={prio.id}
+                      type="button"
+                      aria-pressed={seleccionado}
+                      disabled={isSubmitting}
+                      onClick={() => handleFieldChange('prioridad', seleccionado ? '' : prio.id)}
+                      className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        seleccionado
+                          ? 'bg-primary-50 border-primary text-primary font-bold shadow-xs ring-1 ring-primary'
+                          : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                      }`}
+                    >
+                      <span>{prio.nombre}</span>
+                      {seleccionado && <FiCheck className="w-3.5 h-3.5 text-primary" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+              {!prioridad && (
+                <p className="mt-1 text-[11px] text-gray-600">
+                  Sin selección: ingresará como <strong>Sin clasificar</strong>.
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+              <strong>Prioridad:</strong> Sin clasificar (será definida por un Supervisor).
+            </p>
+          )}
+
           {/* Campo: Descripción */}
           <div>
             <div className="flex justify-between items-center mb-1.5">
@@ -590,16 +635,16 @@ const ModalNuevaIncidenciaMobile = ({ isOpen, onClose }) => {
               <span className="block text-xs font-bold text-gray-700 uppercase tracking-wider">
                 Evidencias Fotográficas <span className="text-gray-600 text-[10px] lowercase">(máx. {MAX_EVIDENCIAS}, 5MB c/u)</span>
               </span>
-              {!esRolTecnico && (
+              {puedeSubirEvidencia && (
                 <span className="text-[11px] font-semibold text-gray-600 font-mono">
                   {evidenciasAdjuntas.length}/{MAX_EVIDENCIAS}
                 </span>
               )}
             </div>
 
-            {esRolTecnico ? (
+            {!puedeSubirEvidencia ? (
               <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                Como técnico, solo puedes añadir evidencias a incidencias que estén asignadas a tu usuario.
+                Tu cuenta no cuenta con el permiso <code>evidencias:subir</code> para adjuntar fotografías.
               </p>
             ) : (
               <>

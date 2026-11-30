@@ -314,11 +314,33 @@ export class OrdenesTrabajoService {
 
       // 3. Registrar trazabilidad de asignación / reasignación en HISTORIAL_ESTADOS
       if (idEstadoDestino) {
+        let comentarioHistorial: string | null = null;
+        if (dto.comentario !== undefined && dto.comentario !== null) {
+          if (typeof dto.comentario !== 'string') {
+            throw new BadRequestException('El comentario debe ser una cadena de texto');
+          }
+          const comentarioSanitizado = sanitizeStringXss(dto.comentario).trim();
+          if (!comentarioSanitizado) {
+            throw new BadRequestException(
+              'El comentario no puede contener únicamente espacios en blanco',
+            );
+          }
+          if (comentarioSanitizado.length > 500) {
+            throw new BadRequestException(
+              'El comentario no puede exceder 500 caracteres',
+            );
+          }
+          comentarioHistorial = comentarioSanitizado;
+        }
+
         await transaction.historialEstados.create({
           data: {
             id_incidencia: dto.id_incidencia,
             id_estado: idEstadoDestino,
             id_usuario_cambio: usuarioCambioId,
+            ...(comentarioHistorial !== null
+              ? { comentario: comentarioHistorial }
+              : {}),
           },
         });
       }
@@ -532,7 +554,14 @@ export class OrdenesTrabajoService {
       include: {
         incidencia: {
           include: {
-            evidencias: true,
+            evidencias: {
+              include: {
+                tipo_evidencia: {
+                  select: { id_tipo_evidencia: true, nombre_tipo: true },
+                },
+              },
+              orderBy: [{ fecha_creacion: 'asc' }, { id_evidencia: 'asc' }],
+            },
             historial_estados: {
               orderBy: [{ fecha_creacion: 'desc' }, { id_historial: 'desc' }],
               take: 1,
@@ -547,6 +576,24 @@ export class OrdenesTrabajoService {
 
     if (!orden) {
       throw new NotFoundException('Orden de trabajo no encontrada');
+    }
+
+    if (orden.incidencia && Array.isArray(orden.incidencia.evidencias)) {
+      return {
+        ...orden,
+        incidencia: {
+          ...orden.incidencia,
+          evidencias: orden.incidencia.evidencias.map((ev: any) => ({
+            id_evidencia: ev.id_evidencia,
+            id_incidencia: ev.id_incidencia,
+            id_tipo_evidencia: ev.id_tipo_evidencia,
+            tipo: ev.tipo_evidencia ?? null,
+            url_evidencia: ev.url_cloudinary,
+            url_cloudinary: ev.url_cloudinary,
+            fecha_creacion: ev.fecha_creacion,
+          })),
+        },
+      };
     }
 
     return orden;
@@ -591,9 +638,7 @@ export class OrdenesTrabajoService {
       );
     }
 
-    const rolUpper = (rolUsuario || '').toUpperCase();
-    const esSupervisorOAdmin = ['SUPERVISOR', 'ADMINISTRADOR'].includes(rolUpper);
-    if (!esSupervisorOAdmin && orden.id_tecnico !== idTecnicoPeticion) {
+    if (orden.id_tecnico !== idTecnicoPeticion) {
       throw new ForbiddenException(
         'Acceso denegado: Solo el técnico actualmente asignado puede registrar el diagnóstico o resolución.',
       );
@@ -698,11 +743,7 @@ export class OrdenesTrabajoService {
       throw new BadRequestException('El diagnóstico es obligatorio');
     }
 
-    const rolNorm = (rolUsuario || '').toUpperCase();
-    const esSupervisorOAdmin = ['SUPERVISOR', 'ADMINISTRADOR'].includes(rolNorm);
-    const idTecnico = esSupervisorOAdmin
-      ? dto.id_tecnico || idUsuario
-      : idUsuario;
+    const idTecnico = idUsuario;
 
     if (!idTecnico) {
       throw new BadRequestException('El ID del técnico es obligatorio');
@@ -727,9 +768,9 @@ export class OrdenesTrabajoService {
       });
 
       if (ordenExistente) {
-        if (ordenExistente.id_tecnico !== idUsuario && !esSupervisorOAdmin) {
+        if (ordenExistente.id_tecnico !== idUsuario) {
           throw new ForbiddenException(
-            'Solo el técnico asignado, un supervisor o un administrador pueden modificar esta orden.',
+            'Acceso denegado: Solo el técnico asignado puede registrar o modificar el diagnóstico de esta orden.',
           );
         }
 
@@ -739,13 +780,9 @@ export class OrdenesTrabajoService {
         });
       }
 
-      return transaction.ordenTrabajo.create({
-        data: {
-          id_incidencia: dto.id_incidencia,
-          id_tecnico: idTecnico,
-          diagnostico_tecnico: diagnosticoSanitizado,
-        },
-      });
+      throw new ForbiddenException(
+        'Acceso denegado: La incidencia debe tener una orden de trabajo asignada al técnico para registrar diagnóstico.',
+      );
     });
   }
 }

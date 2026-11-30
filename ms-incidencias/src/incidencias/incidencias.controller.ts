@@ -17,6 +17,7 @@ import {
   UseGuards,
   UseInterceptors,
   UsePipes,
+  ForbiddenException,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -57,6 +58,7 @@ export class IncidenciasController {
   }
 
   @Get('resumen')
+  @RequirePermissions('incidencias:ver')
   obtenerResumenMetricas() {
     return this.incidenciasService.obtenerResumenMetricas();
   }
@@ -70,6 +72,7 @@ export class IncidenciasController {
   }
 
   @Get('prioridades-dinamicas')
+  @RequirePermissions('incidencias:ver')
   obtenerReportePrioridades(@Query() query: PrioridadDinamicaQueryDto) {
     return this.incidenciasService.obtenerReportePrioridades(query);
   }
@@ -103,12 +106,36 @@ export class IncidenciasController {
   ) {
     const idUsuario = usuario.sub || usuario.userId;
     if (!idUsuario) throw new UnauthorizedException('Usuario autenticado inválido');
+    const permisos = usuario.permissions;
+    // Un usuario sin `incidencias:clasificar_prioridad` no puede fijar una prioridad
+    // inicial explicita distinta de la neutra (se rechaza con 403). Cuando omite la
+    // prioridad (o envia la neutra), la incidencia queda "Sin clasificar" (null) hasta
+    // que un Supervisor la clasifique (ver IncidenciasService.crear).
+    if (
+      body.prioridad !== undefined &&
+      body.prioridad !== 'media' &&
+      !permisos?.includes('incidencias:clasificar_prioridad')
+    ) {
+      throw new ForbiddenException(
+        'No tienes permiso para establecer la prioridad inicial',
+      );
+    }
+    if (Array.isArray(permisos)) {
+      return this.incidenciasService.crear(
+        body,
+        idUsuario,
+        usuario.email,
+        authHeader,
+        permisos,
+      );
+    }
     return authHeader
       ? this.incidenciasService.crear(body, idUsuario, usuario.email, authHeader)
       : this.incidenciasService.crear(body, idUsuario, usuario.email);
   }
 
   @Get(':id_incidencia/prioridad-dinamica')
+  @RequirePermissions('incidencias:ver')
   obtenerPrioridadDinamica(
     @Param('id_incidencia', ParseUUIDPipe) id: string,
     @Query() query: PrioridadDinamicaQueryDto,
@@ -117,6 +144,7 @@ export class IncidenciasController {
   }
 
   @Get(':id_incidencia')
+  @RequirePermissions('incidencias:ver')
   obtener(
     @Param('id_incidencia', ParseUUIDPipe) id: string,
     @Headers('authorization') authHeader?: string,
@@ -221,6 +249,7 @@ export class IncidenciasController {
   }
 
   @Get(':id_incidencia/historial')
+  @RequirePermissions('incidencias:ver')
   listarHistorial(
     @Param('id_incidencia', ParseUUIDPipe) id: string,
     @Headers('authorization') authHeader?: string,
@@ -231,6 +260,7 @@ export class IncidenciasController {
   }
 
   @Get(':id_incidencia/evidencias')
+  @RequirePermissions('incidencias:ver')
   listarEvidencias(@Param('id_incidencia', ParseUUIDPipe) id: string) {
     return this.incidenciasService.listarEvidencias(id);
   }

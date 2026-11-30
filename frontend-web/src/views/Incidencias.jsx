@@ -154,15 +154,16 @@ const Incidencias = () => {
     if (limpio === 'critica' || limpio === 'alta' || limpio === 'media' || limpio === 'baja') {
       return limpio;
     }
-    return 'media';
+    return 'sin_clasificar';
   };
 
   const formatearEtiquetaPrioridad = (valor) => {
     const p = normalizarPrioridad(valor);
     if (p === 'critica') return 'CRÍTICA';
     if (p === 'alta') return 'ALTA';
+    if (p === 'media') return 'MEDIA';
     if (p === 'baja') return 'BAJA';
-    return 'MEDIA';
+    return 'SIN CLASIFICAR';
   };
 
   const cargarIncidenciasReales = useCallback(async ({ silent = false } = {}) => {
@@ -171,7 +172,7 @@ const Incidencias = () => {
         setLoading(true);
       }
       const params = { limite: 50 };
-      if (filtroPrioridad !== 'Todas') {
+      if (filtroPrioridad !== 'Todas' && filtroPrioridad !== 'sin_clasificar') {
         params.prioridad = filtroPrioridad;
       }
       if (filtroAlcance === 'Mis Asignadas' && idUsuarioActual) {
@@ -433,7 +434,8 @@ const Incidencias = () => {
     if (p === 'critica') return 'text-purple-800 bg-purple-100 border-purple-300';
     if (p === 'alta') return 'text-red-800 bg-red-50 border-red-200';
     if (p === 'media') return 'text-amber-800 bg-amber-50 border-amber-200';
-    return 'text-emerald-800 bg-emerald-50 border-emerald-200';
+    if (p === 'baja') return 'text-emerald-800 bg-emerald-50 border-emerald-200';
+    return 'text-slate-700 bg-slate-100 border-slate-200';
   };
 
   const abrirModalParaIncidencia = (inc) => {
@@ -655,6 +657,7 @@ const Incidencias = () => {
               className="text-xs font-semibold bg-white border border-gray-300 rounded-lg px-2.5 py-2 text-gray-700 focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none cursor-pointer"
             >
               <option value="Todas">Todas</option>
+              <option value="sin_clasificar">Sin clasificar</option>
               <option value="critica">Crítica</option>
               <option value="alta">Alta</option>
               <option value="media">Media</option>

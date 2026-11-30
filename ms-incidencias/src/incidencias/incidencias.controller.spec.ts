@@ -408,6 +408,12 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
       it('los controladores de incidencias, estadísticas y órdenes operan con @RequirePermissions / @RequireAnyPermission y sin @Roles', () => {
         const expectedIncidencias: Record<string, string[]> = {
           listar: ['incidencias:ver'],
+          obtenerResumenMetricas: ['incidencias:ver'],
+          obtenerReportePrioridades: ['incidencias:ver'],
+          obtenerPrioridadDinamica: ['incidencias:ver'],
+          obtener: ['incidencias:ver'],
+          listarHistorial: ['incidencias:ver'],
+          listarEvidencias: ['incidencias:ver'],
           obtenerEstadisticasTiempoResolucion: ['estadisticas:ver'],
           exportar: ['reportes:exportar'],
           crear: ['incidencias:crear'],
@@ -435,6 +441,7 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
         expect(Reflect.getMetadata(ROLES_KEY, statsHandler)).toBeUndefined();
 
         const expectedOrdenes: Record<string, string[]> = {
+          crearOrdenCanonica: ['ordenes:asignar'],
           asignarOrden: ['ordenes:asignar'],
           registrarDiagnostico: ['ordenes:diagnosticar'],
           listarMisOrdenes: ['ordenes:diagnosticar'],
@@ -448,6 +455,14 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
           expect(Reflect.getMetadata(PERMISSIONS_KEY, handler)).toEqual(expectedPerms);
           expect(Reflect.getMetadata(ROLES_KEY, handler)).toBeUndefined();
         }
+
+        const obtenerOrdenHandler = OrdenesTrabajoController.prototype.obtenerPorId;
+        expect(Reflect.getMetadata(ANY_PERMISSIONS_KEY, obtenerOrdenHandler)).toEqual([
+          'ordenes:asignar',
+          'ordenes:diagnosticar',
+          'incidencias:ver',
+        ]);
+        expect(Reflect.getMetadata(ROLES_KEY, obtenerOrdenHandler)).toBeUndefined();
       });
     });
   });

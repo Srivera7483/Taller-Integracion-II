@@ -2,9 +2,6 @@ import React, { useState, useEffect, useContext } from 'react';
 import {
   FiX,
   FiCheckCircle,
-  FiLayers,
-  FiPlus,
-  FiTrash2,
   FiShield,
   FiAlertTriangle,
   FiTool,
@@ -22,23 +19,10 @@ import { encolarAccionSincronizable } from '../services/sync/syncManager';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { ESTADOS_INCIDENCIA_ID } from '../constants/estadosIncidencia.js';
 
-const MATERIALES_FRECUENTES = [
-  'Cable UTP Cat 6 (mts)',
-  'Conectores RJ45 (pack)',
-  'Pasta Térmica',
-  'Patch Cord 2m',
-  'Disco SSD 500GB',
-  'Memoria RAM 8GB',
-  'Fusible 10A',
-  'Cinta Aislante 3M',
-  'Tornillería estándar',
-  'Limpiador de Contactos'
-];
-
 /**
  * Modal de Confirmación y Cierre de Mantenimiento Técnico.
- * Permite al técnico asignado registrar la resolución técnica y los materiales
- * utilizados, avanzando la incidencia al estado "Resuelta".
+ * Permite al técnico asignado registrar el diagnóstico/resolución técnica final,
+ * avanzando la incidencia al estado "Resuelta" conforme al MER de ORDENES_TRABAJO.
  */
 const ModalCierreMantenimiento = ({
   isOpen,
@@ -50,10 +34,6 @@ const ModalCierreMantenimiento = ({
   const { showToast } = useToast();
 
   const [resolucion, setResolucion] = useState('');
-  const [materialesUsados, setMaterialesUsados] = useState([]);
-  const [nuevoMaterialTexto, setNuevoMaterialTexto] = useState('');
-  const [cantidadMaterial, setCantidadMaterial] = useState(1);
-  const [sinMateriales, setSinMateriales] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorValidacion, setErrorValidacion] = useState(null);
@@ -72,10 +52,6 @@ const ModalCierreMantenimiento = ({
   useEffect(() => {
     if (isOpen && orden) {
       setResolucion(orden.resolucion || orden.diagnostico_tecnico || '');
-      setMaterialesUsados(orden.materialesUsados || []);
-      setNuevoMaterialTexto('');
-      setCantidadMaterial(1);
-      setSinMateriales(false);
       setIsSubmitting(false);
       setErrorValidacion(null);
     }
@@ -127,46 +103,6 @@ const ModalCierreMantenimiento = ({
   const resolucionValida = resolucion.trim().length >= 10;
   const isFormCompletarValido = resolucionValida;
   const isSubmitDisabled = isSubmitting || !isFormCompletarValido;
-
-  // Manejadores para Materiales
-  const agregarMaterialPreset = (nombre) => {
-    if (sinMateriales) setSinMateriales(false);
-    const yaExiste = materialesUsados.find((m) => m.nombre === nombre);
-    if (yaExiste) {
-      setMaterialesUsados((prev) =>
-        prev.map((m) =>
-          m.nombre === nombre ? { ...m, cantidad: m.cantidad + 1 } : m
-        )
-      );
-    } else {
-      setMaterialesUsados((prev) => [...prev, { nombre, cantidad: 1 }]);
-    }
-  };
-
-  const agregarMaterialCustom = (e) => {
-    if (e) e.preventDefault();
-    if (!nuevoMaterialTexto.trim()) return;
-    if (sinMateriales) setSinMateriales(false);
-
-    setMaterialesUsados((prev) => [
-      ...prev,
-      { nombre: nuevoMaterialTexto.trim(), cantidad: Math.max(1, Number(cantidadMaterial) || 1) }
-    ]);
-    setNuevoMaterialTexto('');
-    setCantidadMaterial(1);
-  };
-
-  const eliminarMaterial = (index) => {
-    setMaterialesUsados((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const toggleSinMateriales = () => {
-    setSinMateriales((prev) => {
-      const nuevo = !prev;
-      if (nuevo) setMaterialesUsados([]);
-      return nuevo;
-    });
-  };
 
   const extraerMensajeError = (error, fallbackMensaje) => {
     const raw = error?.response?.data?.message || error?.message || fallbackMensaje;
@@ -264,7 +200,6 @@ const ModalCierreMantenimiento = ({
             estado: 'Resuelta',
             id_estado: ESTADOS_INCIDENCIA_ID.RESUELTA,
             resolucion: comentarioResolucion,
-            materialesUsados: sinMateriales ? [] : materialesUsados,
             fechaCierre: new Date().toISOString(),
           });
         }
@@ -437,8 +372,8 @@ const ModalCierreMantenimiento = ({
                         {resolucion.trim().length} caracteres (mín. 10)
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500">
-                      Explica detalladamente la intervención, hallazgos, reparaciones o ajustes efectuados para solucionar la falla.
+                    <p className="text-xs text-gray-600">
+                      Detalla en este campo la intervención realizada, los repuestos o materiales utilizados y las pruebas efectuadas (se guarda íntegramente en el diagnóstico de la orden y en el historial de estados).
                     </p>
                     <textarea
                       id="input-resolucion"
@@ -449,123 +384,9 @@ const ModalCierreMantenimiento = ({
                         if (errorValidacion) setErrorValidacion(null);
                       }}
                       disabled={isSubmitting}
-                      placeholder="Ej: Se realizó el desmontaje y limpieza de los disipadores. Se reemplazó el cable de señal dañado y se realizaron pruebas de funcionamiento durante 45 minutos sin presentar fallas..."
+                      placeholder="Ej: Se realizó el desmontaje y limpieza de los disipadores. Se reemplazó 1 cable HDMI 2m y 1 fusible 5A; se realizaron pruebas de funcionamiento durante 45 minutos sin presentar fallas..."
                       className="w-full p-3.5 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary focus:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring outline-none text-sm text-gray-900 transition-all resize-y min-h-[110px]"
                     />
-                  </div>
-
-                  {/* SECCIÓN 2: MATERIALES USADOS */}
-                  <div className="space-y-3 pt-2 border-t border-gray-100">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                      <label className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                        <FiLayers className="w-4 h-4 text-emerald-600" />
-                        <span>Materiales e Insumos Usados</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer text-xs text-gray-600 select-none">
-                        <input
-                          type="checkbox"
-                          id="check-sin-materiales"
-                          checked={sinMateriales}
-                          onChange={toggleSinMateriales}
-                          disabled={isSubmitting}
-                          className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring border-gray-300 cursor-pointer"
-                        />
-                        <span>Solo mano de obra (sin materiales adicionales)</span>
-                      </label>
-                    </div>
-
-                    {!sinMateriales && (
-                      <div className="space-y-3 bg-gray-50/80 p-3.5 rounded-xl border border-gray-200">
-                        <div>
-                          <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider block mb-2">
-                            Insumos recurrentes (toca para añadir):
-                          </span>
-                          <div className="flex flex-wrap gap-1.5">
-                            {MATERIALES_FRECUENTES.map((mat) => (
-                              <button
-                                key={mat}
-                                type="button"
-                                onClick={() => agregarMaterialPreset(mat)}
-                                disabled={isSubmitting}
-                                className="px-2.5 py-1.5 rounded-lg text-xs bg-white border border-gray-300 text-gray-700 hover:border-emerald-500 hover:text-emerald-700 hover:bg-emerald-50 active:scale-95 transition-all shadow-2xs flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring"
-                              >
-                                <FiPlus className="w-3 h-3 text-emerald-600" />
-                                <span>{mat}</span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <form onSubmit={agregarMaterialCustom} className="flex gap-2 pt-2 border-t border-gray-200">
-                          <input
-                            type="text"
-                            id="input-material-personalizado"
-                            aria-label="Nombre de otro material o insumo"
-                            value={nuevoMaterialTexto}
-                            onChange={(e) => setNuevoMaterialTexto(e.target.value)}
-                            placeholder="Otro material (ej. Adaptador HDMI, Canaleta 2m)..."
-                            disabled={isSubmitting}
-                            className="flex-1 px-3 py-2 bg-white border border-gray-300 rounded-lg text-xs text-gray-900 outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring"
-                          />
-                          <input
-                            type="number"
-                            min="1"
-                            max="999"
-                            value={cantidadMaterial}
-                            onChange={(e) => setCantidadMaterial(Math.max(1, Number(e.target.value) || 1))}
-                            disabled={isSubmitting}
-                            title="Cantidad"
-                            aria-label="Cantidad de material"
-                            className="w-16 px-2 py-2 bg-white border border-gray-300 rounded-lg text-xs text-center text-gray-900 outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring"
-                          />
-                          <button
-                            type="submit"
-                            disabled={isSubmitting || !nuevoMaterialTexto.trim()}
-                            className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring"
-                          >
-                            <FiPlus className="w-3.5 h-3.5" />
-                            <span>Añadir</span>
-                          </button>
-                        </form>
-
-                        {materialesUsados.length > 0 ? (
-                          <div className="space-y-1.5 pt-1">
-                            <span className="text-[11px] font-semibold text-gray-600 block">
-                              Materiales registrados para esta orden ({materialesUsados.length}):
-                            </span>
-                            <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                              {materialesUsados.map((m, idx) => (
-                                <div
-                                  key={idx}
-                                  className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-gray-200 text-xs text-gray-800 shadow-2xs"
-                                >
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
-                                      {m.cantidad}x
-                                    </span>
-                                    <span>{m.nombre}</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => eliminarMaterial(idx)}
-                                    disabled={isSubmitting}
-                                    className="text-gray-500 hover:text-red-700 p-1 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 cursor-pointer"
-                                    title="Eliminar material"
-                                    aria-label={`Eliminar material ${m.nombre}`}
-                                  >
-                                    <FiTrash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ) : (
-                          <p className="text-[11px] text-gray-600 italic text-center py-1">
-                            Ningún material añadido todavía. Usa los insumos rápidos o escribe uno personalizado.
-                          </p>
-                        )}
-                      </div>
-                    )}
                   </div>
                 </div>
             </>

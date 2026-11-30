@@ -35,6 +35,7 @@ import {
   normalizarNombreEstado,
   obtenerTransicionesApi,
 } from './estados-incidencia.config';
+import { sanitizeStringXss } from '../validators/sanitize-xss.pipe';
 
 const incidenciaConEstadoActual = {
   include: {
@@ -135,10 +136,7 @@ export class IncidenciasService {
   private esIncidenciaCritica(
     prioridad: PrioridadIncidencia,
   ): boolean {
-    return (
-      prioridad === PrioridadIncidencia.alta ||
-      prioridad === PrioridadIncidencia.critica
-    );
+    return prioridad === PrioridadIncidencia.critica;
   }
 
   private async obtenerEmailReportante(
@@ -387,6 +385,15 @@ export class IncidenciasService {
         );
       }
 
+      const estadoActivo = String(data?.estado || '')
+        .trim()
+        .toUpperCase();
+      if (estadoActivo === 'DADO_DE_BAJA') {
+        throw new BadRequestException(
+          `El activo '${idLimpio}' se encuentra DADO_DE_BAJA y no admite nuevas incidencias.`,
+        );
+      }
+
       const edificio =
         data?.id_edificio ||
         data?.idEdificio ||
@@ -430,11 +437,17 @@ export class IncidenciasService {
     usuarioId: string,
     emailUsuario?: string,
     authHeader?: string,
+    permisosUsuario?: string[],
   ) {
     await this.validarExistenciaActivo(body.id_activo, authHeader);
 
-    const prioridadAsignada =
-      body.prioridad ?? PrioridadIncidencia.media;
+    // Solo un usuario con permiso PBAC `incidencias:clasificar_prioridad` puede asignar prioridad inicial.
+    // En caso contrario (o si no se indica), la incidencia nace sin prioridad (null = Sin clasificar).
+    const puedeClasificar = Array.isArray(permisosUsuario)
+      ? permisosUsuario.includes('incidencias:clasificar_prioridad')
+      : true;
+    const prioridadAsignada: PrioridadIncidencia | null =
+      puedeClasificar && body.prioridad ? body.prioridad : null;
 
     const creada = await this.prisma.$transaction(async (transaction) => {
       let estadoInicial = await transaction.estadoIncidencia.findFirst({
@@ -506,7 +519,11 @@ export class IncidenciasService {
       );
     }
 
-    if (this.esIncidenciaCritica(prioridadAsignada) && this.rabbitmqProducer) {
+    if (
+      prioridadAsignada &&
+      this.esIncidenciaCritica(prioridadAsignada) &&
+      this.rabbitmqProducer
+    ) {
       this.rabbitmqProducer
         .emitirIncidenciaCritica({
           evento: 'INCIDENCIA_CRITICA_REGISTRADA',
@@ -609,7 +626,7 @@ export class IncidenciasService {
       throw new ConflictException(mensajeRuta);
     }
 
-    const comentarioLimpio = comentario?.trim() ? comentario.trim() : null;
+    const comentarioLimpio = this.normalizarYValidarComentario(comentario);
 
     const resultado = await this.prisma.$transaction(async (transaction) => {
       const incidencia = await transaction.incidencias.findUnique({
@@ -870,7 +887,11 @@ export class IncidenciasService {
     file?: any,
     usuario?: { sub?: string; userId?: string; rol?: string; role?: string },
   ) {
-    await this.assertIncidenciaExists(id);
+    const incidencia = await this.prisma.incidencias.findUnique({
+      where: { id_incidencia: id },
+      select: { id_incidencia: true, id_reportante: true },
+    });
+    if (!incidencia) throw new NotFoundException('Incidencia no encontrada');
 
     if (usuario) {
       const rolNorm = this.normalizarRol(usuario.rol || usuario.role || '');
@@ -881,7 +902,14 @@ export class IncidenciasService {
             'Acceso denegado: No se pudo verificar la identidad del técnico autenticado.',
           );
         }
-        await this.verificarOwnershipTecnico(id, idUsuario);
+        // Un técnico puede subir evidencias tanto en incidencias que él mismo reportó (incidencias:crear + evidencias:subir)
+        // como en incidencias cuya orden de trabajo vigente esté asignada a su usuario.
+        const esReportantePropio =
+          Boolean(incidencia.id_reportante) &&
+          incidencia.id_reportante === idUsuario;
+        if (!esReportantePropio) {
+          await this.verificarOwnershipTecnico(id, idUsuario);
+        }
       }
     }
 
@@ -986,7 +1014,7 @@ export class IncidenciasService {
       );
     }
 
-    const comentarioLimpio = comentario?.trim() ? comentario.trim() : null;
+    const comentarioLimpio = this.normalizarYValidarComentario(comentario);
     if (!comentarioLimpio) {
       throw new BadRequestException(
         'El comentario de resolución es obligatorio para pasar de En reparación (5) a Resuelta (6).',
@@ -1157,7 +1185,7 @@ export class IncidenciasService {
       );
     }
 
-    const comentarioLimpio = comentario?.trim() ? comentario.trim() : null;
+    const comentarioLimpio = this.normalizarYValidarComentario(comentario);
 
     const { actualizada, prioridadAnterior } = await this.prisma.$transaction(
       async (transaction) => {
@@ -1369,7 +1397,7 @@ export class IncidenciasService {
       conteoPorEstado[estadoActual] = (conteoPorEstado[estadoActual] || 0) + 1;
 
       // 2. Conteo por prioridad
-      const prioridad = inc.prioridad || 'media';
+      const prioridad = inc.prioridad || 'sin_clasificar';
       conteoPorPrioridad[prioridad] = (conteoPorPrioridad[prioridad] || 0) + 1;
 
       // 3. Regla de negocio (Scrum Master TAL-128):
@@ -1518,17 +1546,46 @@ export class IncidenciasService {
     }
 
     try {
-      await firstValueFrom(
-        this.httpService.post(this.notificacionesUrl, {
-          email,
-          asunto,
-          cuerpoMensaje,
-        }),
-      );
+      const internalApiKey = (process.env.INTERNAL_API_KEY || '').trim();
+      const postObservable = internalApiKey
+        ? this.httpService.post(
+            this.notificacionesUrl,
+            {
+              email,
+              asunto,
+              cuerpoMensaje,
+            },
+            { headers: { 'x-internal-api-key': internalApiKey } },
+          )
+        : this.httpService.post(this.notificacionesUrl, {
+            email,
+            asunto,
+            cuerpoMensaje,
+          });
+      await firstValueFrom(postObservable);
     } catch (error) {
       const detalle = error instanceof Error ? error.message : String(error);
       this.logger.error(`Error al notificar al usuario ${email}: ${detalle}`);
     }
+  }
+
+  private normalizarYValidarComentario(comentario?: unknown): string | null {
+    if (comentario === undefined || comentario === null) {
+      return null;
+    }
+    if (typeof comentario !== 'string') {
+      throw new BadRequestException('El comentario debe ser una cadena de texto');
+    }
+    const limpio = sanitizeStringXss(comentario).trim();
+    if (!limpio) {
+      return null;
+    }
+    if (limpio.length > 500) {
+      throw new BadRequestException(
+        'El comentario no puede exceder 500 caracteres',
+      );
+    }
+    return limpio;
   }
 
   private normalizarRol(rol: string): string {
@@ -1610,9 +1667,9 @@ export class IncidenciasService {
       fecha_ultimo_cambio: ultimoHistorial?.fecha_creacion ?? null,
       evidencias: incidencia.evidencias?.map((e) => this.toApiEvidencia(e as any)) || [],
       fecha_creacion: incidencia.fecha_creacion,
-      prioridad: incidencia.prioridad ?? calculo.prioridad_relativa,
-      prioridad_original: incidencia.prioridad ?? calculo.prioridad_original,
-      prioridad_relativa: calculo.prioridad_relativa,
+      prioridad: incidencia.prioridad ?? null,
+      prioridad_original: incidencia.prioridad ?? null,
+      prioridad_relativa: incidencia.prioridad ? calculo.prioridad_relativa : null,
       escalada: calculo.escalada,
       tiempo_inactividad_horas: calculo.tiempo_inactividad_horas,
       antiguedad_dias: calculo.antiguedad_dias,

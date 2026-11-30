@@ -70,13 +70,15 @@ function App() {
 
                     {/* Rutas hijas que se renderizan en el <Outlet /> del Layout */}
                     <Route path="dashboard" element={<Dashboard />} />
-                    <Route path="incidencias" element={<Incidencias />} />
+                    <Route element={<ProtectedRoute requiredPermission="incidencias:ver" />}>
+                      <Route path="incidencias" element={<Incidencias />} />
+                      <Route path="incidencias/:idIncidencia" element={<DetalleIncidencia />} />
+                      <Route path="ordenes/:idOrden" element={<DetalleOrden />} />
+                    </Route>
                     <Route element={<ProtectedRoute requiredPermission="incidencias:crear" />}>
                       <Route path="incidencias/nueva" element={<ReporteIncidencia />} />
                       <Route path="incidencias/reportar" element={<ReporteIncidencia />} />
                     </Route>
-                    <Route path="incidencias/:idIncidencia" element={<DetalleIncidencia />} />
-                    <Route path="ordenes/:idOrden" element={<DetalleOrden />} />
                     <Route path="trazabilidad" element={<Trazabilidad />} />
                     <Route path="trazabilidad/:idActivo" element={<Trazabilidad />} />
                     <Route path="activos/:idActivo/trazabilidad" element={<Trazabilidad />} />

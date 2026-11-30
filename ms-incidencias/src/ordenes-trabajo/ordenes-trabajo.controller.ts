@@ -17,7 +17,10 @@ import {
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/permissions.guard';
-import { RequirePermissions } from '../auth/permissions.decorator';
+import {
+  RequireAnyPermission,
+  RequirePermissions,
+} from '../auth/permissions.decorator';
 import type { JwtUser } from '../auth/auth.types';
 
 import { AsignarOrdenDto } from './dto/asignar-orden.dto';
@@ -113,6 +116,7 @@ export class OrdenesTrabajoController {
   }
 
   @Get(':id_orden')
+  @RequireAnyPermission('ordenes:asignar', 'ordenes:diagnosticar', 'incidencias:ver')
   async obtenerPorId(@Param('id_orden', ParseUUIDPipe) id_orden: string) {
     return this.ordenesService.obtenerPorId(id_orden);
   }

@@ -124,7 +124,7 @@ const Layout = () => {
   // Definición completa de las opciones del menú (autorización basada en permisos PBAC)
   const allNavItems = [
     { path: '/dashboard', label: 'Dashboard', icon: FiHome, tourId: 'nav-dashboard' },
-    { path: '/incidencias', label: 'Incidencias', icon: FiAlertCircle, tourId: 'nav-incidencias' },
+    { path: '/incidencias', label: 'Incidencias', icon: FiAlertCircle, requiredPermission: 'incidencias:ver', tourId: 'nav-incidencias' },
     { path: '/inventario', label: 'Inventario', icon: FiBox, requiredPermission: 'activos:gestionar', tourId: 'nav-inventario' },
     { path: '/mantenimientos', label: 'Mantenimientos', icon: FiCalendar, requiredPermission: 'mantenimientos:crear', tourId: 'nav-mantenimientos' },
     { path: '/trazabilidad', label: 'Trazabilidad', icon: FiActivity, tourId: 'nav-trazabilidad' },

@@ -23,7 +23,9 @@ describe('OrdenesTrabajoController (TAL-55: Inyección de Identidad)', () => {
   describe('listarMisOrdenes', () => {
     it('inyecta automáticamente el userId del token JWT para consultar las órdenes del técnico', async () => {
       const mockUser: JwtUser = {
+        sub: 'tecnico-uuid-123',
         userId: 'tecnico-uuid-123',
+        rol: 'TECNICO',
         role: 'TECNICO',
       };
       const filtros: FiltrarOrdenesDto = { page: 1, limit: 10 };
@@ -50,7 +52,9 @@ describe('OrdenesTrabajoController (TAL-55: Inyección de Identidad)', () => {
   describe('listarPorTecnico (Protección IDOR)', () => {
     it('permite a un técnico consultar sus propias órdenes de trabajo', async () => {
       const mockUser: JwtUser = {
+        sub: 'tecnico-uuid-123',
         userId: 'tecnico-uuid-123',
+        rol: 'TECNICO',
         role: 'TECNICO',
       };
       const filtros: FiltrarOrdenesDto = {};
@@ -67,7 +71,9 @@ describe('OrdenesTrabajoController (TAL-55: Inyección de Identidad)', () => {
 
     it('rechaza con ForbiddenException (403) si un técnico intenta ver las órdenes de otro técnico', async () => {
       const mockUser: JwtUser = {
+        sub: 'tecnico-atacante-1',
         userId: 'tecnico-atacante-1',
+        rol: 'TECNICO',
         role: 'TECNICO',
       };
       const filtros: FiltrarOrdenesDto = {};
@@ -81,7 +87,9 @@ describe('OrdenesTrabajoController (TAL-55: Inyección de Identidad)', () => {
 
     it('permite a un SUPERVISOR consultar las órdenes de cualquier técnico', async () => {
       const mockUser: JwtUser = {
+        sub: 'supervisor-1',
         userId: 'supervisor-1',
+        rol: 'SUPERVISOR',
         role: 'SUPERVISOR',
       };
       const filtros: FiltrarOrdenesDto = {};
@@ -98,7 +106,9 @@ describe('OrdenesTrabajoController (TAL-55: Inyección de Identidad)', () => {
 
     it('permite a un ADMINISTRADOR consultar las órdenes de cualquier técnico', async () => {
       const mockUser: JwtUser = {
+        sub: 'admin-1',
         userId: 'admin-1',
+        rol: 'ADMINISTRADOR',
         role: 'ADMINISTRADOR',
       };
       const filtros: FiltrarOrdenesDto = {};
@@ -119,6 +129,7 @@ describe('OrdenesTrabajoController (TAL-55: Inyección de Identidad)', () => {
       const mockUser: JwtUser = {
         sub: 'supervisor-uuid-99',
         userId: 'supervisor-uuid-99',
+        rol: 'SUPERVISOR',
         role: 'SUPERVISOR',
       };
       const dto: AsignarOrdenDto = {

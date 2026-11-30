@@ -10,10 +10,17 @@ services:
       - "127.0.0.1:5433:5432"
     environment:
       - POSTGRES_DB=activos_db
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
     volumes:
       - activos_db_data:/var/lib/postgresql/data
+    networks:
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d activos_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   incidencias_db:
     image: postgres:16
@@ -23,10 +30,17 @@ services:
       - "127.0.0.1:5434:5432"
     environment:
       - POSTGRES_DB=incidencias_db
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
     volumes:
       - incidencias_db_data:/var/lib/postgresql/data
+    networks:
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d incidencias_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   auth_db:
     image: postgres:16
@@ -36,10 +50,17 @@ services:
       - "127.0.0.1:5435:5432"
     environment:
       - POSTGRES_DB=auth_db
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
     volumes:
       - auth_db_data:/var/lib/postgresql/data
+    networks:
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d auth_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   rabbitmq:
     image: rabbitmq:3-management
@@ -53,6 +74,8 @@ services:
       - "127.0.0.1:15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - messaging_net
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
       interval: 10s
@@ -70,6 +93,8 @@ services:
     volumes:
       - ./rabbitmq/init-queues.sh:/init-queues.sh:ro
     entrypoint: ["/bin/sh", "/init-queues.sh"]
+    networks:
+      - messaging_net
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -82,6 +107,8 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: 3004
+      JWT_SECRET: ${JWT_SECRET:-}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-inframanager}:${RABBITMQ_DEFAULT_PASS:-inframanager-local}@rabbitmq:5672
       RABBITMQ_QUEUE_CRITICAS: incidencias_criticas
       RABBITMQ_DLQ_EXCHANGE: incidencias_criticas.dlx
@@ -102,6 +129,8 @@ services:
       MAIL_FROM: ${MAIL_FROM:-InfraManager <notificaciones@uct.cl>}
       MAIL_ALERTAS_CRITICAS: ${MAIL_ALERTAS_CRITICAS:-alertas.criticas@uct.cl}
       MAIL_ALERTAS_MANTENIMIENTO: ${MAIL_ALERTAS_MANTENIMIENTO:-mantenimiento.infra@uct.cl}
+    networks:
+      - messaging_net
     depends_on:
       rabbitmq-setup:
         condition: service_completed_successfully
@@ -122,11 +151,20 @@ services:
         --appendonly no
       volumes:
         - redis_data:/data
+      networks:
+        - messaging_net
       healthcheck:
         test: ["CMD", "redis-cli", "ping"]
         interval: 10s
         timeout: 5s
         retries: 5
+
+
+networks:
+  data_net:
+    driver: bridge
+  messaging_net:
+    driver: bridge
 
 
 volumes:

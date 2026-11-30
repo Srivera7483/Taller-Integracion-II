@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ActivosController } from './activos.controller';
 import { ActivosService } from './activos.service';
 import { PrismaService } from './prisma.service';
@@ -30,9 +31,16 @@ export function resolveJwtSecret(): string {
     HttpModule,
     JwtModule.register({
       secret: resolveJwtSecret(),
+      verifyOptions: { algorithms: ['HS256'] },
     }),
   ],
   controllers: [ActivosController, MantenimientosController, HealthController],
-  providers: [ActivosService, PrismaService, MantenimientosCron, PermissionsGuard],
+  providers: [
+    ActivosService,
+    PrismaService,
+    MantenimientosCron,
+    PermissionsGuard,
+    { provide: APP_GUARD, useExisting: PermissionsGuard },
+  ],
 })
 export class AppModule {}
