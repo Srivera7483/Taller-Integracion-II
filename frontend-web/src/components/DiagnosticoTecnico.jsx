@@ -1,12 +1,20 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import api from '../services/api';
 import { useToast } from '../context/ToastContext';
 import { FiSave, FiAlertCircle } from 'react-icons/fi';
 
-const DiagnosticoTecnico = ({ idOrden }) => {
-  const [diagnostico, setDiagnostico] = useState('');
+const DiagnosticoTecnico = ({
+  idOrden,
+  diagnosticoInicial = '',
+  onGuardado,
+}) => {
+  const [diagnostico, setDiagnostico] = useState(diagnosticoInicial);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { showToast } = useToast();
+
+  useEffect(() => {
+    setDiagnostico(diagnosticoInicial);
+  }, [idOrden, diagnosticoInicial]);
 
   const handleGuardar = async () => {
     if (!diagnostico.trim()) {
@@ -23,6 +31,10 @@ const DiagnosticoTecnico = ({ idOrden }) => {
 
       if (response.status === 200 || response.status === 201) {
         showToast('Diagnóstico guardado exitosamente', 'success');
+
+        if (onGuardado) {
+          await onGuardado();
+        }
       }
     } catch {
       // Nota: El AxiosInterceptor global ya disparará un Toast de error si hay fallo 4xx/5xx
@@ -39,15 +51,14 @@ const DiagnosticoTecnico = ({ idOrden }) => {
       </div>
       
       <p className="text-sm text-gray-600 mb-4">
-        Como Técnico, ingresa aquí los detalles, observaciones y el diagnóstico final de la orden de trabajo.
+        Registra las causas de la falla, las observaciones técnicas y el diagnóstico antes de iniciar la reparación. El informe de resolución se registrará posteriormente.
       </p>
       
       <div className="relative">
         <textarea
           value={diagnostico}
           onChange={(e) => setDiagnostico(e.target.value)}
-          placeholder="Escribe el diagnóstico detallado aquí..."
-          rows={6}
+          placeholder="Describe la falla detectada, sus posibles causas y las observaciones técnicas..."          rows={6}
           disabled={isSubmitting}
           className="w-full p-3.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary focus:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring outline-none transition-all text-sm resize-y"
         />

@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   FiX,
   FiTrash2,
@@ -39,7 +40,7 @@ const ModalPrevisualizadorImagen = ({
 
   const tamanoTexto = formatearTamano(imageSize);
 
-  return (
+  return createPortal(
     <div
       id="modal-previsualizador-overlay"
       className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 md:p-6 animate-fadeIn"
@@ -177,7 +178,8 @@ const ModalPrevisualizadorImagen = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 

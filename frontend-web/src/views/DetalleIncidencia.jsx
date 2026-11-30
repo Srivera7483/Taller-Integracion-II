@@ -21,6 +21,7 @@ import StatusBadge from '../components/StatusBadge';
 import SkeletonCard from '../components/SkeletonCard';
 import api from '../services/api';
 import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
+import DiagnosticoTecnico from '../components/DiagnosticoTecnico';
 import ModalPrevisualizadorImagen from '../components/ModalPrevisualizadorImagen';
 import EvidenciaUploader from '../components/EvidenciaUploader';
 import { useToast } from '../context/ToastContext';
@@ -220,9 +221,14 @@ const DetalleIncidencia = () => {
 
   const usuarioSesion = getUsuarioActual();
   const rolUsuarioRaw =
-    typeof usuarioSesion?.rol === 'object' && usuarioSesion?.rol !== null
+    (typeof usuarioSesion?.rol === 'object' && usuarioSesion?.rol !== null
       ? usuarioSesion.rol.nombre_rol || usuarioSesion.rol.nombre || ''
-      : usuarioSesion?.rol || usuarioSesion?.role || usuarioSesion?.nombre_rol || '';
+      : usuarioSesion?.rol) ||
+    (typeof usuarioSesion?.role === 'object' && usuarioSesion?.role !== null
+      ? usuarioSesion.role.nombre_rol || usuarioSesion.role.nombre || ''
+      : usuarioSesion?.role) ||
+    usuarioSesion?.nombre_rol ||
+    '';
   const rolUsuarioNorm = String(rolUsuarioRaw)
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -236,6 +242,7 @@ const DetalleIncidencia = () => {
   const puedeClasificar = hasPermission('incidencias:clasificar_prioridad');
   const puedeAsignar = hasPermission('ordenes:asignar');
   const puedeResolver = hasPermission('incidencias:resolver');
+  const puedeDiagnosticar = hasPermission('ordenes:diagnosticar');
   const puedeSubirEvidencia = hasPermission('evidencias:subir');
 
   const cargarIncidencia = async () => {
@@ -387,6 +394,21 @@ const DetalleIncidencia = () => {
           ordenAsociada?.diagnostico_tecnico ||
           null;
 
+        const historialApi = Array.isArray(historialResp?.data)
+          ? historialResp.data
+          : [];
+
+        const ultimaResolucion = [...historialApi]
+          .reverse()
+          .find(
+            (evento) =>
+              obtenerIdEstadoIncidencia(evento.estado) ===
+              ESTADOS_INCIDENCIA_ID.RESUELTA,
+          );
+
+        const resolucionApi = ultimaResolucion?.comentario || null;
+
+
         const historialAsignacionesProcesado = (
           Array.isArray(apiData.historial_asignaciones)
             ? apiData.historial_asignaciones
@@ -438,7 +460,8 @@ const DetalleIncidencia = () => {
             ordenAsociada?.fecha_creacion ||
             null,
           asignado: nombreTecnicoApi,
-          resolucion: diagnosticoApi || apiData.resolucion || null,
+          diagnostico_tecnico: diagnosticoApi,
+          resolucion: resolucionApi,
           fechaCierre: ordenAsociada?.fecha_cierre || null,
           evidencias: Array.isArray(apiData.evidencias) ? apiData.evidencias : [],
         });
@@ -1102,8 +1125,10 @@ const DetalleIncidencia = () => {
           {esCierreSinIntervencionTecnica ? (
             <div className="space-y-1">
               <span className="text-xs uppercase font-bold text-amber-900 flex items-center gap-1">
-                <FiFileText className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" /> Motivo de cierre registrado por supervisión
+                <FiFileText className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                Motivo de cierre registrado por supervisión
               </span>
+
               <div className="bg-amber-50/70 p-3.5 rounded-xl border border-amber-200 text-sm text-amber-950 whitespace-pre-wrap">
                 {comentarioCierre ||
                   'Incidencia cerrada directamente por supervisión sin observación adicional registrada.'}
@@ -1113,18 +1138,36 @@ const DetalleIncidencia = () => {
             <>
               <div className="space-y-1">
                 <span className="text-xs uppercase font-bold text-gray-600 flex items-center gap-1">
-                  <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" /> Diagnóstico / Resolución Técnica
+                  <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                  Diagnóstico técnico
                 </span>
+
                 <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap">
-                  {diagnosticoTecnicoResuelto || 'Sin diagnóstico registrado.'}
+                  {incidencia.diagnostico_tecnico ||
+                    'Sin diagnóstico registrado.'}
                 </div>
               </div>
+
+              <div className="space-y-1">
+                <span className="text-xs uppercase font-bold text-gray-600 flex items-center gap-1">
+                  <FiFileText className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                  Informe de resolución
+                </span>
+
+                <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap">
+                  {incidencia.resolucion ||
+                    'Sin informe de resolución registrado.'}
+                </div>
+              </div>
+
               {estaCerradaDefinitiva && comentarioCierre && (
                 <div className="space-y-1">
                   <span className="text-xs uppercase font-bold text-gray-600 flex items-center gap-1">
-                    <FiFileText className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" /> Observación de cierre
+                    <FiFileText className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                    Observación de cierre
                     {responsableCierre ? ` (${responsableCierre})` : ''}
                   </span>
+
                   <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-sm text-gray-800 whitespace-pre-wrap">
                     {comentarioCierre}
                   </div>
@@ -1134,6 +1177,7 @@ const DetalleIncidencia = () => {
           )}
         </div>
       )}
+
 
       {historialEstados.length > 0 && (
         <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 sm:p-6 space-y-4">
@@ -1176,10 +1220,33 @@ const DetalleIncidencia = () => {
             Acciones del Ciclo de Vida
           </h3>
 
+
+      {idEstadoActual === ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO &&
+        puedeDiagnosticar &&
+        esRolTecnico &&
+        esTecnicoAsignado &&
+        incidencia.id_orden && (
+          <DiagnosticoTecnico
+            idOrden={incidencia.id_orden}
+            diagnosticoInicial={incidencia.diagnostico_tecnico || ''}
+            onGuardado={cargarIncidencia}
+          />
+        )}
+
           {transicionesDisponiblesPatch.length > 0 ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
-                {transicionesDisponiblesPatch.map((transicion) => {
+                {transicionesDisponiblesPatch
+                  .filter(
+                    (transicion) =>
+                      !(
+                        transicion.id_estado_origen ===
+                          ESTADOS_INCIDENCIA_ID.EN_REPARACION &&
+                        transicion.id_estado_destino ===
+                          ESTADOS_INCIDENCIA_ID.RESUELTA
+                      ),
+                  )
+                  .map((transicion) => {
                   const meta = obtenerMetadatosAccionTransicion(
                     transicion.id_estado_origen,
                     transicion.id_estado_destino,
@@ -1199,7 +1266,16 @@ const DetalleIncidencia = () => {
                     <button
                       key={`${transicion.id_estado_origen}-${transicion.id_estado_destino}`}
                       type="button"
-                      disabled={ejecutandoTransicion}
+                      disabled={
+                        ejecutandoTransicion ||
+                        (
+                          transicion.id_estado_origen ===
+                            ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO &&
+                          transicion.id_estado_destino ===
+                            ESTADOS_INCIDENCIA_ID.EN_REPARACION &&
+                          !incidencia.diagnostico_tecnico?.trim()
+                        )
+                      }
                       onClick={() => {
                         if (transicion.requiere_comentario) {
                           setTransicionPendiente(transicion);
@@ -1225,7 +1301,7 @@ const DetalleIncidencia = () => {
                       className="btn-hover-emerald px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xl font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                     >
                       <FiFileText className="w-4 h-4" aria-hidden="true" />
-                      <span>Diagnóstico y Resolución</span>
+                      <span>Registrar informe de resolución</span>
                     </button>
                   )}
               </div>

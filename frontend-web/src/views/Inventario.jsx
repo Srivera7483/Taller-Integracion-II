@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import StatusBadge from '../components/StatusBadge';
 import SkeletonTable from '../components/SkeletonTable';
@@ -669,16 +670,17 @@ const Inventario = () => {
       )}
 
       {/* Modal Registrar / Modificar Activo */}
-      {modalEquipoAbierto && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="titulo-modal-activo"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !guardandoEquipo) setModalEquipoAbierto(false);
-          }}
-        >
+      {modalEquipoAbierto &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-modal-activo"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !guardandoEquipo) setModalEquipoAbierto(false);
+            }}
+          >
           <div
             ref={modalEquipoRef}
             tabIndex={-1}
@@ -838,20 +840,22 @@ const Inventario = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
 
       {/* Modal Confirmar Baja de Activo */}
-      {equipoBaja && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="titulo-modal-baja-activo"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !procesandoBaja) setEquipoBaja(null);
-          }}
-        >
+      {equipoBaja &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-modal-baja-activo"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !procesandoBaja) setEquipoBaja(null);
+            }}
+          >
           <div
             ref={modalBajaRef}
             tabIndex={-1}
@@ -890,8 +894,9 @@ const Inventario = () => {
               </button>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

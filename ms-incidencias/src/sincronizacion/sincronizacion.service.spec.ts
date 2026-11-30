@@ -26,6 +26,9 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (prismaMock.$transaction as unknown as jest.Mock).mockImplementation(
+      (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock),
+    );
     txMock.incidencias.findUnique.mockResolvedValue({ id_incidencia: 'inc-1' });
     txMock.estadoIncidencia.findUnique.mockResolvedValue({
       id_estado: 6,
@@ -339,6 +342,13 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
         estadoIncidencia: {
           findUnique: jest.fn().mockResolvedValue({ id_estado: 6, nombre_estado: 'Resuelta' }),
         },
+        ordenTrabajo: {
+          findFirst: jest.fn().mockResolvedValue({
+            id_orden: 'ot-com-1',
+            id_tecnico: 'tec-1',
+            diagnostico_tecnico: 'Diagnóstico previo',
+          }),
+        },
         historialEstados: {
           findFirst: jest.fn().mockResolvedValue({
             id_historial: 'hist-prev',
@@ -457,7 +467,7 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     expect(historialCreateSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('TAL-185 / TAL-194: actualizar_estado offline a Resuelta cierra fecha_cierre, guarda diagnostico_tecnico y emite efectos WS/RabbitMQ', async () => {
+  it('TAL-185 / TAL-194: resolver offline conserva el diagnóstico, registra el informe y emite efectos WS/RabbitMQ', async () => {
     const updateOrdenSpy = jest.fn().mockResolvedValue({});
     const updateManyOrdenSpy = jest.fn().mockResolvedValue({ count: 1 });
     const emitirEfectosSpy = jest.fn().mockResolvedValue(undefined);
@@ -475,7 +485,11 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
         findUnique: jest.fn().mockResolvedValue({ id_estado: 6, nombre_estado: 'Resuelta' }),
       },
       ordenTrabajo: {
-        findFirst: jest.fn().mockResolvedValue({ id_orden: 'ot-paridad-1', id_tecnico: 'tec-1' }),
+        findFirst: jest.fn().mockResolvedValue({
+          id_orden: 'ot-paridad-1',
+          id_tecnico: 'tec-1',
+          diagnostico_tecnico: 'Lámpara quemada',
+        }),
         update: updateOrdenSpy,
         updateMany: updateManyOrdenSpy,
       },
@@ -522,9 +536,14 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     );
 
     expect(res.statusCode).toBe(200);
-    expect(updateOrdenSpy).toHaveBeenCalledWith({
-      where: { id_orden: 'ot-paridad-1' },
-      data: { diagnostico_tecnico: 'Lámpara quemada, reemplazada por repuesto original' },
+    expect(updateOrdenSpy).not.toHaveBeenCalled();
+    expect(txLocal.historialEstados.create).toHaveBeenCalledWith({
+      data: {
+        id_incidencia: 'inc-paridad-1',
+        id_estado: 6,
+        id_usuario_cambio: 'tec-1',
+        comentario: 'Lámpara sustituida offline',
+      },
     });
     expect(updateManyOrdenSpy).toHaveBeenCalledWith({
       where: { id_incidencia: 'inc-paridad-1', fecha_cierre: null },
@@ -535,6 +554,9 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
         idEstadoNuevo: 6,
         usuarioId: 'tec-1',
         comentario: 'Lámpara sustituida offline',
+        incidencia: expect.objectContaining({
+          diagnostico_tecnico: 'Lámpara quemada',
+        }),
       }),
     );
   });

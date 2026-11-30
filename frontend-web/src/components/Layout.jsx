@@ -401,7 +401,7 @@ const Layout = () => {
         <main
           id="contenido-principal"
           tabIndex={-1}
-          className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-gray-50 focus:outline-none"
+          className="flex-1 overflow-y-auto [scrollbar-gutter:stable] p-4 sm:p-6 lg:p-8 bg-gray-50 focus:outline-none"
         >
           <div key={location.pathname} className="route-transition-enter">
             <Outlet />

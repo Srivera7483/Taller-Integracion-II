@@ -22,6 +22,7 @@ import { useWebSocket } from '../hooks/useWebSocket';
 import { formatearNombreEstadoCanonico } from '../utils/realtimeIncidencias';
 import { formatearFechaHoraChile } from '../utils/fechaChile';
 import api from '../services/api';
+import DiagnosticoTecnico from '../components/DiagnosticoTecnico';
 
 const esUuid = (valor) =>
   typeof valor === 'string' &&
@@ -160,6 +161,32 @@ const DetalleOrden = () => {
           apiOrden.incidencia?.historial_estados?.[0]?.estado?.nombre_estado || null;
 
         const idIncidenciaResuelto = apiOrden.id_incidencia || apiOrden.incidencia_id;
+
+        let resolucionApi = null;
+
+        if (idIncidenciaResuelto) {
+          try {
+            const historialResp = await api.get(
+              `/incidencias/${idIncidenciaResuelto}/historial`,
+              { skipGlobalErrorHandler: true }
+            );
+
+            const historial = Array.isArray(historialResp.data)
+              ? historialResp.data
+              : [];
+
+            const eventoResolucion = [...historial]
+              .reverse()
+              .find((evento) =>
+                Number(evento.estado?.id_estado ?? evento.id_estado) === 6
+              );
+
+            resolucionApi = eventoResolucion?.comentario || null;
+          } catch {
+          }
+        }
+
+
         let evidenciasNormalizadas = Array.isArray(apiOrden.incidencia?.evidencias)
           ? apiOrden.incidencia.evidencias
           : null;
@@ -219,7 +246,7 @@ const DetalleOrden = () => {
           tecnico_nombre: tecnicoNombre,
           tecnico_id: apiOrden.id_tecnico,
           fecha_emision: apiOrden.fecha_creacion || null,
-          resolucion: apiOrden.diagnostico_tecnico || null,
+          resolucion: resolucionApi,
           diagnostico_tecnico: apiOrden.diagnostico_tecnico || null,
           fechaCierre: apiOrden.fecha_cierre || null,
         });
@@ -266,7 +293,6 @@ const DetalleOrden = () => {
       estado: datosActualizados?.estado || 'Resuelta',
       resolucion: datosActualizados.resolucion,
       fechaCierre: datosActualizados.fechaCierre,
-      diagnostico_tecnico: datosActualizados.resolucion,
     }));
   };
 
@@ -297,6 +323,15 @@ const DetalleOrden = () => {
     idUsuarioActual &&
     String(orden.tecnico_id).toLowerCase() === String(idUsuarioActual).toLowerCase()
   );
+
+  const estaEnReparacion =
+    orden.estado?.toLowerCase() === 'en reparación';
+
+  const puedeRegistrarResolucion =
+    esTecnicoAsignado &&
+    estaEnReparacion &&
+    hasPermission('incidencias:resolver');
+
 
   const nombreUsuarioActual = formatearNombreUsuario(tecnicoActual) || 'Usuario actual';
   const rolUsuarioActual =
@@ -486,6 +521,16 @@ const DetalleOrden = () => {
         </div>
       </div>
 
+      {orden.estado?.toLowerCase() === 'en diagnóstico' &&
+        esTecnicoAsignado &&
+        hasPermission('ordenes:diagnosticar') && (
+          <DiagnosticoTecnico
+            idOrden={orden.id_orden}
+            diagnosticoInicial={orden.diagnostico_tecnico || ''}
+            onGuardado={cargarOrden}
+          />
+        )}
+
       {/* SECCIÓN FINALIZATIVA: SEGÚN ESTADO Y OWNERSHIP DEL TÉCNICO */}
       {estaCompletada ? (
         /* VISTA: MANTENIMIENTO YA CONFIRMADO Y COMPLETADO */
@@ -511,11 +556,26 @@ const DetalleOrden = () => {
           </div>
 
           <div className="space-y-1.5 pt-2">
-            <span className="text-xs uppercase font-bold text-gray-600 block flex items-center gap-1">
-              <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" /> Resolución Técnica Registrada
+            <span className="text-xs uppercase font-bold text-gray-600 flex items-center gap-1">
+              <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+              Diagnóstico técnico
             </span>
+
             <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">
-              {orden.resolucion || orden.diagnostico_tecnico || 'Resolución satisfactoria del servicio.'}
+              {orden.diagnostico_tecnico ||
+                'Sin diagnóstico registrado.'}
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-2">
+            <span className="text-xs uppercase font-bold text-gray-600 flex items-center gap-1">
+              <FiFileText className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+              Informe de resolución
+            </span>
+
+            <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">
+              {orden.resolucion ||
+                'Sin informe de resolución registrado.'}
             </div>
           </div>
 
@@ -543,7 +603,24 @@ const DetalleOrden = () => {
           </div>
 
           {/* EVALUACIÓN DE OWNERSHIP / ACCESO AL FORMULARIO */}
-          {esTecnicoAsignado ? (
+          {esTecnicoAsignado && !puedeRegistrarResolucion ? (
+            <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 space-y-3">
+              <p className="text-sm text-blue-900">
+                El informe de resolución solo puede registrarse
+                durante la etapa de reparación y con los permisos correspondientes.
+              </p>
+
+              {orden.incidencia_id && (
+                <Link
+                  to={`/incidencias/${orden.incidencia_id}`}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-bold text-sm"
+                >
+                  Continuar intervención técnica
+                  <FiExternalLink className="w-4 h-4" />
+                </Link>
+              )}
+            </div>
+          ) : puedeRegistrarResolucion ? (
             /* TÉCNICO ASIGNADO: BOTÓN PRINCIPAL HABILITADO */
             <div className="bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="space-y-1">
@@ -565,7 +642,7 @@ const DetalleOrden = () => {
                 className="btn-hover-emerald w-full sm:w-auto px-6 py-3.5 bg-emerald-700 hover:bg-emerald-800 active:scale-98 text-white rounded-lg font-bold text-sm shadow-md shadow-emerald-700/25 flex items-center justify-center gap-2 cursor-pointer min-h-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
               >
                 <FiCheckCircle className="w-5 h-5" aria-hidden="true" />
-                <span>Confirmar y Cerrar Mantenimiento</span>
+                <span>Registrar informe de resolución</span>
               </button>
             </div>
           ) : (

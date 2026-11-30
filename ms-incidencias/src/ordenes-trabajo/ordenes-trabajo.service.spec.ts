@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { OrdenesTrabajoService } from './ordenes-trabajo.service';
+import type { PrismaService } from '../prisma/prisma.service';
 
 describe('OrdenesTrabajoService', () => {
   const findUniqueIncidencia = jest.fn();
@@ -33,6 +34,7 @@ describe('OrdenesTrabajoService', () => {
       update: updateOrden,
     },
     estadoIncidencia: { findMany: findManyEstadoIncidencia },
+    historialEstados: { create: createHistorial },
   } as never;
 
   const service = new OrdenesTrabajoService(prisma);
@@ -263,11 +265,28 @@ describe('listarPorTecnico', () => {
       expect(updateOrden).not.toHaveBeenCalled();
     });
 
-    it('actualiza el diagnostico cuando el tecnico coincide', async () => {
+    it('actualiza el diagnóstico del técnico asignado en estado En diagnóstico', async () => {
       findUniqueOrden.mockResolvedValue({
         id_orden: 'orden-1',
+        id_incidencia: 'inc-1',
         id_tecnico: 'tecnico-1',
+        diagnostico_tecnico: null,
+        fecha_cierre: null,
+        incidencia: {
+          historial_estados: [
+            {
+              estado: {
+                id_estado: 4,
+                nombre_estado: 'En diagnóstico',
+              },
+            },
+          ],
+          ordenes_trabajo: [
+            { id_orden: 'orden-1', id_tecnico: 'tecnico-1' },
+          ],
+        },
       });
+
       updateOrden.mockResolvedValue({
         id_orden: 'orden-1',
         diagnostico_tecnico: 'Revision completada',
@@ -283,8 +302,56 @@ describe('listarPorTecnico', () => {
         where: { id_orden: 'orden-1' },
         data: { diagnostico_tecnico: 'Revision completada' },
       });
+
+      expect(createHistorial).toHaveBeenCalledWith({
+        data: {
+          id_incidencia: 'inc-1',
+          id_estado: 4,
+          id_usuario_cambio: 'tecnico-1',
+          comentario: 'Revision completada',
+        },
+      });
+
       expect(res).toBeDefined();
     });
+
+
+    it.each([3, 5, 6, 7, 8])(
+      'impide modificar el diagnóstico técnico desde el estado %i',
+      async (idEstado) => {
+        findUniqueOrden.mockResolvedValue({
+          id_orden: 'orden-1',
+          id_incidencia: 'inc-1',
+          id_tecnico: 'tecnico-1',
+          diagnostico_tecnico: 'Diagnóstico original',
+          fecha_cierre: null,
+          incidencia: {
+            historial_estados: [
+              {
+                estado: {
+                  id_estado: idEstado,
+                },
+              },
+            ],
+            ordenes_trabajo: [
+              { id_orden: 'orden-1' },
+            ],
+          },
+        });
+
+        await expect(
+          service.actualizarDiagnostico(
+            'orden-1',
+            'Nuevo diagnóstico',
+            'tecnico-1',
+            'TECNICO',
+          ),
+        ).rejects.toBeInstanceOf(ConflictException);
+
+        expect(updateOrden).not.toHaveBeenCalled();
+        expect(createHistorial).not.toHaveBeenCalled();
+      },
+    );
 
     it('TAL-193: lanza 409 Conflict con estado_servidor si la orden ya fue cerrada', async () => {
       findUniqueOrden.mockResolvedValue({
@@ -413,7 +480,17 @@ describe('listarPorTecnico', () => {
         },
       };
       const prismaMock = {
-        $transaction: jest.fn((cb: any) => cb(txMock)),
+        incidencias: txMock.incidencias,
+        ordenTrabajo: {
+          ...txMock.ordenTrabajo,
+          findUnique: jest.fn().mockResolvedValue({
+            id_orden: 'orden-1',
+            id_incidencia: 'inc-1',
+            id_tecnico: 'tecnico-1',
+            fecha_creacion: new Date('2026-11-25T10:00:00Z'),
+            fecha_cierre: new Date('2026-11-25T16:00:00Z'),
+          }),
+        },
       } as unknown as PrismaService;
 
       const service = new OrdenesTrabajoService(prismaMock);

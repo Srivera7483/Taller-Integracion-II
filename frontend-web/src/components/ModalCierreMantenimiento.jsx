@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FiX,
   FiCheckCircle,
@@ -51,7 +52,7 @@ const ModalCierreMantenimiento = ({
 
   useEffect(() => {
     if (isOpen && orden) {
-      setResolucion(orden.resolucion || orden.diagnostico_tecnico || '');
+      setResolucion('');
       setIsSubmitting(false);
       setErrorValidacion(null);
     }
@@ -98,30 +99,16 @@ const ModalCierreMantenimiento = ({
 
   const idIncidenciaBackend = orden.id_incidencia || orden.incidencia_id || orden.id;
   const idOrdenBackend = orden.id_orden || orden.orden_trabajo?.id_orden || null;
-  const esOrdenUuid = Boolean(idOrdenBackend && !String(idOrdenBackend).startsWith('ORD-'));
 
-  const resolucionValida = resolucion.trim().length >= 10;
+  const resolucionValida =
+    resolucion.trim().length >= 10 &&
+    resolucion.trim().length <= 500;
   const isFormCompletarValido = resolucionValida;
   const isSubmitDisabled = isSubmitting || !isFormCompletarValido;
 
   const extraerMensajeError = (error, fallbackMensaje) => {
     const raw = error?.response?.data?.message || error?.message || fallbackMensaje;
     return Array.isArray(raw) ? raw.join(', ') : String(raw);
-  };
-
-  // Helper para registrar diagnóstico en orden de trabajo
-  const registrarDiagnosticoOrden = async (textoDiagnostico) => {
-    if (esOrdenUuid) {
-      await api.patch(`/ordenes-trabajo/${idOrdenBackend}/diagnostico`, {
-        diagnostico_tecnico: textoDiagnostico,
-      });
-    } else {
-      await api.post('/ordenes-trabajo/diagnostico', {
-        id_incidencia: idIncidenciaBackend,
-        id_tecnico: idTecnicoOrden || idUsuarioActual,
-        diagnostico_tecnico: textoDiagnostico,
-      });
-    }
   };
 
   const ejecutarOperacionEnvio = async ({
@@ -176,7 +163,7 @@ const ModalCierreMantenimiento = ({
 
   const handleGuardarCierre = async () => {
     const mensajeValidacion = !resolucionValida
-      ? 'La resolución debe contener al menos 10 caracteres detallando el trabajo.'
+      ? 'El informe de resolución debe contener entre 10 y 500 caracteres.'
       : null;
 
     await ejecutarOperacionEnvio({
@@ -185,7 +172,6 @@ const ModalCierreMantenimiento = ({
       fallbackErrorMensaje: 'Error al registrar la confirmación del mantenimiento en el servidor.',
       operacion: async () => {
         const comentarioResolucion = resolucion.trim();
-        await registrarDiagnosticoOrden(comentarioResolucion);
         const respResolver = await api.patch(`/incidencias/${idIncidenciaBackend}/resolver`, {
           comentario: comentarioResolucion,
         });
@@ -211,6 +197,14 @@ const ModalCierreMantenimiento = ({
   };
 
   const handleConfirmarOffline = async () => {
+    if (!esTecnicoAsignado || !resolucionValida) {
+      setIsOfflineModalOpen(false);
+      setErrorValidacion(
+        'No se puede guardar un informe inválido o sin autorización.',
+      );
+      return;
+    }
+
     setIsOfflineModalOpen(false);
 
     try {
@@ -221,7 +215,6 @@ const ModalCierreMantenimiento = ({
           id_incidencia: idIncidenciaBackend,
           id_estado: ESTADOS_INCIDENCIA_ID.RESUELTA,
           comentario: comentarioResolucion,
-          diagnostico_tecnico: comentarioResolucion,
         },
         id_registro_local: idOrdenBackend || orden.id || null,
       });
@@ -243,7 +236,7 @@ const ModalCierreMantenimiento = ({
     setIsSubmitting(false);
   };
 
-  return (
+  return createPortal(
     <div
       id="modal-cierre-mantenimiento-overlay"
       className="fixed inset-0 z-50 overflow-y-auto bg-gray-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 md:p-6 animate-fadeIn"
@@ -268,7 +261,7 @@ const ModalCierreMantenimiento = ({
             </div>
             <div>
               <h3 id="modal-cierre-titulo" className="text-lg sm:text-xl font-bold tracking-tight">
-                Confirmación de Mantenimiento Técnico
+                Informe de Resolución Técnica
               </h3>
               <p className="text-xs text-white/80 mt-0.5 flex items-center gap-2">
                 <span>Orden: <strong>{orden.id_orden || orden.orden_trabajo?.id_orden || orden.id}</strong></span>
@@ -368,7 +361,7 @@ const ModalCierreMantenimiento = ({
                     <div className="flex items-center justify-between">
                       <label htmlFor="input-resolucion" className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                         <FiFileText className="w-4 h-4 text-primary" />
-                        <span>Resolución Técnica del Trabajo</span>
+                        <span>Informe de resolución</span>
                         <span className="text-red-500">*</span>
                       </label>
                       <span className={`text-[11px] font-mono ${resolucion.trim().length >= 10 ? 'text-emerald-700 font-semibold' : 'text-gray-600'}`}>
@@ -376,8 +369,7 @@ const ModalCierreMantenimiento = ({
                       </span>
                     </div>
                     <p className="text-xs text-gray-600">
-                      Detalla en este campo la intervención realizada, los repuestos o materiales utilizados y las pruebas efectuadas (se guarda íntegramente en el diagnóstico de la orden y en el historial de estados).
-                    </p>
+                      Detalla la intervención realizada, los repuestos, materiales e insumos utilizados y las pruebas efectuadas. El informe quedará registrado en el historial de estados y será revisado por el supervisor.                    </p>
                     <textarea
                       id="input-resolucion"
                       rows={4}
@@ -418,7 +410,7 @@ const ModalCierreMantenimiento = ({
               <button
                 type="button"
                 id="btn-confirmar-cierre-mantenimiento"
-                aria-label="Confirmar cierre de mantenimiento"
+                aria-label="Registrar informe de resolución"
                 onClick={handleGuardarCierre}
                 disabled={isSubmitDisabled}
                 className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg font-bold text-sm text-white shadow-md hover:shadow-lg transition-all min-h-[48px] cursor-pointer ${
@@ -433,12 +425,12 @@ const ModalCierreMantenimiento = ({
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                     </svg>
-                    <span>Guardando Cierre...</span>
+                    <span>Guardando informe...</span>
                   </>
                 ) : (
                   <>
                     <FiCheckCircle className="w-4 h-4" />
-                    <span>Guardar y Finalizar</span>
+                    <span>Guardar y marcar como resuelta</span>
                   </>
                 )}
               </button>
@@ -455,7 +447,8 @@ const ModalCierreMantenimiento = ({
         onCancel={handleCancelarOffline}
         isSubmitting={isSubmitting}
       />
-    </div>
+    </div>,
+    document.body,
   );
 };
 

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FiSearch,
   FiPlus,
@@ -684,23 +685,24 @@ const Usuarios = () => {
       </div>
 
       {/* Modal Confirmar Cambio de Rol */}
-      {cambioRolPendiente && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="titulo-modal-cambiar-rol"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
-          onMouseDown={(evento) => {
-            clicInicioEnFondoModalCambioRolRef.current = evento.target === evento.currentTarget;
-          }}
-          onClick={(evento) => {
-            const inicioEnFondo = clicInicioEnFondoModalCambioRolRef.current;
-            clicInicioEnFondoModalCambioRolRef.current = false;
-            if (inicioEnFondo && evento.target === evento.currentTarget) {
-              cerrarModalCambioRol();
-            }
-          }}
-        >
+      {cambioRolPendiente &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-modal-cambiar-rol"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
+            onMouseDown={(evento) => {
+              clicInicioEnFondoModalCambioRolRef.current = evento.target === evento.currentTarget;
+            }}
+            onClick={(evento) => {
+              const inicioEnFondo = clicInicioEnFondoModalCambioRolRef.current;
+              clicInicioEnFondoModalCambioRolRef.current = false;
+              if (inicioEnFondo && evento.target === evento.currentTarget) {
+                cerrarModalCambioRol();
+              }
+            }}
+          >
           <div
             ref={modalCambioRolRef}
             tabIndex={-1}
@@ -743,27 +745,29 @@ const Usuarios = () => {
               </button>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
 
       {/* Modal Crear Nuevo Usuario */}
-      {modalCrearAbierto && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="titulo-modal-nuevo-usuario"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
-          onMouseDown={(evento) => {
-            clicInicioEnFondoModalCrearRef.current = evento.target === evento.currentTarget;
-          }}
-          onClick={(evento) => {
-            const inicioEnFondo = clicInicioEnFondoModalCrearRef.current;
-            clicInicioEnFondoModalCrearRef.current = false;
-            if (inicioEnFondo && evento.target === evento.currentTarget) {
-              cerrarModalCrearUsuario();
-            }
-          }}
-        >
+      {modalCrearAbierto &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-modal-nuevo-usuario"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
+            onMouseDown={(evento) => {
+              clicInicioEnFondoModalCrearRef.current = evento.target === evento.currentTarget;
+            }}
+            onClick={(evento) => {
+              const inicioEnFondo = clicInicioEnFondoModalCrearRef.current;
+              clicInicioEnFondoModalCrearRef.current = false;
+              if (inicioEnFondo && evento.target === evento.currentTarget) {
+                cerrarModalCrearUsuario();
+              }
+            }}
+          >
           <div
             ref={modalCrearRef}
             tabIndex={-1}
@@ -1017,27 +1021,29 @@ const Usuarios = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
 
       {/* Modal Confirmar Baja Lógica de Usuario */}
-      {usuarioAEliminar && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="titulo-modal-eliminar-usuario"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
-          onMouseDown={(evento) => {
-            clicInicioEnFondoModalEliminarRef.current = evento.target === evento.currentTarget;
-          }}
-          onClick={(evento) => {
-            const inicioEnFondo = clicInicioEnFondoModalEliminarRef.current;
-            clicInicioEnFondoModalEliminarRef.current = false;
-            if (inicioEnFondo && evento.target === evento.currentTarget) {
-              cerrarModalEliminarUsuario();
-            }
-          }}
-        >
+      {usuarioAEliminar &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-modal-eliminar-usuario"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
+            onMouseDown={(evento) => {
+              clicInicioEnFondoModalEliminarRef.current = evento.target === evento.currentTarget;
+            }}
+            onClick={(evento) => {
+              const inicioEnFondo = clicInicioEnFondoModalEliminarRef.current;
+              clicInicioEnFondoModalEliminarRef.current = false;
+              if (inicioEnFondo && evento.target === evento.currentTarget) {
+                cerrarModalEliminarUsuario();
+              }
+            }}
+          >
           <div
             ref={modalEliminarRef}
             tabIndex={-1}
@@ -1093,8 +1099,9 @@ const Usuarios = () => {
               </button>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

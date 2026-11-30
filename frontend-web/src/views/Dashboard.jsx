@@ -366,7 +366,7 @@ const Dashboard = () => {
         <div
           ref={containerRef}
           onScroll={handleContainerScroll}
-          className="overflow-x-auto overflow-y-auto max-h-[520px]"
+          className="overflow-x-auto overflow-y-auto overscroll-contain max-h-[520px]"
         >
           <table className="w-full text-left text-sm text-gray-700">
             <thead className="bg-gray-50 text-gray-700 uppercase text-xs sticky top-0 z-10 shadow-xs">
@@ -503,20 +503,20 @@ const Dashboard = () => {
               )}
             </tbody>
           </table>
+
+          {loadingMore && (
+            <div role="status" aria-live="polite" className="flex justify-center items-center py-4 bg-gray-50/60 border-t border-gray-100">
+              <div className="animate-spin rounded-full h-5 w-5 border-2 border-blue-600 border-t-transparent" aria-hidden="true"></div>
+              <span className="ml-2.5 text-xs font-medium text-gray-700">Cargando siguientes incidencias...</span>
+            </div>
+          )}
+
+          {!hasMore && incidencias.length > 0 && (
+            <div role="status" aria-live="polite" className="text-center py-3 text-xs text-gray-600 font-medium bg-gray-50/40 border-t border-gray-100">
+              Se han cargado todas las incidencias disponibles ({incidencias.length})
+            </div>
+          )}
         </div>
-
-        {loadingMore && (
-          <div role="status" aria-live="polite" className="flex justify-center items-center py-4 bg-gray-50/60 border-t border-gray-100">
-            <div className="animate-spin rounded-full h-5 w-5 border-2 border-blue-600 border-t-transparent" aria-hidden="true"></div>
-            <span className="ml-2.5 text-xs font-medium text-gray-700">Cargando siguientes incidencias...</span>
-          </div>
-        )}
-
-        {!hasMore && incidencias.length > 0 && (
-          <div role="status" aria-live="polite" className="text-center py-3 text-xs text-gray-600 font-medium bg-gray-50/40 border-t border-gray-100">
-            Se han cargado todas las incidencias disponibles ({incidencias.length})
-          </div>
-        )}
       </div>
     </div>
   );

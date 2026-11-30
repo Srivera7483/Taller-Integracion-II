@@ -741,6 +741,15 @@ export class OrdenesTrabajoService {
         }
       }
 
+      if (
+        ultimoHistorial?.estado?.id_estado !==
+        ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO
+      ) {
+        throw new ConflictException(
+          'El diagnóstico técnico solo puede registrarse cuando la incidencia está En diagnóstico.',
+        );
+      }
+
       const diagnosticoSanitizado = sanitizeStringXss(diagnostico_tecnico).trim();
       const diagnosticoPrevioExacto = orden.diagnostico_tecnico ?? null;
       const diagnosticoCambio =
@@ -794,40 +803,15 @@ export class OrdenesTrabajoService {
         });
       }
 
-      // Automatización 3 -> 4: al registrar diagnóstico desde estado Asignada (3), se registra En diagnóstico (4).
-      const estaEnEstadoAsignada =
-        ultimoHistorial?.estado?.id_estado === ESTADOS_INCIDENCIA_ID.ASIGNADA ||
-        (estadoActual ?? '').trim().toLowerCase() === 'asignada';
-
+      // TAL-193: Auditoría del diagnóstico sin cambiar de estado.
       if (
-        estaEnEstadoAsignada &&
-        typeof tx.estadoIncidencia?.findUnique === 'function' &&
-        typeof tx.historialEstados?.create === 'function'
-      ) {
-        const estadoEnDiagnostico = await tx.estadoIncidencia.findUnique({
-          where: { id_estado: ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO },
-        });
-        if (estadoEnDiagnostico) {
-          await tx.historialEstados.create({
-            data: {
-              id_incidencia: orden.id_incidencia,
-              id_estado: estadoEnDiagnostico.id_estado,
-              id_usuario_cambio: idTecnicoPeticion,
-              comentario: diagnosticoSanitizado,
-            },
-          });
-        }
-      } else if (
         diagnosticoCambio &&
-        ultimoHistorial?.estado?.id_estado &&
         typeof tx.historialEstados?.create === 'function'
       ) {
-        // TAL-193: Registrar marca temporal auditable en HISTORIAL_ESTADOS al modificar diagnóstico
-        // en estados activos (4/5) para avanzar ultima_actualizacion y detectar escrituras concurrentes.
         await tx.historialEstados.create({
           data: {
             id_incidencia: orden.id_incidencia,
-            id_estado: ultimoHistorial.estado.id_estado,
+            id_estado: ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO,
             id_usuario_cambio: idTecnicoPeticion,
             comentario: diagnosticoSanitizado.slice(0, 500),
           },
@@ -849,193 +833,53 @@ export class OrdenesTrabajoService {
     rolUsuario?: string,
   ) {
     if (!dto.id_incidencia) {
-      throw new BadRequestException('El ID de la incidencia es obligatorio');
+      throw new BadRequestException(
+        'El ID de la incidencia es obligatorio',
+      );
     }
 
     if (!dto.diagnostico_tecnico?.trim()) {
-      throw new BadRequestException('El diagnóstico es obligatorio');
-    }
-
-    const idTecnico = idUsuario;
-
-    if (!idTecnico) {
-      throw new BadRequestException('El ID del técnico es obligatorio');
-    }
-
-    const diagnosticoSanitizado =
-      sanitizeStringXss(dto.diagnostico_tecnico).trim();
-
-    return this.prisma.$transaction(async (transaction) => {
-      const incidencia = await transaction.incidencias.findUnique({
-        where: { id_incidencia: dto.id_incidencia },
-        select: {
-          id_incidencia: true,
-          historial_estados: {
-            orderBy: [{ fecha_creacion: 'desc' }, { id_historial: 'desc' }],
-            take: 1,
-            include: {
-              estado: { select: { id_estado: true, nombre_estado: true } },
-            },
-          },
-        },
-      });
-
-      if (!incidencia) {
-        throw new NotFoundException('Incidencia no encontrada');
-      }
-
-      const ordenExistente = await transaction.ordenTrabajo.findFirst({
-        where: { id_incidencia: dto.id_incidencia },
-        orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
-      });
-
-      if (ordenExistente) {
-        if (ordenExistente.id_tecnico !== idUsuario) {
-          throw new ForbiddenException(
-            'Acceso denegado: Solo el técnico asignado puede registrar o modificar el diagnóstico de esta orden.',
-          );
-        }
-
-        const ultimoHistorial = (incidencia as any).historial_estados?.[0];
-        const estadoActual = ultimoHistorial?.estado?.nombre_estado ?? null;
-        const ultimaActualizacion =
-          ordenExistente.fecha_cierre ??
-          ultimoHistorial?.fecha_creacion ??
-          ordenExistente.fecha_creacion ??
-          null;
-        const estadoServidor = {
-          id_orden: ordenExistente.id_orden,
-          id_incidencia: ordenExistente.id_incidencia,
-          estado_actual: estadoActual,
-          diagnostico_tecnico: ordenExistente.diagnostico_tecnico ?? null,
-          fecha_cierre: ordenExistente.fecha_cierre ?? null,
-          ultima_actualizacion: ultimaActualizacion,
-        };
-
-        if (
-          ordenExistente.fecha_cierre ||
-          esEstadoSinAsignacionPermitida(
-            ultimoHistorial?.estado?.id_estado,
-            estadoActual,
-          )
-        ) {
-          throw new ConflictException({
-            statusCode: 409,
-            error: 'Conflict',
-            codigo: 'CONFLICTO_CONCURRENCIA',
-            message:
-              'Conflicto de concurrencia: la orden de trabajo o su incidencia ya fue cerrada en el servidor.',
-            estado_servidor: estadoServidor,
-          });
-        }
-
-        if (dto.fecha_referencia && ultimaActualizacion) {
-          const refMs = Date.parse(dto.fecha_referencia);
-          const serverMs = new Date(ultimaActualizacion).getTime();
-          if (!Number.isNaN(refMs) && !Number.isNaN(serverMs) && serverMs > refMs) {
-            throw new ConflictException({
-              statusCode: 409,
-              error: 'Conflict',
-              codigo: 'CONFLICTO_CONCURRENCIA',
-              message:
-                'Conflicto de concurrencia: la orden fue modificada en el servidor con posterioridad a la copia local del cliente.',
-              estado_servidor: estadoServidor,
-            });
-          }
-        }
-
-        if (dto.diagnostico_esperado !== undefined) {
-          const actualNorm = (ordenExistente.diagnostico_tecnico ?? '').trim();
-          const esperadoNorm = sanitizeStringXss(dto.diagnostico_esperado).trim();
-          if (actualNorm !== esperadoNorm) {
-            throw new ConflictException({
-              statusCode: 409,
-              error: 'Conflict',
-              codigo: 'CONFLICTO_CONCURRENCIA',
-              message:
-                'Conflicto de concurrencia: el diagnóstico técnico fue modificado por otro usuario antes de guardar.',
-              estado_servidor: estadoServidor,
-            });
-          }
-        }
-
-        const diagnosticoPrevioExacto = ordenExistente.diagnostico_tecnico ?? null;
-
-        // TAL-193 (CA2 / CA3): Escritura atómica Compare-And-Swap eliminando TOCTOU
-        let ordenActualizada: any;
-        if (typeof (transaction.ordenTrabajo as any)?.updateMany === 'function') {
-          const resultadoCas = await transaction.ordenTrabajo.updateMany({
-            where: {
-              id_orden: ordenExistente.id_orden,
-              id_tecnico: idUsuario,
-              fecha_cierre: null,
-              diagnostico_tecnico: diagnosticoPrevioExacto,
-            },
-            data: { diagnostico_tecnico: diagnosticoSanitizado },
-          });
-
-          if (resultadoCas.count === 0) {
-            const ordenFresca =
-              typeof (transaction.ordenTrabajo as any)?.findUnique === 'function'
-                ? await transaction.ordenTrabajo.findUnique({
-                    where: { id_orden: ordenExistente.id_orden },
-                  })
-                : null;
-            throw new ConflictException({
-              statusCode: 409,
-              error: 'Conflict',
-              codigo: 'CONFLICTO_CONCURRENCIA',
-              message:
-                'Conflicto de concurrencia: el diagnóstico técnico o el estado de la orden fue modificado simultáneamente por otra petición.',
-              estado_servidor: {
-                ...estadoServidor,
-                diagnostico_tecnico:
-                  ordenFresca?.diagnostico_tecnico ?? estadoServidor.diagnostico_tecnico,
-                fecha_cierre: ordenFresca?.fecha_cierre ?? estadoServidor.fecha_cierre,
-              },
-            });
-          }
-
-          ordenActualizada =
-            typeof (transaction.ordenTrabajo as any)?.findUnique === 'function'
-              ? (await transaction.ordenTrabajo.findUnique({
-                  where: { id_orden: ordenExistente.id_orden },
-                })) ?? {
-                  ...ordenExistente,
-                  diagnostico_tecnico: diagnosticoSanitizado,
-                }
-              : {
-                  ...ordenExistente,
-                  diagnostico_tecnico: diagnosticoSanitizado,
-                };
-        } else {
-          ordenActualizada = await transaction.ordenTrabajo.update({
-            where: { id_orden: ordenExistente.id_orden },
-            data: { diagnostico_tecnico: diagnosticoSanitizado },
-          });
-        }
-
-        if (
-          (diagnosticoPrevioExacto ?? '').trim() !== diagnosticoSanitizado &&
-          ultimoHistorial?.estado?.id_estado &&
-          typeof (transaction.historialEstados as any)?.create === 'function'
-        ) {
-          await transaction.historialEstados.create({
-            data: {
-              id_incidencia: ordenExistente.id_incidencia,
-              id_estado: ultimoHistorial.estado.id_estado,
-              id_usuario_cambio: idUsuario,
-              comentario: diagnosticoSanitizado.slice(0, 500),
-            },
-          });
-        }
-
-        return ordenActualizada;
-      }
-
-      throw new ForbiddenException(
-        'Acceso denegado: La incidencia debe tener una orden de trabajo asignada al técnico para registrar diagnóstico.',
+      throw new BadRequestException(
+        'El diagnóstico es obligatorio',
       );
+    }
+
+    if (!idUsuario) {
+      throw new BadRequestException(
+        'El ID del técnico es obligatorio',
+      );
+    }
+
+    const incidencia = await this.prisma.incidencias.findUnique({
+      where: { id_incidencia: dto.id_incidencia },
+      select: { id_incidencia: true },
     });
+
+    if (!incidencia) {
+      throw new NotFoundException('Incidencia no encontrada');
+    }
+
+    const ordenExistente = await this.prisma.ordenTrabajo.findFirst({
+      where: { id_incidencia: dto.id_incidencia },
+      orderBy: [
+        { fecha_creacion: 'desc' },
+        { id_orden: 'desc' },
+      ],
+    });
+
+    if (!ordenExistente) {
+      throw new ForbiddenException(
+        'La incidencia debe tener una orden de trabajo asignada para registrar el diagnóstico.',
+      );
+    }
+
+    return this.actualizarDiagnostico(
+      ordenExistente.id_orden,
+      dto.diagnostico_tecnico,
+      idUsuario,
+      rolUsuario,
+      dto.fecha_referencia,
+      dto.diagnostico_esperado,
+    );
   }
 }

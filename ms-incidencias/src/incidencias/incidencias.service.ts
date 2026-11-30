@@ -882,7 +882,11 @@ export class IncidenciasService {
           ...(incidencia.diagnostico_tecnico
             ? {
                 diagnostico_tecnico: incidencia.diagnostico_tecnico,
-                resolucion: incidencia.diagnostico_tecnico,
+              }
+            : {}),
+          ...(notificarResolucion && comentario
+            ? {
+                resolucion: comentario,
               }
             : {}),
         })
@@ -1240,6 +1244,7 @@ export class IncidenciasService {
           evento: 'INCIDENCIA_ACTUALIZADA',
           ...payloadWs,
           titulo: resultado.titulo,
+          resolucion: comentarioLimpio,
           ...(emailReportante
             ? { emailReportante, email: emailReportante }
             : {}),
