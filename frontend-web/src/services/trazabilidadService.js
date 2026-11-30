@@ -60,6 +60,10 @@ function resolverNombreReal({ nombreDirecto, objetoUsuario, idUsuario, mapaUsuar
     }
   }
 
+  if (idLimpio.toLowerCase() === '00000000-0000-4000-8000-000000000001') {
+    return 'Sistema (Mantenimiento Preventivo)';
+  }
+
   if (idLimpio) {
     return `${rolFallback} (#${idLimpio.substring(0, 8)})`;
   }

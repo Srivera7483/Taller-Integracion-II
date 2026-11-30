@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import MetricCard from '../components/MetricCard';
 import SkeletonCard from '../components/SkeletonCard';
@@ -23,7 +23,7 @@ import {
   sincronizarResumenMetricasEnVivo,
 } from '../utils/realtimeIncidencias';
 import api from '../services/api';
-import { getUsuarioActual, hasPermission } from '../services/authService';
+import { getAccessToken, getUsuarioActual, hasPermission } from '../services/authService';
 import {
   ESTADOS_INCIDENCIA_ID,
   esEstadoEnProceso,
@@ -49,8 +49,17 @@ const Dashboard = () => {
   const [resumenGlobal, setResumenGlobal] = useState(null);
   const [mapaActivos, setMapaActivos] = useState({});
   const [analiticaRefreshTick, setAnaliticaRefreshTick] = useState(0);
+  const montadoRef = useRef(true);
 
   useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!getAccessToken()) return undefined;
     let cancelado = false;
     api
       .get('/activos?limit=50', { skipGlobalErrorHandler: true })
@@ -72,9 +81,10 @@ const Dashboard = () => {
   }, []);
 
   const cargarResumenGlobal = useCallback(async () => {
+    if (!getAccessToken()) return;
     try {
       const res = await api.get('/incidencias/resumen');
-      if (res?.data && typeof res.data.total === 'number') {
+      if (montadoRef.current && res?.data && typeof res.data.total === 'number') {
         setResumenGlobal(res.data);
       }
     } catch {
@@ -87,12 +97,21 @@ const Dashboard = () => {
   }, [cargarResumenGlobal]);
 
   const fetchIncidenciasCallback = useCallback(async (page, limit) => {
+    if (!getAccessToken()) return [];
     try {
       const response = await api.get(`/incidencias?pagina=${page}&limite=${limit}`);
       const data = response.data.datos || response.data.data || response.data;
       return Array.isArray(data) ? data : [];
     } catch (error) {
-      showToast('Error de conexión con el servidor de Incidencias', 'error');
+      const sesionCerradaOCancelada =
+        !montadoRef.current ||
+        !getAccessToken() ||
+        error?.response?.status === 401 ||
+        error?.code === 'ERR_CANCELED' ||
+        error?.name === 'CanceledError';
+      if (!sesionCerradaOCancelada) {
+        showToast('Error de conexión con el servidor de Incidencias', 'error');
+      }
       throw error;
     }
   }, [showToast]);
@@ -402,12 +421,17 @@ const Dashboard = () => {
                       : esMiOrden && nombreSesionCompleto
                         ? nombreSesionCompleto
                         : null;
+                  const esSistemaCron =
+                    typeof inc.id_reportante === 'string' &&
+                    inc.id_reportante.trim().toLowerCase() === '00000000-0000-4000-8000-000000000001';
                   const nombreRepLimpio =
                     inc.nombre_reportante && !esUuid(inc.nombre_reportante)
                       ? inc.nombre_reportante
-                      : esMiReporte && nombreSesionCompleto
-                        ? nombreSesionCompleto
-                        : null;
+                      : esSistemaCron
+                        ? 'Sistema (Mantenimiento Preventivo)'
+                        : esMiReporte && nombreSesionCompleto
+                          ? nombreSesionCompleto
+                          : null;
 
                   const usuarioAsignado = nombreTecLimpio
                     ? `Técnico: ${nombreTecLimpio}`

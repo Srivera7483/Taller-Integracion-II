@@ -173,6 +173,72 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     expect(resultado.detalle[0].recurso_id).toBe('ev-100');
   });
 
+  it('rechaza subir_evidencia en lote cuando un REPORTANTE intenta adjuntar en una incidencia ajena', async () => {
+    txMock.incidencias.findUnique.mockResolvedValue({
+      id_incidencia: 'inc-1',
+      id_reportante: 'rep-dueno',
+    });
+    txMock.historialEstados.findFirst.mockResolvedValue({ id_estado: 1 });
+
+    const resultado = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-ev-rep-ajeno',
+          tipo: 'subir_evidencia',
+          payload: {
+            id_incidencia: 'inc-1',
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/foto.jpg',
+          },
+          timestamp_local: '2026-11-25T15:00:00.000Z',
+        },
+      ],
+      {
+        sub: 'rep-otro',
+        rol: 'REPORTANTE',
+        permissions: ['evidencias:subir'],
+      },
+    );
+
+    expect(resultado.statusCode).toBe(207);
+    expect(resultado.resumen).toEqual({ total: 1, exitosos: 0, errores: 1 });
+    expect(resultado.detalle[0].motivo).toContain('incidencias que tú reportaste');
+    expect(txMock.evidencia.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza subir_evidencia en lote cuando la incidencia ya está Cerrada (estado 8)', async () => {
+    txMock.incidencias.findUnique.mockResolvedValue({
+      id_incidencia: 'inc-1',
+      id_reportante: 'rep-1',
+    });
+    txMock.historialEstados.findFirst.mockResolvedValue({ id_estado: 8 });
+
+    const resultado = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-ev-cerrada',
+          tipo: 'subir_evidencia',
+          payload: {
+            id_incidencia: 'inc-1',
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/foto.jpg',
+          },
+          timestamp_local: '2026-11-25T15:00:00.000Z',
+        },
+      ],
+      {
+        sub: 'sup-1',
+        rol: 'SUPERVISOR',
+        permissions: ['evidencias:subir'],
+      },
+    );
+
+    expect(resultado.statusCode).toBe(207);
+    expect(resultado.resumen).toEqual({ total: 1, exitosos: 0, errores: 1 });
+    expect(resultado.detalle[0].motivo).toContain('incidencia cerrada');
+    expect(txMock.evidencia.create).not.toHaveBeenCalled();
+  });
+
   it('preserva prioridades baja, alta y critica (incluso con tilde) y rechaza prioridades desconocidas en lote', async () => {
     (incidenciasServiceMock.crear as jest.Mock).mockResolvedValue({
       id_incidencia: 'inc-critica-8e',

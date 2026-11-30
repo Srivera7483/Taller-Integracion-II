@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   FiChevronRight,
@@ -24,7 +24,7 @@ import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
 import ModalPrevisualizadorImagen from '../components/ModalPrevisualizadorImagen';
 import EvidenciaUploader from '../components/EvidenciaUploader';
 import { useToast } from '../context/ToastContext';
-import { getUsuarioActual, hasPermission } from '../services/authService';
+import { getAccessToken, getUsuarioActual, hasPermission } from '../services/authService';
 import {
   ESTADOS_INCIDENCIA_ID,
   TRANSICIONES_ESTADOS_RESPALDO,
@@ -209,6 +209,14 @@ const DetalleIncidencia = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [mostrarSubidorNuevo, setMostrarSubidorNuevo] = useState(false);
   const [imagenModal, setImagenModal] = useState({ url: null, nombre: null });
+  const montadoRef = useRef(true);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
 
   const usuarioSesion = getUsuarioActual();
   const rolUsuarioNorm = String(usuarioSesion?.rol || usuarioSesion?.role || '')
@@ -217,6 +225,7 @@ const DetalleIncidencia = () => {
     .trim()
     .toUpperCase();
   const esRolTecnico = rolUsuarioNorm === 'TECNICO';
+  const esRolReportante = rolUsuarioNorm === 'REPORTANTE';
   const nombreSesionCompleto =
     `${usuarioSesion?.nombre || ''} ${usuarioSesion?.apellido || ''}`.trim() ||
     usuarioSesion?.nombre ||
@@ -227,6 +236,9 @@ const DetalleIncidencia = () => {
   const puedeSubirEvidencia = hasPermission('evidencias:subir');
 
   const cargarIncidencia = async () => {
+    if (!getAccessToken()) {
+      return;
+    }
     try {
       setLoading(true);
       const [response, historialResp, transicionesResp] = await Promise.all([
@@ -274,9 +286,12 @@ const DetalleIncidencia = () => {
           null;
 
         // Resolver datos completos del activo antes de renderizar para evitar parpadeo y asegurar S/N
+        let activoNoEncontrado = false;
         if (apiData.id_activo && (!nombreActivo || !numeroSerieActivo)) {
           try {
-            const activoResp = await api.get(`/activos/${apiData.id_activo}`);
+            const activoResp = await api.get(`/activos/${apiData.id_activo}`, {
+              skipGlobalErrorHandler: true,
+            });
             const activoData = activoResp.data?.datos || activoResp.data;
             if (activoData) {
               nombreActivo =
@@ -296,7 +311,10 @@ const DetalleIncidencia = () => {
                 activoData.sn ||
                 null;
             }
-          } catch {
+          } catch (errActivo) {
+            if (errActivo?.response?.status === 404) {
+              activoNoEncontrado = true;
+            }
             // Si el activo no existe o no responde, se mantienen los campos recibidos desde la incidencia
           }
         }
@@ -334,19 +352,29 @@ const DetalleIncidencia = () => {
         }
 
         // Si el activo no vino enriquecido o es un UUID, resolverlo puntualmente por su ID/QR
-        if ((!nombreActivo || esUuid(nombreActivo)) && apiData.id_activo) {
+        // (evitando una segunda llamada redundante si GET /activos/:uuid ya devolvió 404)
+        if (
+          (!nombreActivo || esUuid(nombreActivo)) &&
+          apiData.id_activo &&
+          !(activoNoEncontrado && esUuid(apiData.id_activo))
+        ) {
           try {
             const activoResp = await api.get(
-              `/activos/validar-qr?codigoQr=${encodeURIComponent(apiData.id_activo)}`
+              `/activos/validar-qr?codigoQr=${encodeURIComponent(apiData.id_activo)}`,
+              { skipGlobalErrorHandler: true },
             );
             if (activoResp.data?.valido && activoResp.data?.activo) {
+              activoNoEncontrado = false;
               nombreActivo = activoResp.data.activo.nombre || nombreActivo;
               codigoQrActivo =
                 activoResp.data.activo.codigoQr ||
                 activoResp.data.activo.codigo_qr ||
                 codigoQrActivo;
             }
-          } catch {
+          } catch (errQr) {
+            if (errQr?.response?.status === 404) {
+              activoNoEncontrado = true;
+            }
             // Silencioso ante fallo de resolución secundaria
           }
         }
@@ -394,6 +422,8 @@ const DetalleIncidencia = () => {
           nombre_activo: nombreActivo,
           codigo_qr_activo: codigoQrActivo,
           numero_serie_activo: numeroSerieActivo,
+          activo_no_encontrado: activoNoEncontrado && !nombreActivo,
+          id_reportante: apiData.id_reportante || null,
           nombre_reportante: apiData.nombre_reportante || null,
           prioridad: apiData.prioridad ?? null,
           prioridad_relativa: apiData.prioridad_relativa ?? null,
@@ -411,10 +441,21 @@ const DetalleIncidencia = () => {
         });
       }
     } catch (err) {
+      const sesionCerradaOCancelada =
+        !montadoRef.current ||
+        !getAccessToken() ||
+        err?.response?.status === 401 ||
+        err?.code === 'ERR_CANCELED' ||
+        err?.name === 'CanceledError';
+      if (sesionCerradaOCancelada) {
+        return;
+      }
       setError(err);
       showToast('Error al conectar con la base de datos de incidencias', 'error');
     } finally {
-      setLoading(false);
+      if (montadoRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -527,6 +568,15 @@ const DetalleIncidencia = () => {
     if (esRolTecnico && !asignadaAlTecnicoActual && !reportadaPorUsuarioActual) {
       showToast(
         'Acceso denegado: Solo puedes añadir evidencias a incidencias que hayas reportado o que estén asignadas a tu usuario.',
+        'error'
+      );
+      setMostrarSubidorNuevo(false);
+      return;
+    }
+
+    if (esRolReportante && !reportadaPorUsuarioActual) {
+      showToast(
+        'Acceso denegado: Solo puedes añadir evidencias a las incidencias que tú reportaste.',
         'error'
       );
       setMostrarSubidorNuevo(false);
@@ -701,6 +751,7 @@ const DetalleIncidencia = () => {
   const puedeSubirEvidenciaEnIncidencia =
     puedeSubirEvidencia &&
     (!esRolTecnico || esTecnicoAsignado || esReportantePropio) &&
+    (!esRolReportante || esReportantePropio) &&
     !estaCerradaDefinitiva;
 
   const evidencias = Array.isArray(incidencia.evidencias) ? incidencia.evidencias : [];
@@ -771,6 +822,11 @@ const DetalleIncidencia = () => {
                 {incidencia.numero_serie_activo && (
                   <span className="inline-block text-xs font-mono text-gray-700 bg-gray-100 px-2 py-0.5 rounded border border-gray-200">
                     S/N: {incidencia.numero_serie_activo}
+                  </span>
+                )}
+                {incidencia.activo_no_encontrado && (
+                  <span className="inline-block text-[11px] font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                    No encontrado en el inventario actual
                   </span>
                 )}
               </div>
@@ -938,9 +994,15 @@ const DetalleIncidencia = () => {
           )}
         </div>
 
-        {puedeSubirEvidencia && esRolTecnico && !esTecnicoAsignado && (
+        {puedeSubirEvidencia && !estaCerradaDefinitiva && esRolTecnico && !esTecnicoAsignado && !esReportantePropio && (
           <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-            Solo el técnico asignado a esta incidencia puede añadir evidencias fotográficas.
+            Solo el técnico asignado o el reportante de esta incidencia puede añadir evidencias fotográficas.
+          </p>
+        )}
+
+        {puedeSubirEvidencia && !estaCerradaDefinitiva && esRolReportante && !esReportantePropio && (
+          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            Solo puedes añadir evidencias fotográficas a las incidencias que tú hayas reportado.
           </p>
         )}
 

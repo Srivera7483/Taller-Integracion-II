@@ -355,11 +355,15 @@ export const obtenerUsuarioActualRemoto = async () => {
  */
 export const cerrarSesion = async () => {
   try {
-    await api.post('/autenticacion/cerrar-sesion').catch(async (err) => {
-      if (err.response?.status === 404) {
-        await api.post('/auth/logout').catch(() => {});
-      }
-    });
+    await api
+      .post('/autenticacion/cerrar-sesion', {}, { skipGlobalErrorHandler: true })
+      .catch(async (err) => {
+        if (err.response?.status === 404) {
+          await api
+            .post('/auth/logout', {}, { skipGlobalErrorHandler: true })
+            .catch(() => {});
+        }
+      });
   } finally {
     await limpiarSesion();
   }

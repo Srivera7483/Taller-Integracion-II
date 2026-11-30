@@ -270,7 +270,9 @@ export class SincronizacionService {
       );
     }
 
-    const esRolTecnico = this.normalizarRol(rolUsuario) === 'TECNICO';
+    const rolNormalizado = this.normalizarRol(rolUsuario);
+    const esRolTecnico = rolNormalizado === 'TECNICO';
+    const esRolReportante = rolNormalizado === 'REPORTANTE';
 
     const evidencia = await this.prisma.$transaction(async (tx) => {
       const incidencia = await tx.incidencias.findUnique({
@@ -280,7 +282,30 @@ export class SincronizacionService {
         throw new NotFoundException('La incidencia referenciada no existe');
       }
 
-      if (esRolTecnico) {
+      const ultimoHistorial =
+        typeof (tx.historialEstados as any)?.findFirst === 'function'
+          ? await tx.historialEstados.findFirst({
+              where: { id_incidencia: idIncidencia },
+              orderBy: [{ fecha_creacion: 'desc' }, { id_historial: 'desc' }],
+              select: { id_estado: true },
+            })
+          : null;
+      if (ultimoHistorial?.id_estado === ESTADOS_INCIDENCIA_ID.CERRADA) {
+        throw new ConflictException(
+          'No se pueden agregar evidencias a una incidencia cerrada.',
+        );
+      }
+
+      if (esRolReportante) {
+        const esReportantePropio =
+          Boolean((incidencia as any).id_reportante) &&
+          (incidencia as any).id_reportante === idUsuario;
+        if (!esReportantePropio) {
+          throw new ForbiddenException(
+            'Acceso denegado: Solo puedes añadir evidencias a las incidencias que tú reportaste.',
+          );
+        }
+      } else if (esRolTecnico) {
         const esReportantePropio =
           Boolean((incidencia as any).id_reportante) &&
           (incidencia as any).id_reportante === idUsuario;

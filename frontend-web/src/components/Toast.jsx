@@ -125,7 +125,7 @@ const Toast = () => {
   useEffect(() => {
     if (prevSessionKeyRef.current && prevSessionKeyRef.current !== sessionKey) {
       dedupeMapRef.current.clear();
-      if (actionUrl) {
+      if (!sessionKey || actionUrl) {
         hideToast();
       }
     }

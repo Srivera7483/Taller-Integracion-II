@@ -37,6 +37,14 @@ import {
 } from './estados-incidencia.config';
 import { sanitizeStringXss } from '../validators/sanitize-xss.pipe';
 
+const SYSTEM_CRON_REPORTER_ID = '00000000-0000-4000-8000-000000000001';
+const SYSTEM_CRON_USUARIO = {
+  nombre: 'Sistema',
+  apellido: '(Mantenimiento Preventivo)',
+  email: 'cron-mantenimientos@uct.cl',
+};
+const SYSTEM_CRON_DISPLAY_NAME = `${SYSTEM_CRON_USUARIO.nombre} ${SYSTEM_CRON_USUARIO.apellido}`;
+
 const incidenciaConEstadoActual = {
   include: {
     historial_estados: {
@@ -897,9 +905,11 @@ export class IncidenciasService {
       this.resolverUsuarios(authHeader),
     ]);
     return historial.map((evento) => {
-      const usuarioInfo = evento.id_usuario_cambio
-        ? usuariosPorId.get(evento.id_usuario_cambio)
-        : undefined;
+      const esSistemaCron = this.esUsuarioSistemaCron(evento.id_usuario_cambio);
+      const usuarioInfo =
+        (evento.id_usuario_cambio
+          ? usuariosPorId.get(evento.id_usuario_cambio)
+          : undefined) ?? (esSistemaCron ? SYSTEM_CRON_USUARIO : undefined);
       const nombreUsuario = usuarioInfo
         ? `${usuarioInfo.nombre || ''} ${usuarioInfo.apellido || ''}`.trim() ||
           usuarioInfo.email ||
@@ -943,10 +953,38 @@ export class IncidenciasService {
     });
     if (!incidencia) throw new NotFoundException('Incidencia no encontrada');
 
+    const ultimoHistorial =
+      typeof (this.prisma.historialEstados as any)?.findFirst === 'function'
+        ? await this.prisma.historialEstados.findFirst({
+            where: { id_incidencia: id },
+            orderBy: [{ fecha_creacion: 'desc' }, { id_historial: 'desc' }],
+            select: { id_estado: true },
+          })
+        : null;
+    if (ultimoHistorial?.id_estado === ESTADOS_INCIDENCIA_ID.CERRADA) {
+      throw new ConflictException(
+        'No se pueden agregar evidencias a una incidencia cerrada.',
+      );
+    }
+
     if (usuario) {
       const rolNorm = this.normalizarRol(usuario.rol || usuario.role || '');
-      if (rolNorm === 'TECNICO') {
-        const idUsuario = usuario.sub || usuario.userId;
+      const idUsuario = usuario.sub || usuario.userId;
+      if (rolNorm === 'REPORTANTE') {
+        if (!idUsuario) {
+          throw new ForbiddenException(
+            'Acceso denegado: No se pudo verificar la identidad del reportante autenticado.',
+          );
+        }
+        const esReportantePropio =
+          Boolean(incidencia.id_reportante) &&
+          incidencia.id_reportante === idUsuario;
+        if (!esReportantePropio) {
+          throw new ForbiddenException(
+            'Acceso denegado: Solo puedes añadir evidencias a las incidencias que tú reportaste.',
+          );
+        }
+      } else if (rolNorm === 'TECNICO') {
         if (!idUsuario) {
           throw new ForbiddenException(
             'Acceso denegado: No se pudo verificar la identidad del técnico autenticado.',
@@ -1710,6 +1748,13 @@ export class IncidenciasService {
       .toUpperCase();
   }
 
+  private esUsuarioSistemaCron(idUsuario?: string | null): boolean {
+    return (
+      typeof idUsuario === 'string' &&
+      idUsuario.trim().toLowerCase() === SYSTEM_CRON_REPORTER_ID
+    );
+  }
+
   private toApiIncidencia(
     incidencia: IncidenciaConEstadoActual,
     resolutores?: {
@@ -1730,7 +1775,11 @@ export class IncidenciasService {
     const formatearUsuario = (idUsuario?: string | null): string | null => {
       if (!idUsuario) return null;
       const u = resolutores?.usuariosPorId?.get(idUsuario);
-      if (!u) return null;
+      if (!u) {
+        return this.esUsuarioSistemaCron(idUsuario)
+          ? SYSTEM_CRON_DISPLAY_NAME
+          : null;
+      }
       return `${u.nombre || ''} ${u.apellido || ''}`.trim() || u.email || null;
     };
 

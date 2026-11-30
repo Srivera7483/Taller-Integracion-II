@@ -5,7 +5,7 @@ import StatusFilter from '../components/StatusFilter';
 import SkeletonTable from '../components/SkeletonTable';
 import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
 import BotonExportarExcel from '../components/BotonExportarExcel';
-import { hasPermission } from '../services/authService';
+import { getAccessToken, hasPermission } from '../services/authService';
 import { useWebSocket } from '../hooks/useWebSocket';
 import {
   aplicarActualizacionIncidenciaEnVivo,
@@ -52,6 +52,7 @@ const Incidencias = () => {
   const [autocompletadoAbierto, setAutocompletadoAbierto] = useState(false);
   const [indiceSugerenciaActiva, setIndiceSugerenciaActiva] = useState(-1);
   const contenedorBuscadorRef = useRef(null);
+  const montadoRef = useRef(true);
   const [filtroAlcance, setFiltroAlcance] = useState('Todas');
   const [filtroEstado, setFiltroEstado] = useState('Todos');
   const [filtroPrioridad, setFiltroPrioridad] = useState('Todas');
@@ -167,6 +168,9 @@ const Incidencias = () => {
   };
 
   const cargarIncidenciasReales = useCallback(async ({ silent = false } = {}) => {
+    if (!getAccessToken()) {
+      return;
+    }
     try {
       if (!silent) {
         setLoading(true);
@@ -177,7 +181,7 @@ const Incidencias = () => {
       }
       if (filtroAlcance === 'Mis Asignadas' && idUsuarioActual) {
         params.id_tecnico = idUsuarioActual;
-      } else if (filtroAlcance === 'Mis Incidencias' && idUsuarioActual) {
+      } else if (filtroAlcance === 'Reportadas por mí' && idUsuarioActual) {
         params.id_reportante = idUsuarioActual;
       }
 
@@ -192,6 +196,9 @@ const Incidencias = () => {
           ? api.get('/incidencias/resumen').catch(() => null)
           : Promise.resolve(null),
       ]);
+      if (!montadoRef.current || !getAccessToken()) {
+        return;
+      }
       const datos = response.data?.datos || response.data?.data || response.data || [];
       const lista = Array.isArray(datos) ? datos : [];
       setIncidencias(lista);
@@ -210,8 +217,20 @@ const Incidencias = () => {
         setTotalGlobal(null);
       }
     } catch (error) {
+      const sesionCerradaOCancelada =
+        !montadoRef.current ||
+        !getAccessToken() ||
+        error?.response?.status === 401 ||
+        error?.code === 'ERR_CANCELED' ||
+        error?.name === 'CanceledError';
+      if (sesionCerradaOCancelada) {
+        return;
+      }
       // TAL-195 Criterio 2: Si se pierde la conexión, lee las órdenes desde IndexedDB sin arrojar error
       const ordenesOffline = await obtenerOrdenesOffline().catch(() => []);
+      if (!montadoRef.current || !getAccessToken()) {
+        return;
+      }
       if (ordenesOffline.length > 0) {
         setIncidencias(ordenesOffline);
         setTotalGlobal(ordenesOffline.length);
@@ -222,7 +241,7 @@ const Incidencias = () => {
         showToast('Error al conectar con la base de datos de incidencias', 'error');
       }
     } finally {
-      if (!silent) {
+      if (!silent && montadoRef.current) {
         setLoading(false);
       }
     }
@@ -254,6 +273,14 @@ const Incidencias = () => {
   );
 
   useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!getAccessToken()) return undefined;
     let cancelado = false;
     api
       .get('/activos?limit=50', { skipGlobalErrorHandler: true })
@@ -301,7 +328,7 @@ const Incidencias = () => {
       acc['Todas'] = (acc['Todas'] || 0) + 1;
 
       if (esIncidenciaReportadaPorMi(inc)) {
-        acc['Mis Incidencias'] = (acc['Mis Incidencias'] || 0) + 1;
+        acc['Reportadas por mí'] = (acc['Reportadas por mí'] || 0) + 1;
       }
 
       if (esIncidenciaAsignadaAMi(inc)) {
@@ -311,7 +338,7 @@ const Incidencias = () => {
     },
     {
       Todas: 0,
-      'Mis Incidencias': 0,
+      'Reportadas por mí': 0,
       'Mis Asignadas': 0,
     },
   );
@@ -412,7 +439,7 @@ const Incidencias = () => {
     const matchBusqueda = !texto || coincideTitulo || coincideActivo || coincideTecnico || coincideId;
 
     let matchAlcance = true;
-    if (filtroAlcance === 'Mis Incidencias') {
+    if (filtroAlcance === 'Reportadas por mí') {
       matchAlcance = esIncidenciaReportadaPorMi(inc);
     } else if (filtroAlcance === 'Mis Asignadas') {
       matchAlcance = esIncidenciaAsignadaAMi(inc);
@@ -619,7 +646,7 @@ const Incidencias = () => {
           <StatusFilter
             options={[
               'Todas',
-              ...(puedeCrearIncidencias ? ['Mis Incidencias'] : []),
+              ...(puedeCrearIncidencias ? ['Reportadas por mí'] : []),
               ...(puedeResolver ? ['Mis Asignadas'] : []),
             ]}
             activeFilter={filtroAlcance}

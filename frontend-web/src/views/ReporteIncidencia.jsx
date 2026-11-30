@@ -3,9 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   FiChevronRight,
   FiHelpCircle,
-  FiShield,
-  FiAlertTriangle,
-  FiPhoneCall
+  FiAlertTriangle
 } from 'react-icons/fi';
 import FormularioReporteIncidencia from '../components/FormularioReporteIncidencia';
 
@@ -26,18 +24,13 @@ const ReporteIncidencia = () => {
       </nav>
 
       {/* Header Banner */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-900 tracking-tight">
-            Reportar Nueva Incidencia
-          </h2>
-          <p className="text-gray-600 text-sm mt-1">
-            Completa el formulario a continuación para notificar al equipo de infraestructura sobre una falla o anomalía operativa.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 px-3 py-1.5 bg-primary-50 text-primary text-xs font-semibold rounded-lg border border-primary-200 self-start md:self-auto">
-          <FiShield className="w-4 h-4" aria-hidden="true" /> Mesa de Ayuda Activa (24/7)
-        </div>
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+        <h2 className="text-2xl font-bold text-gray-900 tracking-tight">
+          Reportar Nueva Incidencia
+        </h2>
+        <p className="text-gray-600 text-sm mt-1">
+          Completa el formulario a continuación para notificar al equipo de infraestructura sobre una falla o anomalía operativa.
+        </p>
       </div>
 
       {/* Main Grid: Formulario + Panel Lateral Informativo */}
@@ -80,42 +73,25 @@ const ReporteIncidencia = () => {
           {/* Tarjeta: Criterios de Severidad */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-3">
             <h3 className="font-semibold text-gray-800 text-sm flex items-center gap-2">
-              <FiAlertTriangle className="text-amber-500 w-4 h-4" />
+              <FiAlertTriangle className="text-amber-500 w-4 h-4" aria-hidden="true" />
               Niveles de Prioridad
             </h3>
             <div className="space-y-2 text-xs">
-              <div className="p-2.5 rounded-lg bg-red-50 text-red-800 border border-red-100">
-                <span className="font-bold">Crítica:</span> Interrupción total de servicios centrales o afectación de clientes externos.
+              <div className="p-2.5 rounded-lg bg-purple-50 text-purple-900 border border-purple-200">
+                <span className="font-bold">Crítica:</span> Detención total o riesgo crítico inmediato en servicios centrales, salas o infraestructura clave.
               </div>
-              <div className="p-2.5 rounded-lg bg-orange-50 text-orange-800 border border-orange-100">
-                <span className="font-bold">Alta:</span> Falla importante que degrada el rendimiento de infraestructura clave sin respaldo inmediato.
+              <div className="p-2.5 rounded-lg bg-red-50 text-red-800 border border-red-200">
+                <span className="font-bold">Alta:</span> Afectación relevante en la operación de equipos o servicios clave sin respaldo inmediato.
               </div>
-              <div className="p-2.5 rounded-lg bg-yellow-50 text-yellow-800 border border-yellow-100">
-                <span className="font-bold">Media / Baja:</span> Incidencias menores, problemas en terminales individuales o solicitudes no urgentes.
+              <div className="p-2.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-200">
+                <span className="font-bold">Media:</span> Afectación moderada que cuenta con alternativa temporal de operación.
               </div>
-              <p className="text-[11px] text-gray-500 pt-1 italic">
-                * La prioridad operativa final es evaluada y asignada por el Supervisor al derivar la orden de trabajo.
+              <div className="p-2.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
+                <span className="font-bold">Baja:</span> Incidencias menores en terminales individuales o anomalías sin interrupción operativa.
+              </div>
+              <p className="text-[11px] text-gray-600 pt-1 italic">
+                * La prioridad operativa es evaluada y clasificada por el Supervisor durante la revisión de la incidencia y puede escalarse automáticamente según SLA.
               </p>
-            </div>
-          </div>
-
-
-          {/* Tarjeta: Contacto de Emergencia */}
-          <div className="bg-slate-900 text-slate-100 rounded-xl p-5 shadow-sm space-y-3">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-primary-500/20 text-primary-300 flex items-center justify-center">
-                <FiPhoneCall className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold">¿Incidente Catastrófico?</h3>
-                <p className="text-xs text-slate-300">Canal directo con el NOC</p>
-              </div>
-            </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Si la falla paraliza completamente el centro de datos o la operación productiva, notifica de inmediato a la extensión de guardia:
-            </p>
-            <div className="bg-slate-800/80 rounded-lg py-2 px-3 text-center font-mono text-sm font-bold text-primary-300 border border-slate-700">
-              Ext. 9911 / noc@infra.local
             </div>
           </div>
         </div>

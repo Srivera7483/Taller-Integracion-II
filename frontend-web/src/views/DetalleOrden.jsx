@@ -141,7 +141,8 @@ const DetalleOrden = () => {
         if ((!nombreActivo || esUuid(nombreActivo)) && idActivo) {
           try {
             const activoResp = await api.get(
-              `/activos/validar-qr?codigoQr=${encodeURIComponent(idActivo)}`
+              `/activos/validar-qr?codigoQr=${encodeURIComponent(idActivo)}`,
+              { skipGlobalErrorHandler: true },
             );
             if (activoResp.data?.valido && activoResp.data?.activo) {
               nombreActivo = activoResp.data.activo.nombre || nombreActivo;

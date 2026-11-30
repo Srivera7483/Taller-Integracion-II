@@ -899,6 +899,7 @@ const transaction = {
       ordenTrabajo: { findFirst: jest.fn() },
       evidencia: { count: jest.fn(), create: jest.fn() },
       tipoEvidencia: { findUnique: jest.fn() },
+      historialEstados: { findFirst: jest.fn() },
     };
     const cloudinaryReal = new (require('./cloudinary.service').CloudinaryService)();
     const serviceEvidencias = new IncidenciasService(
@@ -913,7 +914,11 @@ const transaction = {
 
     beforeEach(() => {
       jest.clearAllMocks();
-      prismaEvidencias.incidencias.findUnique.mockResolvedValue({ id_incidencia: 'inc-1' });
+      prismaEvidencias.incidencias.findUnique.mockResolvedValue({
+        id_incidencia: 'inc-1',
+        id_reportante: 'rep-1',
+      });
+      prismaEvidencias.historialEstados.findFirst.mockResolvedValue({ id_estado: 1 });
       prismaEvidencias.evidencia.count.mockResolvedValue(0);
       prismaEvidencias.tipoEvidencia.findUnique.mockResolvedValue({
         id_tipo_evidencia: 1,
@@ -986,7 +991,7 @@ const transaction = {
       expect(prismaEvidencias.evidencia.create).toHaveBeenCalledTimes(1);
     });
 
-    it('permite que un SUPERVISOR o REPORTANTE suba evidencia sin exigir orden asignada', async () => {
+    it('permite que un SUPERVISOR suba evidencia en incidencias abiertas sin exigir orden asignada', async () => {
       prismaEvidencias.ordenTrabajo.findFirst.mockResolvedValue(null);
 
       const res = await serviceEvidencias.crearEvidencia(
@@ -1000,6 +1005,53 @@ const transaction = {
       );
 
       expect(res.id_evidencia).toBe('ev-1');
+    });
+
+    it('rechaza con ForbiddenException si un REPORTANTE intenta subir evidencia a una incidencia ajena', async () => {
+      await expect(
+        serviceEvidencias.crearEvidencia(
+          'inc-1',
+          {
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg',
+          },
+          undefined,
+          { sub: 'rep-ajeno', rol: 'REPORTANTE' },
+        ),
+      ).rejects.toThrow('Solo puedes añadir evidencias a las incidencias que tú reportaste');
+      expect(prismaEvidencias.evidencia.create).not.toHaveBeenCalled();
+    });
+
+    it('permite que un REPORTANTE suba evidencia a una incidencia que él mismo reportó', async () => {
+      const res = await serviceEvidencias.crearEvidencia(
+        'inc-1',
+        {
+          id_tipo_evidencia: 1,
+          url_evidencia: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg',
+        },
+        undefined,
+        { sub: 'rep-1', rol: 'REPORTANTE' },
+      );
+
+      expect(res.id_evidencia).toBe('ev-1');
+      expect(prismaEvidencias.evidencia.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('rechaza con ConflictException subir evidencias cuando la incidencia está Cerrada (estado 8)', async () => {
+      prismaEvidencias.historialEstados.findFirst.mockResolvedValue({ id_estado: 8 });
+
+      await expect(
+        serviceEvidencias.crearEvidencia(
+          'inc-1',
+          {
+            id_tipo_evidencia: 1,
+            url_evidencia: 'https://res.cloudinary.com/demo/image/upload/v1/foto.jpg',
+          },
+          undefined,
+          { sub: 'sup-1', rol: 'SUPERVISOR' },
+        ),
+      ).rejects.toThrow('incidencia cerrada');
+      expect(prismaEvidencias.evidencia.create).not.toHaveBeenCalled();
     });
 
     it('CloudinaryService lanza BadGatewayException sin generar URLs ficticias cuando faltan credenciales', async () => {
@@ -1671,6 +1723,65 @@ const transaction = {
       expect(stats.promedioHorasTotal).toBe(4);
       expect(stats.desglosePorTecnico).toHaveLength(1);
       expect(stats.desglosePorTecnico[0].id_tecnico).toBe('tec-2');
+    });
+
+    it('resuelve el UUID del CronJob preventivo (00000000-...) como Sistema (Mantenimiento Preventivo) en incidencias e historial', async () => {
+      const cronUuid = '00000000-0000-4000-8000-000000000001';
+      const prismaLocal = {
+        incidencias: {
+          findUnique: jest.fn().mockResolvedValue({
+            id_incidencia: 'inc-cron-1',
+            id_activo: 'act-1',
+            id_reportante: cronUuid,
+            titulo: 'Mantenimiento Preventivo Programado',
+            descripcion: 'Generado automáticamente por el CronJob preventivo',
+            prioridad: 'alta',
+            fecha_creacion: new Date('2026-11-30T00:00:00Z'),
+            historial_estados: [
+              {
+                id_historial: 'h-cron-1',
+                id_estado: 1,
+                id_usuario_cambio: cronUuid,
+                comentario: null,
+                fecha_creacion: new Date('2026-11-30T00:00:00Z'),
+                estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' },
+              },
+            ],
+            evidencias: [],
+            ordenes_trabajo: [],
+          }),
+        },
+        historialEstados: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id_historial: 'h-cron-1',
+              id_incidencia: 'inc-cron-1',
+              id_usuario_cambio: cronUuid,
+              comentario: null,
+              fecha_creacion: new Date('2026-11-30T00:00:00Z'),
+              estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' },
+            },
+          ]),
+        },
+      } as any;
+
+      const svc = new IncidenciasService(prismaLocal, {
+        get: jest.fn(),
+        post: jest.fn(),
+      } as any);
+
+      const detalle = await svc.obtener('inc-cron-1');
+      expect(detalle.nombre_reportante).toBe('Sistema (Mantenimiento Preventivo)');
+      expect(detalle.nombre_usuario_ultimo_cambio).toBe(
+        'Sistema (Mantenimiento Preventivo)',
+      );
+
+      const historial = await svc.listarHistorial('inc-cron-1');
+      expect(historial[0].nombre_usuario).toBe('Sistema (Mantenimiento Preventivo)');
+      expect(historial[0].usuario_cambio).toEqual({
+        nombre: 'Sistema',
+        apellido: '(Mantenimiento Preventivo)',
+      });
     });
   });
 });
