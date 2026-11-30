@@ -38,7 +38,11 @@ export class MantenimientosCron {
         email: 'cron-mantenimientos@uct.cl',
         rol: 'SUPERVISOR',
         tokenUse: 'access',
-        permissions: ['incidencias:crear', 'incidencias:ver'],
+        permissions: [
+          'incidencias:crear',
+          'incidencias:ver',
+          'incidencias:clasificar_prioridad',
+        ],
       },
       { expiresIn: '5m' },
     );

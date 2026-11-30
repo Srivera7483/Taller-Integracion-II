@@ -62,7 +62,11 @@ describe('MantenimientosCron', () => {
     expect(spyFind).toHaveBeenCalled();
     expect(spySign).toHaveBeenCalledWith(
       expect.objectContaining({
-        permissions: expect.arrayContaining(['incidencias:crear']),
+        tokenUse: 'access',
+        permissions: expect.arrayContaining([
+          'incidencias:crear',
+          'incidencias:clasificar_prioridad',
+        ]),
       }),
       expect.any(Object),
     );
