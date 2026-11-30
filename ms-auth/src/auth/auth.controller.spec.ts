@@ -16,6 +16,7 @@ describe('AuthController', () => {
       refresh: vi.fn(),
       updateUserRole: vi.fn(),
       deleteUser: vi.fn(),
+      reactivateUser: vi.fn(),
       getAuthenticatedUser: vi.fn(),
     } as unknown as AuthService;
 
@@ -196,6 +197,25 @@ describe('AuthController', () => {
       expect(
         Reflect.getMetadata(ROLES_KEY, AuthController.prototype.deleteUser),
       ).toBeUndefined();
+
+      expect(
+        Reflect.getMetadata(PERMISSIONS_KEY, AuthController.prototype.reactivateUser),
+      ).toEqual(['usuarios:gestionar']);
+      expect(
+        Reflect.getMetadata(ROLES_KEY, AuthController.prototype.reactivateUser),
+      ).toBeUndefined();
+    });
+  });
+
+  describe('reactivateUser', () => {
+    it('debe delegar la reactivación de usuario al servicio', async () => {
+      const expected = { message: 'Usuario reactivado exitosamente', id_usuario: 'uuid-baja' };
+      const spy = vi.spyOn(authServiceMock, 'reactivateUser').mockResolvedValue(expected as any);
+
+      const result = await authController.reactivateUser('uuid-baja');
+
+      expect(spy).toHaveBeenCalledWith('uuid-baja');
+      expect(result).toEqual(expected);
     });
   });
 });

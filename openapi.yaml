@@ -477,6 +477,17 @@ paths:
               - SUPERVISOR
               - TECNICO
               - ADMINISTRADOR
+        - name: estado
+          in: query
+          required: false
+          description: Filtra usuarios por estado operativo (`activo` por defecto, `inactivo` para cuentas dadas de baja o `todos`).
+          schema:
+            type: string
+            enum:
+              - activo
+              - inactivo
+              - todos
+            default: activo
       responses:
         '200':
           description: Pagina de usuarios registrados con metadatos de paginacion en espanol e ingles.
@@ -585,6 +596,35 @@ paths:
             application/json:
               schema:
                 type: object
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /usuarios/{id_usuario}/reactivar:
+    patch:
+      tags:
+        - Autenticacion
+      summary: Reactivar (reincorporar) un usuario dado de baja
+      description: |
+        Requiere permiso PBAC `usuarios:gestionar` (ADMINISTRADOR). Limpia `fecha_eliminacion`,
+        restaura el acceso conservando el mismo `id_usuario` historico y asigna el rol base `REPORTANTE`.
+      operationId: reactivarUsuario
+      parameters:
+        - $ref: '#/components/parameters/IdUsuario'
+      responses:
+        '200':
+          description: Usuario reactivado exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsuarioReactivadoResponse'
         '400':
           $ref: '#/components/responses/DatosInvalidos'
         '401':
@@ -3089,6 +3129,22 @@ components:
         id_usuario:
           type: string
           format: uuid
+
+    UsuarioReactivadoResponse:
+      type: object
+      required:
+        - message
+        - id_usuario
+        - usuario
+      properties:
+        message:
+          type: string
+          example: Usuario reactivado exitosamente
+        id_usuario:
+          type: string
+          format: uuid
+        usuario:
+          $ref: '#/components/schemas/UsuarioListado'
 
     NuevoActivo:
       type: object

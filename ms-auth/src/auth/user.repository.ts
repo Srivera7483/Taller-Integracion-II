@@ -53,10 +53,29 @@ export class UserRepository {
     });
   }
 
-  async findMany(page: number = 1, limit: number = 15, rol?: string) {
+  async reactivate(id: string) {
+    return await this.prisma.user.update({
+      where: { id },
+      data: {
+        fechaEliminacion: null,
+        role: {
+          connect: { nombreRol: 'REPORTANTE' },
+        },
+      },
+      include: { role: true },
+    });
+  }
+
+  async findMany(page: number = 1, limit: number = 15, rol?: string, estado?: string) {
     const take = Math.max(1, Math.min(50, limit));
     const skip = (Math.max(1, page) - 1) * take;
-    const where: any = { fechaEliminacion: null };
+    const estadoNormalizado = (estado ?? 'activo').trim().toLowerCase();
+    const where: any = {};
+    if (estadoNormalizado === 'inactivo') {
+      where.fechaEliminacion = { not: null };
+    } else if (estadoNormalizado !== 'todos') {
+      where.fechaEliminacion = null;
+    }
     if (rol && rol.trim()) {
       where.role = { nombreRol: rol.trim().toUpperCase() };
     }

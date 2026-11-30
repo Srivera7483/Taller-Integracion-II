@@ -138,6 +138,14 @@ export class AuthController {
       : await this.authService.updateUserRole(id, updateRoleDto);
   }
 
+  @Patch('usuarios/:id/reactivar')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('usuarios:gestionar')
+  async reactivateUser(@Param('id') id: string) {
+    return await this.authService.reactivateUser(id);
+  }
+
   @Delete('usuarios/:id')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -171,10 +179,11 @@ export class AuthController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('rol') rol?: string,
+    @Query('estado') estado?: string,
   ) {
     const pageNum = Math.max(1, parseInt(page || '1', 10) || 1);
     const limitNum = Math.max(1, Math.min(50, parseInt(limit || '15', 10) || 15));
-    return await this.authService.listUsers(pageNum, limitNum, rol);
+    return await this.authService.listUsers(pageNum, limitNum, rol, estado);
   }
 
   @Post(['register', 'registro'])

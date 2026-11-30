@@ -2,14 +2,12 @@ import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom';
 import {
   FiSearch,
-  FiPlus,
   FiTrash2,
   FiX,
   FiShield,
   FiAlertTriangle,
-  FiEye,
-  FiEyeOff,
   FiRefreshCw,
+  FiRotateCcw,
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
 import SkeletonTable from '../components/SkeletonTable';
@@ -18,7 +16,7 @@ import {
   fetchUsuarios,
   cambiarRolUsuario,
   eliminarUsuario,
-  crearUsuarioAdmin,
+  reactivarUsuario,
 } from '../services/usuariosService';
 import { getUsuarioActual, hasPermission } from '../services/authService';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
@@ -27,7 +25,6 @@ import { formatearFechaChile } from '../utils/fechaChile';
 
 const ROLES_SISTEMA = ['ADMINISTRADOR', 'SUPERVISOR', 'TECNICO', 'REPORTANTE'];
 const SEGUNDOS_CONFIRMACION_BAJA = 5;
-const REGEX_CORREO_UCT = /^[^\s@]+@(?:alu\.)?uct\.cl$/i;
 
 const normalizarTexto = (valor) =>
   String(valor || '')
@@ -53,48 +50,18 @@ const Usuarios = () => {
 
   const [terminoBusqueda, setTerminoBusqueda] = useState('');
   const [filtroRol, setFiltroRol] = useState('Todos');
+  const [filtroEstado, setFiltroEstado] = useState('activo');
   const [actualizandoRolId, setActualizandoRolId] = useState(null);
   const [cambioRolPendiente, setCambioRolPendiente] = useState(null);
   const [usuarioAEliminar, setUsuarioAEliminar] = useState(null);
   const [eliminando, setEliminando] = useState(false);
   const [segundosEsperaBaja, setSegundosEsperaBaja] = useState(0);
+  const [usuarioAReactivar, setUsuarioAReactivar] = useState(null);
+  const [reactivando, setReactivando] = useState(false);
 
-  const [modalCrearAbierto, setModalCrearAbierto] = useState(false);
-  const [creando, setCreando] = useState(false);
-  const [nuevoUsuario, setNuevoUsuario] = useState({
-    rut_o_id: '',
-    nombre: '',
-    apellido: '',
-    email: '',
-    password: '',
-    rol: 'REPORTANTE',
-  });
-  const [confirmarContrasena, setConfirmarContrasena] = useState('');
-  const [mostrarContrasena, setMostrarContrasena] = useState(false);
-  const [mostrarConfirmarContrasena, setMostrarConfirmarContrasena] = useState(false);
-  const clicInicioEnFondoModalCrearRef = useRef(false);
   const clicInicioEnFondoModalCambioRolRef = useRef(false);
   const clicInicioEnFondoModalEliminarRef = useRef(false);
-
-  const cerrarModalCrearUsuario = useCallback(() => {
-    if (creando) return;
-    setModalCrearAbierto(false);
-    setConfirmarContrasena('');
-    setMostrarContrasena(false);
-    setMostrarConfirmarContrasena(false);
-  }, [creando]);
-
-  const correoInvalidoUct =
-    nuevoUsuario.email.trim().length > 0 && !REGEX_CORREO_UCT.test(nuevoUsuario.email.trim());
-
-  const contrasenasNoCoinciden =
-    confirmarContrasena.length > 0 && confirmarContrasena !== nuevoUsuario.password;
-  const contrasenasCoinciden =
-    nuevoUsuario.password.length >= 6 && confirmarContrasena === nuevoUsuario.password;
-
-  const modalCrearRef = useFocusTrap(modalCrearAbierto, {
-    onClose: cerrarModalCrearUsuario,
-  });
+  const clicInicioEnFondoModalReactivarRef = useRef(false);
 
   const cerrarModalCambioRol = useCallback(() => {
     if (actualizandoRolId) return;
@@ -116,6 +83,11 @@ const Usuarios = () => {
     setSegundosEsperaBaja(0);
   }, [eliminando]);
 
+  const cerrarModalReactivarUsuario = useCallback(() => {
+    if (reactivando) return;
+    setUsuarioAReactivar(null);
+  }, [reactivando]);
+
   useEffect(() => {
     if (!usuarioAEliminar) return undefined;
 
@@ -132,12 +104,17 @@ const Usuarios = () => {
     onClose: cerrarModalEliminarUsuario,
   });
 
+  const modalReactivarRef = useFocusTrap(Boolean(usuarioAReactivar), {
+    onClose: cerrarModalReactivarUsuario,
+  });
+
   const fetchUsuariosCallback = useCallback(async (page, limit) => {
     try {
       const data = await fetchUsuarios({
         page,
         limit,
         rol: filtroRol !== 'Todos' ? filtroRol : undefined,
+        estado: filtroEstado,
       });
       return data;
     } catch (error) {
@@ -149,7 +126,7 @@ const Usuarios = () => {
       );
       throw error;
     }
-  }, [filtroRol, showToast]);
+  }, [filtroRol, filtroEstado, showToast]);
 
   const obtenerClaveUsuario = useCallback((usr) => usr?.id_usuario || usr?.id || usr?.rut_o_id, []);
 
@@ -250,7 +227,17 @@ const Usuarios = () => {
     setEliminando(true);
     try {
       await eliminarUsuario(idTarget);
-      setUsuarios((prev) => prev.filter((item) => (item.id_usuario || item.id) !== idTarget));
+      if (filtroEstado === 'todos') {
+        setUsuarios((prev) =>
+          prev.map((item) =>
+            (item.id_usuario || item.id) === idTarget
+              ? { ...item, estado: 'inactivo', fecha_eliminacion: new Date().toISOString() }
+              : item
+          )
+        );
+      } else {
+        setUsuarios((prev) => prev.filter((item) => (item.id_usuario || item.id) !== idTarget));
+      }
       showToast(
         `Usuario ${usuarioAEliminar.nombre || usuarioAEliminar.correo} dado de baja exitosamente`,
         'success'
@@ -267,69 +254,46 @@ const Usuarios = () => {
     }
   };
 
-  const handleCrearUsuario = async (evento) => {
-    evento.preventDefault();
-    if (creando) return;
-
-    if (
-      !nuevoUsuario.rut_o_id.trim() ||
-      !nuevoUsuario.nombre.trim() ||
-      !nuevoUsuario.apellido.trim() ||
-      !nuevoUsuario.email.trim() ||
-      nuevoUsuario.password.length < 6
-    ) {
-      showToast('Completa todos los campos (contraseña mínimo 6 caracteres).', 'error');
-      return;
-    }
-
-    if (!REGEX_CORREO_UCT.test(nuevoUsuario.email.trim())) {
-      showToast('Solo se permiten correos institucionales terminados en @uct.cl o @alu.uct.cl.', 'error');
-      return;
-    }
-
-    if (nuevoUsuario.password !== confirmarContrasena) {
-      showToast('Las contraseñas no coinciden. Verifica ambos campos antes de continuar.', 'error');
-      return;
-    }
-
-    setCreando(true);
+  const confirmarReactivacionUsuario = async () => {
+    if (!usuarioAReactivar) return;
+    const idTarget = usuarioAReactivar.id_usuario || usuarioAReactivar.id;
+    setReactivando(true);
     try {
-      const creado = await crearUsuarioAdmin(nuevoUsuario);
-      if (filtroRol !== 'Todos' && filtroRol !== creado.rol) {
-        setFiltroRol('Todos');
+      const resp = await reactivarUsuario(idTarget);
+      const reactivado = resp?.usuario;
+      if (filtroEstado === 'inactivo') {
+        setUsuarios((prev) => prev.filter((item) => (item.id_usuario || item.id) !== idTarget));
       } else {
-        setUsuarios((estadoAnterior) => {
-          const claveNueva = obtenerClaveUsuario(creado);
-          return [
-            creado,
-            ...estadoAnterior.filter((item) => obtenerClaveUsuario(item) !== claveNueva),
-          ];
-        });
+        setUsuarios((prev) =>
+          prev.map((item) =>
+            (item.id_usuario || item.id) === idTarget
+              ? {
+                  ...item,
+                  ...(reactivado || {}),
+                  estado: 'activo',
+                  fecha_eliminacion: null,
+                  rol: reactivado?.rol || 'REPORTANTE',
+                  rol_info: reactivado?.rol_info || {
+                    ...(item.rol_info || {}),
+                    nombre_rol: 'REPORTANTE',
+                  },
+                }
+              : item
+          )
+        );
       }
-      if (creado.advertenciaRol) {
-        showToast(creado.advertenciaRol, 'warning');
-      } else {
-        showToast(`Usuario ${creado.nombre} (${creado.rol}) registrado exitosamente`, 'success');
-      }
-      setModalCrearAbierto(false);
-      setNuevoUsuario({
-        rut_o_id: '',
-        nombre: '',
-        apellido: '',
-        email: '',
-        password: '',
-        rol: 'REPORTANTE',
-      });
-      setConfirmarContrasena('');
-      setMostrarContrasena(false);
-      setMostrarConfirmarContrasena(false);
-    } catch (error) {
-      const mensajeError = Array.isArray(error.response?.data?.message)
-        ? error.response.data.message.join(', ')
-        : error.response?.data?.mensaje || error.response?.data?.message || 'Error al registrar el usuario';
-      showToast(mensajeError, 'error');
+      showToast(
+        `Usuario ${usuarioAReactivar.nombre || usuarioAReactivar.correo} reactivado con rol REPORTANTE`,
+        'success'
+      );
+      setUsuarioAReactivar(null);
+    } catch (err) {
+      showToast(
+        err.response?.data?.message || err.response?.data?.mensaje || 'Error al reactivar el usuario',
+        'error'
+      );
     } finally {
-      setCreando(false);
+      setReactivando(false);
     }
   };
 
@@ -341,7 +305,7 @@ const Usuarios = () => {
             Gestión de Usuarios
           </h2>
           <p className="mt-1 text-sm text-gray-600">
-            Administración de cuentas institucionales, asignación de roles y bajas de usuarios.
+            Administración de cuentas institucionales, asignación de roles, bajas y reincorporaciones.
           </p>
         </div>
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -358,20 +322,10 @@ const Usuarios = () => {
           >
             <FiRefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           </button>
-          {puedeGestionar && (
-            <button
-              type="button"
-              onClick={() => setModalCrearAbierto(true)}
-              className="btn-hover-primary inline-flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-bold shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-            >
-              <FiPlus className="w-4 h-4" aria-hidden="true" />
-              <span>Nuevo Usuario</span>
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Barra de búsqueda y filtro por rol */}
+      {/* Barra de búsqueda y filtros por estado y rol */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
           <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" aria-hidden="true" />
@@ -394,23 +348,40 @@ const Usuarios = () => {
             </button>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <label htmlFor="filtro-rol-usuarios" className="text-xs font-semibold text-gray-700">
-            Filtrar por Rol:
-          </label>
-          <select
-            id="filtro-rol-usuarios"
-            value={filtroRol}
-            onChange={(e) => setFiltroRol(e.target.value)}
-            className="px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-300 rounded-lg text-gray-800 focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none cursor-pointer"
-          >
-            <option value="Todos">Todos los roles</option>
-            {ROLES_SISTEMA.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <label htmlFor="filtro-estado-usuarios" className="text-xs font-semibold text-gray-700">
+              Estado:
+            </label>
+            <select
+              id="filtro-estado-usuarios"
+              value={filtroEstado}
+              onChange={(e) => setFiltroEstado(e.target.value)}
+              className="px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-300 rounded-lg text-gray-800 focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none cursor-pointer"
+            >
+              <option value="activo">Activos</option>
+              <option value="inactivo">Inactivos (dados de baja)</option>
+              <option value="todos">Todos</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="filtro-rol-usuarios" className="text-xs font-semibold text-gray-700">
+              Filtrar por Rol:
+            </label>
+            <select
+              id="filtro-rol-usuarios"
+              value={filtroRol}
+              onChange={(e) => setFiltroRol(e.target.value)}
+              className="px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-300 rounded-lg text-gray-800 focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary outline-none cursor-pointer"
+            >
+              <option value="Todos">Todos los roles</option>
+              {ROLES_SISTEMA.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -499,30 +470,54 @@ const Usuarios = () => {
 
                     {puedeGestionar && (
                       <div className="flex items-center justify-between gap-2 pt-1">
-                        <select
-                          aria-label={`Cambiar rol de ${nombreCompleto}`}
-                          disabled={esMiCuenta || actualizandoRolId === idUsr}
-                          value={rolActual}
-                          onChange={(e) => solicitarCambioRol(usr, e.target.value)}
-                          className="flex-1 px-2.5 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg bg-white text-gray-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                        >
-                          {ROLES_SISTEMA.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          disabled={esMiCuenta}
-                          onClick={() => abrirModalEliminarUsuario(usr)}
-                          aria-label={`Eliminar usuario ${nombreCompleto}`}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                          title={esMiCuenta ? 'No puedes eliminar tu propia cuenta activa' : 'Eliminar usuario'}
-                        >
-                          <FiTrash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Eliminar</span>
-                        </button>
+                        {usr.estado === 'inactivo' || usr.fecha_eliminacion ? (
+                          <>
+                            <span
+                              className={`px-2.5 py-1 inline-flex text-xs font-semibold rounded-full border ${getRoleBadgeClass(
+                                rolActual
+                              )}`}
+                            >
+                              {rolActual}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setUsuarioAReactivar(usr)}
+                              aria-label={`Reactivar usuario ${nombreCompleto}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              title={`Reincorporar a ${nombreCompleto}`}
+                            >
+                              <FiRotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Reactivar</span>
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <select
+                              aria-label={`Cambiar rol de ${nombreCompleto}`}
+                              disabled={esMiCuenta || actualizandoRolId === idUsr}
+                              value={rolActual}
+                              onChange={(e) => solicitarCambioRol(usr, e.target.value)}
+                              className="flex-1 px-2.5 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg bg-white text-gray-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            >
+                              {ROLES_SISTEMA.map((r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={esMiCuenta}
+                              onClick={() => abrirModalEliminarUsuario(usr)}
+                              aria-label={`Eliminar usuario ${nombreCompleto}`}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              title={esMiCuenta ? 'No puedes eliminar tu propia cuenta activa' : 'Eliminar usuario'}
+                            >
+                              <FiTrash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Eliminar</span>
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -607,7 +602,7 @@ const Usuarios = () => {
                           </span>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
-                          {puedeGestionar ? (
+                          {puedeGestionar && !(usr.estado === 'inactivo' || usr.fecha_eliminacion) ? (
                             <div className="inline-flex items-center gap-2">
                               <select
                                 aria-label={`Cambiar rol de ${nombreCompleto}`}
@@ -637,28 +632,41 @@ const Usuarios = () => {
                           )}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
-                          <StatusBadge status={usr.estado === 'inactivo' ? 'inactivo' : 'activo'} />
+                          <StatusBadge status={usr.estado === 'inactivo' || usr.fecha_eliminacion ? 'inactivo' : 'activo'} />
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-600">
                           {fechaTexto}
                         </td>
                         {puedeGestionar && (
                           <td className="px-6 py-4 whitespace-nowrap text-right">
-                            <button
-                              type="button"
-                              disabled={esMiCuenta}
-                              onClick={() => abrirModalEliminarUsuario(usr)}
-                              title={
-                                esMiCuenta
-                                  ? 'No puedes eliminar tu propia cuenta activa'
-                                  : `Dar de baja a ${nombreCompleto}`
-                              }
-                              aria-label={`Eliminar usuario ${nombreCompleto}`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                            >
-                              <FiTrash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Eliminar</span>
-                            </button>
+                            {usr.estado === 'inactivo' || usr.fecha_eliminacion ? (
+                              <button
+                                type="button"
+                                onClick={() => setUsuarioAReactivar(usr)}
+                                title={`Reincorporar a ${nombreCompleto}`}
+                                aria-label={`Reactivar usuario ${nombreCompleto}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              >
+                                <FiRotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Reactivar</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={esMiCuenta}
+                                onClick={() => abrirModalEliminarUsuario(usr)}
+                                title={
+                                  esMiCuenta
+                                    ? 'No puedes eliminar tu propia cuenta activa'
+                                    : `Dar de baja a ${nombreCompleto}`
+                                }
+                                aria-label={`Eliminar usuario ${nombreCompleto}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              >
+                                <FiTrash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Eliminar</span>
+                              </button>
+                            )}
                           </td>
                         )}
                       </tr>
@@ -678,7 +686,7 @@ const Usuarios = () => {
 
           {!hasMore && usuarios.length > 0 && (
             <div role="status" aria-live="polite" className="text-center py-3 text-xs text-gray-600 font-medium bg-gray-50/40 border-t border-gray-100">
-              Directorio sincronizado ({usuarios.length} usuarios activos en total)
+              Directorio sincronizado ({usuarios.length} usuarios en total)
             </div>
           )}
         </div>
@@ -739,7 +747,7 @@ const Usuarios = () => {
                 type="button"
                 disabled={Boolean(actualizandoRolId)}
                 onClick={() => void confirmarCambioRol()}
-                className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                className="btn-hover-primary px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
               >
                 {actualizandoRolId ? 'Asignando...' : 'Asignar'}
               </button>
@@ -749,278 +757,79 @@ const Usuarios = () => {
           document.body,
         )}
 
-      {/* Modal Crear Nuevo Usuario */}
-      {modalCrearAbierto &&
+      {/* Modal Confirmar Reactivación de Usuario */}
+      {usuarioAReactivar &&
         createPortal(
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="titulo-modal-nuevo-usuario"
+            aria-labelledby="titulo-modal-reactivar-usuario"
             className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-xs"
             onMouseDown={(evento) => {
-              clicInicioEnFondoModalCrearRef.current = evento.target === evento.currentTarget;
+              clicInicioEnFondoModalReactivarRef.current = evento.target === evento.currentTarget;
             }}
             onClick={(evento) => {
-              const inicioEnFondo = clicInicioEnFondoModalCrearRef.current;
-              clicInicioEnFondoModalCrearRef.current = false;
+              const inicioEnFondo = clicInicioEnFondoModalReactivarRef.current;
+              clicInicioEnFondoModalReactivarRef.current = false;
               if (inicioEnFondo && evento.target === evento.currentTarget) {
-                cerrarModalCrearUsuario();
+                cerrarModalReactivarUsuario();
               }
             }}
           >
-          <div
-            ref={modalCrearRef}
-            tabIndex={-1}
-            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-md overflow-hidden focus:outline-none"
-          >
-            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
-              <div className="flex items-center gap-2">
-                <FiShield className="w-5 h-5 text-primary" aria-hidden="true" />
-                <h2 id="titulo-modal-nuevo-usuario" className="text-base font-bold text-gray-900">
-                  Registrar Nuevo Usuario
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={cerrarModalCrearUsuario}
-                disabled={creando}
-                aria-label="Cerrar modal de nuevo usuario"
-                className="p-1.5 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              >
-                <FiX className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCrearUsuario} className="p-5 space-y-3.5 text-sm">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="nuevo-usr-nombre" className="block text-xs font-bold text-gray-700 mb-1">
-                    Nombre *
-                  </label>
-                  <input
-                    id="nuevo-usr-nombre"
-                    type="text"
-                    required
-                    value={nuevoUsuario.nombre}
-                    onChange={(e) => setNuevoUsuario((p) => ({ ...p, nombre: e.target.value }))}
-                    placeholder="Ej. Camila"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="nuevo-usr-apellido" className="block text-xs font-bold text-gray-700 mb-1">
-                    Apellido *
-                  </label>
-                  <input
-                    id="nuevo-usr-apellido"
-                    type="text"
-                    required
-                    value={nuevoUsuario.apellido}
-                    onChange={(e) => setNuevoUsuario((p) => ({ ...p, apellido: e.target.value }))}
-                    placeholder="Ej. Muñoz"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="nuevo-usr-rut" className="block text-xs font-bold text-gray-700 mb-1">
-                    RUT / Identificador *
-                  </label>
-                  <input
-                    id="nuevo-usr-rut"
-                    type="text"
-                    required
-                    value={nuevoUsuario.rut_o_id}
-                    onChange={(e) => setNuevoUsuario((p) => ({ ...p, rut_o_id: e.target.value }))}
-                    placeholder="Ej. 19876543-2"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="nuevo-usr-rol" className="block text-xs font-bold text-gray-700 mb-1">
-                    Rol Institucional *
-                  </label>
-                  <select
-                    id="nuevo-usr-rol"
-                    value={nuevoUsuario.rol}
-                    onChange={(e) => setNuevoUsuario((p) => ({ ...p, rol: e.target.value }))}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white font-semibold outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    {ROLES_SISTEMA.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="nuevo-usr-email" className="block text-xs font-bold text-gray-700 mb-1">
-                  Correo Institucional (@uct.cl o @alu.uct.cl) *
-                </label>
-                <input
-                  id="nuevo-usr-email"
-                  type="email"
-                  required
-                  value={nuevoUsuario.email}
-                  onChange={(e) => setNuevoUsuario((p) => ({ ...p, email: e.target.value }))}
-                  placeholder="usuario@uct.cl o usuario@alu.uct.cl"
-                  aria-invalid={correoInvalidoUct ? 'true' : undefined}
-                  aria-describedby={correoInvalidoUct ? 'nuevo-usr-email-error' : undefined}
-                  className={`w-full px-3 py-2 border rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                    correoInvalidoUct
-                      ? 'border-red-400 focus:border-red-500'
-                      : 'border-gray-300 focus:border-primary'
-                  }`}
-                />
-                {correoInvalidoUct && (
-                  <p
-                    id="nuevo-usr-email-error"
-                    role="alert"
-                    className="mt-1 text-xs font-medium text-red-700"
-                  >
-                    Debe ser un correo institucional terminado en @uct.cl o @alu.uct.cl.
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label htmlFor="nuevo-usr-pass" className="block text-xs font-bold text-gray-700 mb-1">
-                  Contraseña Inicial (mín. 6 caracteres) *
-                </label>
-                <div className="relative">
-                  <input
-                    id="nuevo-usr-pass"
-                    type={mostrarContrasena ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    autoComplete="new-password"
-                    value={nuevoUsuario.password}
-                    onChange={(evento) =>
-                      setNuevoUsuario((estadoAnterior) => ({
-                        ...estadoAnterior,
-                        password: evento.target.value,
-                      }))
-                    }
-                    placeholder="••••••••"
-                    className="w-full pl-3 pr-10 py-2 border border-gray-300 rounded-lg text-sm outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setMostrarContrasena((visibleActual) => !visibleActual)}
-                    title={mostrarContrasena ? 'Ocultar contraseña' : 'Ver contraseña'}
-                    aria-label={mostrarContrasena ? 'Ocultar contraseña' : 'Ver contraseña'}
-                    aria-pressed={mostrarContrasena}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-600 hover:text-gray-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    {mostrarContrasena ? (
-                      <FiEyeOff className="w-4 h-4" aria-hidden="true" />
-                    ) : (
-                      <FiEye className="w-4 h-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="nuevo-usr-confirmar-pass"
-                  className="block text-xs font-bold text-gray-700 mb-1"
-                >
-                  Confirmar Contraseña *
-                </label>
-                <div className="relative">
-                  <input
-                    id="nuevo-usr-confirmar-pass"
-                    type={mostrarConfirmarContrasena ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    autoComplete="new-password"
-                    value={confirmarContrasena}
-                    onChange={(evento) => setConfirmarContrasena(evento.target.value)}
-                    placeholder="••••••••"
-                    aria-invalid={contrasenasNoCoinciden ? 'true' : undefined}
-                    aria-describedby={
-                      contrasenasNoCoinciden
-                        ? 'nuevo-usr-confirmar-error'
-                        : contrasenasCoinciden
-                          ? 'nuevo-usr-confirmar-ok'
-                          : undefined
-                    }
-                    className={`w-full pl-3 pr-10 py-2 border rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                      contrasenasNoCoinciden
-                        ? 'border-red-400 focus:border-red-500'
-                        : 'border-gray-300 focus:border-primary'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setMostrarConfirmarContrasena((visibleActual) => !visibleActual)
-                    }
-                    title={
-                      mostrarConfirmarContrasena
-                        ? 'Ocultar confirmación de contraseña'
-                        : 'Ver confirmación de contraseña'
-                    }
-                    aria-label={
-                      mostrarConfirmarContrasena
-                        ? 'Ocultar confirmación de contraseña'
-                        : 'Ver confirmación de contraseña'
-                    }
-                    aria-pressed={mostrarConfirmarContrasena}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-gray-600 hover:text-gray-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    {mostrarConfirmarContrasena ? (
-                      <FiEyeOff className="w-4 h-4" aria-hidden="true" />
-                    ) : (
-                      <FiEye className="w-4 h-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-                {contrasenasNoCoinciden && (
-                  <p
-                    id="nuevo-usr-confirmar-error"
-                    role="alert"
-                    className="mt-1 text-xs font-medium text-red-700"
-                  >
-                    Las contraseñas no coinciden.
-                  </p>
-                )}
-                {contrasenasCoinciden && (
-                  <p
-                    id="nuevo-usr-confirmar-ok"
-                    role="status"
-                    aria-live="polite"
-                    className="mt-1 text-xs font-medium text-emerald-700"
-                  >
-                    Las contraseñas coinciden.
-                  </p>
-                )}
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2">
+            <div
+              ref={modalReactivarRef}
+              tabIndex={-1}
+              className="bg-white rounded-2xl shadow-xl border border-emerald-200 w-full max-w-md p-6 space-y-4 focus:outline-none"
+            >
+              {(() => {
+                const nombreUsuarioReactivar = `${usuarioAReactivar.nombre || ''} ${usuarioAReactivar.apellido || ''}`.trim();
+                const correoUsuarioReactivar = usuarioAReactivar.correo || usuarioAReactivar.email || '';
+                return (
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center flex-shrink-0">
+                      <FiRotateCcw className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-1">
+                      <h2
+                        id="titulo-modal-reactivar-usuario"
+                        className="text-base font-bold text-gray-900"
+                      >
+                        ¿Reincorporar a este usuario?
+                      </h2>
+                      <p className="text-xs text-gray-600 leading-relaxed">
+                        Se reactivará la cuenta de{' '}
+                        <strong>{nombreUsuarioReactivar || correoUsuarioReactivar}</strong>
+                        {nombreUsuarioReactivar && correoUsuarioReactivar ? (
+                          <>
+                            {' '}
+                            <span className="font-mono text-gray-800">{correoUsuarioReactivar}</span>
+                          </>
+                        ) : null}{' '}
+                        con rol base <strong>REPORTANTE</strong>, conservando su historial previo. Luego podrás asignarle otro rol si corresponde.
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+              <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  disabled={creando}
-                  onClick={cerrarModalCrearUsuario}
+                  disabled={reactivando}
+                  onClick={cerrarModalReactivarUsuario}
                   className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   Cancelar
                 </button>
                 <button
-                  type="submit"
-                  disabled={creando || contrasenasNoCoinciden || correoInvalidoUct}
-                  className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-bold shadow-sm disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1"
+                  type="button"
+                  disabled={reactivando}
+                  onClick={() => void confirmarReactivacionUsuario()}
+                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-sm disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1"
                 >
-                  {creando ? 'Registrando...' : 'Crear Usuario'}
+                  {reactivando ? 'Reactivando...' : 'Confirmar Reactivación'}
                 </button>
               </div>
-            </form>
-          </div>
+            </div>
           </div>,
           document.body,
         )}

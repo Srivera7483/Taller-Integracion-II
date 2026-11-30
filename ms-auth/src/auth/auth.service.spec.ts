@@ -31,6 +31,7 @@ describe('AuthService', () => {
       createUser: vi.fn(),
       updateRole: vi.fn(),
       softDelete: vi.fn(),
+      reactivate: vi.fn(),
     };
 
     jwtMock = {
@@ -258,6 +259,20 @@ describe('AuthService', () => {
 
       expect(userRepositoryMock.findMany).toHaveBeenCalledWith(2, 15, 'REPORTANTE');
     });
+
+    it('debe reenviar el filtro de estado (inactivo / todos) al repositorio', async () => {
+      userRepositoryMock.findMany.mockResolvedValue({
+        usuarios: [],
+        total: 0,
+        totalPages: 0,
+      });
+
+      await service.listUsers(1, 15, undefined, 'inactivo');
+      expect(userRepositoryMock.findMany).toHaveBeenCalledWith(1, 15, undefined, 'inactivo');
+
+      await service.listUsers(1, 15, 'TECNICO', 'todos');
+      expect(userRepositoryMock.findMany).toHaveBeenCalledWith(1, 15, 'TECNICO', 'todos');
+    });
   });
 
   describe('deleteUser (Caso de Uso Eliminar Usuario - Soft Delete MER)', () => {
@@ -272,6 +287,44 @@ describe('AuthService', () => {
       const res = await service.deleteUser('u-target', 'u-admin');
       expect(userRepositoryMock.softDelete).toHaveBeenCalledWith('u-target');
       expect(res.id_usuario).toBe('u-target');
+    });
+  });
+
+  describe('reactivateUser (Reincorporación controlada por Administrador)', () => {
+    it('reactiva un usuario dado de baja limpiando fechaEliminacion y asignando rol base REPORTANTE', async () => {
+      userRepositoryMock.findById.mockResolvedValue({
+        id: 'u-baja',
+        email: 'baja@alu.uct.cl',
+        fechaEliminacion: new Date('2026-11-01T00:00:00Z'),
+      });
+      userRepositoryMock.reactivate.mockResolvedValue({
+        id: 'u-baja',
+        rut_o_id: '20.123.456-7',
+        nombre: 'Benjamín',
+        apellido: 'Soto',
+        email: 'baja@alu.uct.cl',
+        role: { id: 1, nombreRol: 'REPORTANTE' },
+        fechaCreacion: new Date('2026-01-01T00:00:00Z'),
+        fechaEliminacion: null,
+      });
+
+      const res = await service.reactivateUser('u-baja');
+      expect(userRepositoryMock.reactivate).toHaveBeenCalledWith('u-baja');
+      expect(res.id_usuario).toBe('u-baja');
+      expect(res.usuario.estado).toBe('activo');
+      expect(res.usuario.rol).toBe('REPORTANTE');
+      expect(res.usuario.fecha_eliminacion).toBeNull();
+    });
+
+    it('lanza NotFoundException si el usuario no existe y BadRequestException si ya está activo', async () => {
+      userRepositoryMock.findById.mockResolvedValueOnce(null);
+      await expect(service.reactivateUser('u-no-existe')).rejects.toThrow(NotFoundException);
+
+      userRepositoryMock.findById.mockResolvedValueOnce({
+        id: 'u-activo',
+        fechaEliminacion: null,
+      });
+      await expect(service.reactivateUser('u-activo')).rejects.toThrow(BadRequestException);
     });
   });
 
@@ -306,7 +359,11 @@ describe('AuthService', () => {
 
     it('register devuelve ConflictException (409) si el RUT ya está registrado', async () => {
       userRepositoryMock.findByEmail.mockResolvedValue(null);
-      userRepositoryMock.findByRut.mockResolvedValue({ id: 'u-existente', rut_o_id: '19876543-2' });
+      userRepositoryMock.findByRut.mockResolvedValue({
+        id: 'u-existente',
+        rut_o_id: '19876543-2',
+        fechaEliminacion: null,
+      });
 
       await expect(
         service.register({
@@ -317,6 +374,25 @@ describe('AuthService', () => {
           password: 'password123',
         }),
       ).rejects.toThrow(ConflictException);
+    });
+
+    it('register indica reactivación administrativa si el correo o RUT pertenece a una cuenta eliminada', async () => {
+      userRepositoryMock.findByEmail.mockResolvedValue(null);
+      userRepositoryMock.findByRut.mockResolvedValue({
+        id: 'u-eliminado',
+        rut_o_id: '19876543-2',
+        fechaEliminacion: new Date('2026-11-01T00:00:00Z'),
+      });
+
+      await expect(
+        service.register({
+          rut_o_id: '19876543-2',
+          nombre: 'Camila',
+          apellido: 'Muñoz',
+          email: 'camila@alu.uct.cl',
+          password: 'password123',
+        }),
+      ).rejects.toThrow(/reactivación a un administrador/i);
     });
 
     it('listUsersSummary retorna solo identidad básica sin correo ni RUT', async () => {

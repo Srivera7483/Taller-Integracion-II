@@ -50,12 +50,22 @@ export class AuthService {
 
     const existingUser = await this.userRepository.findByEmail(email);
     if (existingUser) {
+      if (existingUser.fechaEliminacion) {
+        throw new ConflictException(
+          'Esta cuenta se encuentra desactivada. Solicita su reactivación a un administrador.',
+        );
+      }
       throw new ConflictException('El correo ya está registrado');
     }
 
     if (typeof this.userRepository.findByRut === 'function') {
       const existingRut = await this.userRepository.findByRut(rut);
       if (existingRut) {
+        if (existingRut.fechaEliminacion) {
+          throw new ConflictException(
+            'Esta cuenta se encuentra desactivada. Solicita su reactivación a un administrador.',
+          );
+        }
         throw new ConflictException('El RUT o identificador ya está registrado');
       }
     }
@@ -237,6 +247,38 @@ export class AuthService {
     };
   }
 
+  async reactivateUser(id: string) {
+    const user = await this.userRepository.findById(id);
+    if (!user) {
+      throw new NotFoundException(`Usuario con ID '${id}' no fue encontrado`);
+    }
+    if (!user.fechaEliminacion) {
+      throw new BadRequestException('El usuario ya se encuentra activo');
+    }
+
+    const reactivated = await this.userRepository.reactivate(id);
+    return {
+      message: 'Usuario reactivado exitosamente',
+      id_usuario: reactivated.id,
+      usuario: {
+        id_usuario: reactivated.id,
+        rut_o_id: reactivated.rut_o_id,
+        nombre: reactivated.nombre,
+        apellido: reactivated.apellido,
+        correo: reactivated.email,
+        email: reactivated.email,
+        rol: reactivated.role.nombreRol,
+        rol_info: {
+          id_rol: reactivated.role.id,
+          nombre_rol: reactivated.role.nombreRol,
+        },
+        fecha_creacion: reactivated.fechaCreacion.toISOString(),
+        fecha_eliminacion: null,
+        estado: 'activo',
+      },
+    };
+  }
+
   async getAuthenticatedUser(userId: string) {
     const user = await this.userRepository.findById(userId);
     
@@ -259,10 +301,17 @@ export class AuthService {
     };
   }
 
-  async listUsers(page: number = 1, limit: number = 15, rol?: string) {
+  async listUsers(page: number = 1, limit: number = 15, rol?: string, estado?: string) {
     const clampedLimit = Math.max(1, Math.min(50, limit));
     const clampedPage = Math.max(1, page);
-    const { usuarios, total, totalPages } = await this.userRepository.findMany(clampedPage, clampedLimit, rol);
+    const estadoNormalizado =
+      typeof estado === 'string' &&
+      ['activo', 'inactivo', 'todos'].includes(estado.trim().toLowerCase())
+        ? estado.trim().toLowerCase()
+        : undefined;
+    const { usuarios, total, totalPages } = estadoNormalizado
+      ? await this.userRepository.findMany(clampedPage, clampedLimit, rol, estadoNormalizado)
+      : await this.userRepository.findMany(clampedPage, clampedLimit, rol);
     return {
       datos: usuarios.map((user: any) => ({
         id_usuario: user.id,
