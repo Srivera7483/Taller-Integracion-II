@@ -200,7 +200,10 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
       {
         sub: 'rep-1',
         email: 'rep@uct.cl',
-        permissions: ['incidencias:crear'],
+        permissions: [
+          'incidencias:crear',
+          'incidencias:clasificar_prioridad',
+        ],
       },
       'Bearer jwt-sync-123',
     );

@@ -17,6 +17,7 @@ import {
   UseGuards,
   UseInterceptors,
   UsePipes,
+  ForbiddenException,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -103,6 +104,15 @@ export class IncidenciasController {
   ) {
     const idUsuario = usuario.sub || usuario.userId;
     if (!idUsuario) throw new UnauthorizedException('Usuario autenticado inválido');
+  if (
+    body.prioridad !== undefined &&
+    body.prioridad !== 'media' &&
+    !usuario.permissions?.includes('incidencias:clasificar_prioridad')
+  ) {
+    throw new ForbiddenException(
+      'No tienes permiso para establecer la prioridad inicial',
+    );
+  }
     return authHeader
       ? this.incidenciasService.crear(body, idUsuario, usuario.email, authHeader)
       : this.incidenciasService.crear(body, idUsuario, usuario.email);

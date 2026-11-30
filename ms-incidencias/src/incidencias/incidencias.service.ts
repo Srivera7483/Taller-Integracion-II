@@ -135,10 +135,7 @@ export class IncidenciasService {
   private esIncidenciaCritica(
     prioridad: PrioridadIncidencia,
   ): boolean {
-    return (
-      prioridad === PrioridadIncidencia.alta ||
-      prioridad === PrioridadIncidencia.critica
-    );
+    return prioridad === PrioridadIncidencia.critica;
   }
 
   private async obtenerEmailReportante(

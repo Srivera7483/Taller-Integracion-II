@@ -84,6 +84,16 @@ export class SincronizacionService {
         // 2. Ejecución aislada por tipo de acción.
         switch (accion.tipo) {
           case 'crear_incidencia': {
+            if (
+              accion.payload?.prioridad !== undefined &&
+              accion.payload.prioridad !== 'media' &&
+              !permisosUsuario.includes('incidencias:clasificar_prioridad')
+            ) {
+              throw new ForbiddenException(
+                'No tienes permiso para establecer la prioridad inicial',
+              );
+            }
+
             const recurso_id = await this.ejecutarCrearIncidencia(
               accion,
               idUsuario,
