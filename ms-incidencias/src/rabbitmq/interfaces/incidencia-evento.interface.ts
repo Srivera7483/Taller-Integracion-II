@@ -36,6 +36,7 @@ export interface IncidenciaActualizadaEvento {
   email?: string;
   diagnostico_tecnico?: string | null;
   resolucion?: string | null;
+  comentario?: string | null;
   timestamp: string;
   tipo_evento: 'CAMBIO_ESTADO' | 'ASIGNACION_ORDEN';
 }

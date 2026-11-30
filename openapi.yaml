@@ -756,7 +756,7 @@ paths:
         - name: id_estado
           in: query
           required: false
-          description: Filtra por el estado actual de la incidencia (1 Reportada, 2 Asignada, 3 Resuelta, 5 Rechazada).
+          description: Filtra por el estado actual de la incidencia (1 Pendiente de revision, 2 Clasificada, 3 Asignada, 4 En diagnostico, 5 En reparacion, 6 Resuelta, 7 Verificada, 8 Cerrada).
           schema:
             type: integer
         - name: prioridad
@@ -887,8 +887,9 @@ paths:
         - Incidencias
       summary: Cambiar el estado de una incidencia
       description: |
-        Registra el cambio en el historial con el usuario del token.
-        Solo para los roles SUPERVISOR y TECNICO, segun la etapa del ciclo de vida.
+        Registra el cambio en el historial con el usuario del token y el comentario opcional/obligatorio segun la matriz.
+        Protegido por PBAC OR (ordenes:diagnosticar, incidencias:resolver, incidencias:verificar, incidencias:cerrar)
+        con validacion del permiso exacto por transicion. No acepta id_estado 2 ni 3 (devuelve 409 Conflict).
       operationId: cambiarEstadoIncidencia
       parameters:
         - $ref: '#/components/parameters/IdIncidencia'
@@ -913,6 +914,12 @@ paths:
           $ref: '#/components/responses/SinPermiso'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+        '409':
+          description: Transicion no permitida, estado 2/3 enviado por PATCH /estado o incidencia ya Cerrada (8).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -921,7 +928,10 @@ paths:
       tags:
         - Incidencias
       summary: Clasificar la prioridad de una incidencia
-      description: Requiere permiso incidencias:clasificar_prioridad.
+      description: |
+        Requiere permiso incidencias:clasificar_prioridad. Si la incidencia esta en estado 1 (Pendiente de revision),
+        transiciona automaticamente a estado 2 (Clasificada) y guarda el comentario opcional en HISTORIAL_ESTADOS.
+        En cualquier otro estado activo (2..7) solo actualiza la prioridad.
       operationId: clasificarPrioridadIncidencia
       parameters:
         - $ref: '#/components/parameters/IdIncidencia'
@@ -941,6 +951,10 @@ paths:
                     - media
                     - alta
                     - critica
+                comentario:
+                  type: string
+                  maxLength: 500
+                  description: Comentario opcional registrado en HISTORIAL_ESTADOS al pasar a Clasificada (2).
       responses:
         '200':
           description: Incidencia actualizada con su nueva prioridad.
@@ -956,6 +970,12 @@ paths:
           $ref: '#/components/responses/SinPermiso'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+        '409':
+          description: La incidencia esta en estado final Cerrada (8).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -964,7 +984,9 @@ paths:
       tags:
         - Incidencias
       summary: Alias movil para clasificar la prioridad de una incidencia (homologado TI-IV)
-      description: Equivalente a PATCH /incidencias/{id_incidencia}/prioridad. Requiere permiso incidencias:clasificar_prioridad.
+      description: |
+        Equivalente a PATCH /incidencias/{id_incidencia}/prioridad. Requiere permiso incidencias:clasificar_prioridad.
+        Acepta comentario opcional y transiciona 1 -> 2 automaticamente.
       operationId: clasificarIncidenciaAliasMovil
       parameters:
         - $ref: '#/components/parameters/IdIncidencia'
@@ -984,6 +1006,10 @@ paths:
                     - media
                     - alta
                     - critica
+                comentario:
+                  type: string
+                  maxLength: 500
+                  description: Comentario opcional registrado en HISTORIAL_ESTADOS al pasar a Clasificada (2).
       responses:
         '200':
           description: Incidencia actualizada con su nueva prioridad.
@@ -1301,17 +1327,40 @@ paths:
     get:
       tags:
         - Incidencias
-      summary: Listar los estados del ciclo de vida de una incidencia
+      summary: Listar los 8 estados del ciclo de vida de una incidencia
       operationId: listarEstadosIncidencia
       responses:
         '200':
-          description: Estados registrados.
+          description: Estados registrados con es_final y orden.
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/EstadoIncidencia'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '500':
+          $ref: '#/components/responses/ErrorServidor'
+
+  /estados-incidencia/transiciones:
+    get:
+      tags:
+        - Incidencias
+      summary: Listar la matriz oficial de transiciones permitidas de incidencias
+      description: |
+        Devuelve las 10 transiciones del flujo de 8 estados (incluidas 1->2, 1->3 y 2->3)
+        con roles_permitidos, permisos_requeridos y requiere_comentario para clientes Web y Movil.
+      operationId: listarTransicionesEstadosIncidencia
+      responses:
+        '200':
+          description: Matriz completa de transiciones permitidas.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TransicionEstado'
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '500':
@@ -1892,15 +1941,57 @@ components:
 
     EstadoIncidencia:
       type: object
-      description: Estado del ciclo de vida de una incidencia (tabla ESTADOS_INCIDENCIA).
+      description: Estado del ciclo de vida de una incidencia (tabla ESTADOS_INCIDENCIA enriquecida con orden y es_final).
       required:
         - id_estado
         - nombre_estado
+        - es_final
+        - orden
       properties:
         id_estado:
           type: integer
+          minimum: 1
+          maximum: 8
         nombre_estado:
           type: string
+        es_final:
+          type: boolean
+          description: True unicamente para el estado 8 (Cerrada).
+        orden:
+          type: integer
+          minimum: 1
+          maximum: 8
+
+    TransicionEstado:
+      type: object
+      description: Regla de transicion permitida dentro de la maquina de 8 estados de incidencias.
+      required:
+        - id_estado_origen
+        - id_estado_destino
+        - roles_permitidos
+        - requiere_comentario
+      properties:
+        id_estado_origen:
+          type: integer
+          minimum: 1
+          maximum: 8
+        id_estado_destino:
+          type: integer
+          minimum: 1
+          maximum: 8
+        roles_permitidos:
+          type: array
+          items:
+            type: string
+            enum:
+              - SUPERVISOR
+              - TECNICO
+        permisos_requeridos:
+          type: array
+          items:
+            type: string
+        requiere_comentario:
+          type: boolean
 
     Incidencia:
       type: object
@@ -1990,7 +2081,11 @@ components:
       properties:
         id_estado:
           type: integer
-          description: Estado al que pasa la incidencia.
+          description: Estado destino al que pasa la incidencia (4, 5, 6, 7 u 8; 2 y 3 tienen endpoints dedicados).
+        comentario:
+          type: string
+          maxLength: 500
+          description: Comentario opcional en cualquier transicion y obligatorio cuando requiere_comentario es true (1->8, 5->6, 6->5).
 
     HistorialEstado:
       type: object
@@ -2000,6 +2095,7 @@ components:
         - id_incidencia
         - estado
         - id_usuario_cambio
+        - usuario_cambio
         - fecha_creacion
       properties:
         id_historial:
@@ -2013,6 +2109,19 @@ components:
         id_usuario_cambio:
           type: string
           format: uuid
+        usuario_cambio:
+          type: object
+          required:
+            - nombre
+            - apellido
+          properties:
+            nombre:
+              type: string
+            apellido:
+              type: string
+        comentario:
+          type: string
+          nullable: true
         fecha_creacion:
           type: string
           format: date-time

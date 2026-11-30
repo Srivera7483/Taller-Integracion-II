@@ -28,7 +28,7 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     jest.clearAllMocks();
     txMock.incidencias.findUnique.mockResolvedValue({ id_incidencia: 'inc-1' });
     txMock.estadoIncidencia.findUnique.mockResolvedValue({
-      id_estado: 3,
+      id_estado: 6,
       nombre_estado: 'Resuelta',
     });
     txMock.historialEstados.create.mockResolvedValue({});
@@ -36,9 +36,9 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
 
   it('reporta conflicto 409 en 207 Multi-Status si el servidor tiene un estado mas reciente que timestamp_local', async () => {
     txMock.historialEstados.findFirst.mockResolvedValue({
-      id_estado: 4,
+      id_estado: 8,
       fecha_creacion: new Date('2026-11-25T16:00:00.000Z'),
-      estado: { nombre_estado: 'Cerrada' },
+      estado: { id_estado: 8, nombre_estado: 'Cerrada' },
     });
 
     const resultado = await service.procesarLote(
@@ -46,7 +46,11 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
         {
           id_accion_local: 'acc-offline-1',
           tipo: 'actualizar_estado',
-          payload: { id_incidencia: 'inc-1', id_estado: 3 },
+          payload: {
+            id_incidencia: 'inc-1',
+            id_estado: 6,
+            comentario: 'Resuelta en terreno offline',
+          },
           timestamp_local: '2026-11-25T15:00:00.000Z',
         },
       ],
@@ -65,9 +69,9 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
 
   it('aplica la actualizacion offline (200 OK) si timestamp_local es posterior al ultimo historial del servidor', async () => {
     txMock.historialEstados.findFirst.mockResolvedValue({
-      id_estado: 2,
+      id_estado: 5,
       fecha_creacion: new Date('2026-11-25T14:00:00.000Z'),
-      estado: { nombre_estado: 'Asignada' },
+      estado: { id_estado: 5, nombre_estado: 'En reparación' },
     });
 
     const resultado = await service.procesarLote(
@@ -75,7 +79,11 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
         {
           id_accion_local: 'acc-offline-2',
           tipo: 'actualizar_estado',
-          payload: { id_incidencia: 'inc-1', id_estado: 3 },
+          payload: {
+            id_incidencia: 'inc-1',
+            id_estado: 6,
+            comentario: 'Reparación completada offline',
+          },
           timestamp_local: '2026-11-25T15:00:00.000Z',
         },
       ],

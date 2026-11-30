@@ -3,7 +3,11 @@ import { OrdenesTrabajoController } from '../ordenes-trabajo/ordenes-trabajo.con
 import { IncidenciasService } from './incidencias.service';
 import { KillSwitchGuard } from '../common/guards/kill-switch.guard';
 import { PermissionsGuard } from '../auth/permissions.guard';
-import { PERMISSIONS_KEY } from '../auth/permissions.decorator';
+import {
+  ANY_PERMISSIONS_KEY,
+  PERMISSIONS_KEY,
+} from '../auth/permissions.decorator';
+import { PERMISOS_CAMBIO_ESTADO_PATCH } from './estados-incidencia.config';
 import { ROLES_KEY } from '../auth/roles.decorator';
 import { Reflector } from '@nestjs/core';
 import {
@@ -256,20 +260,31 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
 
       (service.clasificarPrioridad as jest.Mock).mockResolvedValue(mockResultado);
 
-      const resultado = await controller.clasificarPrioridad('inc-123', {
-        prioridad: 'Alta',
-      });
+      const resultado = await controller.clasificarPrioridad(
+        'inc-123',
+        {
+          prioridad: 'Alta',
+          comentario: 'Impacta clases en sala C101',
+        },
+        { sub: 'sup-1', rol: 'SUPERVISOR' } as any,
+      );
 
-      expect(service.clasificarPrioridad).toHaveBeenCalledWith('inc-123', 'Alta');
+      expect(service.clasificarPrioridad).toHaveBeenCalledWith(
+        'inc-123',
+        'Alta',
+        undefined,
+        'sup-1',
+        'Impacta clases en sala C101',
+      );
       expect(resultado).toBe(mockResultado);
     });
   });
 
   describe('PATCH /incidencias/:id/resolver (TAL-194)', () => {
-    it('delega la resolución de la incidencia al servicio con rol y usuario', async () => {
+    it('delega la resolución de la incidencia al servicio con rol, usuario y comentario', async () => {
       const mockResultado = {
         id_historial: 'hist-1',
-        id_estado: 4,
+        id_estado: 6,
       } as any;
 
       (service.resolverIncidencia as jest.Mock).mockResolvedValue(mockResultado);
@@ -278,15 +293,21 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
         sub: 'tec-1',
         rol: 'TECNICO',
         email: 'tecnico@test.com',
+        permissions: ['incidencias:resolver'],
       } as any;
 
-      const resultado = await controller.resolverIncidencia('inc-123', mockUser);
+      const resultado = await controller.resolverIncidencia('inc-123', mockUser, {
+        comentario: 'Componente reemplazado y operativo',
+      });
 
       expect(service.resolverIncidencia).toHaveBeenCalledWith(
         'inc-123',
         'tec-1',
         'TECNICO',
         'tecnico@test.com',
+        undefined,
+        'Componente reemplazado y operativo',
+        ['incidencias:resolver'],
       );
       expect(resultado).toBe(mockResultado);
     });
@@ -384,14 +405,14 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
         expect(() => permissionsGuard.canActivate(context)).toThrow(ForbiddenException);
       });
 
-      it('los controladores de incidencias, estadísticas y órdenes operan con @RequirePermissions y sin @Roles', () => {
+      it('los controladores de incidencias, estadísticas y órdenes operan con @RequirePermissions / @RequireAnyPermission y sin @Roles', () => {
         const expectedIncidencias: Record<string, string[]> = {
           listar: ['incidencias:ver'],
           obtenerEstadisticasTiempoResolucion: ['estadisticas:ver'],
           exportar: ['reportes:exportar'],
           crear: ['incidencias:crear'],
-          actualizarEstado: ['incidencias:resolver'],
           clasificarPrioridad: ['incidencias:clasificar_prioridad'],
+          clasificarPrioridadAlias: ['incidencias:clasificar_prioridad'],
           resolverIncidencia: ['incidencias:resolver'],
           crearEvidencia: ['evidencias:subir'],
           uploadEvidencia: ['evidencias:subir'],
@@ -402,6 +423,12 @@ describe('IncidenciasController - TAL-4, TAL-117, TAL-127, TAL-140, TAL-194 & TA
           expect(Reflect.getMetadata(PERMISSIONS_KEY, handler)).toEqual(expectedPerms);
           expect(Reflect.getMetadata(ROLES_KEY, handler)).toBeUndefined();
         }
+
+        const actualizarEstadoHandler = IncidenciasController.prototype.actualizarEstado;
+        expect(Reflect.getMetadata(ANY_PERMISSIONS_KEY, actualizarEstadoHandler)).toEqual([
+          ...PERMISOS_CAMBIO_ESTADO_PATCH,
+        ]);
+        expect(Reflect.getMetadata(ROLES_KEY, actualizarEstadoHandler)).toBeUndefined();
 
         const statsHandler = EstadisticasController.prototype.obtenerEstadisticasTiempoResolucion;
         expect(Reflect.getMetadata(PERMISSIONS_KEY, statsHandler)).toEqual(['estadisticas:ver']);

@@ -3,50 +3,37 @@
  * en menos de 500ms (< 2ms en memoria), sin parpadeos bruscos ni pérdida de scroll o foco.
  */
 
-const normalizarTexto = (val = '') =>
-  String(val)
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+import {
+  ESTADOS_INCIDENCIA_ID,
+  esEstadoResueltoOCerrado,
+  normalizarTextoEstado,
+  obtenerIdEstadoIncidencia,
+  obtenerNombreEstadoCanonico,
+} from '../constants/estadosIncidencia.js';
 
 export const extraerNombreEstado = (estado) => {
-  if (!estado) return 'Reportada';
+  if (!estado) return 'Pendiente de revisión';
   if (typeof estado === 'object') {
-    return estado.nombre_estado || estado.nombre || 'Reportada';
+    return estado.nombre_estado || estado.nombre || 'Pendiente de revisión';
   }
   return String(estado);
 };
 
-export const formatearNombreEstadoCanonico = (estadoRaw) => {
-  const norm = normalizarTexto(estadoRaw);
-  if (norm === 'asignada' || norm === 'en_proceso' || norm === 'en proceso' || norm === 'en progreso') {
-    return 'Asignada';
-  }
-  if (norm === 'resuelta' || norm === 'completada' || norm === 'cerrada') return 'Resuelta';
-  if (norm === 'rechazada' || norm === 'rechazado') return 'Rechazada';
-  if (norm === 'reportada' || norm === 'pendiente') return 'Reportada';
-  return estadoRaw || 'Reportada';
-};
+export const formatearNombreEstadoCanonico = (estadoRaw) =>
+  obtenerNombreEstadoCanonico(estadoRaw);
 
 export const esEstadoResuelto = (estadoRaw) => {
-  const norm = normalizarTexto(estadoRaw);
-  return norm === 'resuelta' || norm === 'completada';
-};
-
-export const esEstadoFinalizado = (estadoRaw) => {
-  const norm = normalizarTexto(estadoRaw);
+  const idEstado = obtenerIdEstadoIncidencia(estadoRaw);
   return (
-    norm === 'resuelta' ||
-    norm === 'completada' ||
-    norm === 'cerrada' ||
-    norm === 'rechazada' ||
-    norm === 'rechazado'
+    idEstado === ESTADOS_INCIDENCIA_ID.RESUELTA ||
+    idEstado === ESTADOS_INCIDENCIA_ID.VERIFICADA
   );
 };
 
+export const esEstadoFinalizado = (estadoRaw) => esEstadoResueltoOCerrado(estadoRaw);
+
 export const esPrioridadCriticaOAlta = (prioridadRaw) => {
-  const norm = normalizarTexto(prioridadRaw);
+  const norm = normalizarTextoEstado(prioridadRaw);
   return norm === 'critica' || norm === 'alta';
 };
 
@@ -82,18 +69,30 @@ export const aplicarActualizacionIncidenciaEnVivo = (listaActual = [], payload =
     itemAnterior = item;
     modificado = true;
 
-    const estadoCanónico = payload.nuevo_estado
+    const estadoCanonico = payload.nuevo_estado
       ? formatearNombreEstadoCanonico(payload.nuevo_estado)
-      : extraerNombreEstado(item.estado);
+      : obtenerNombreEstadoCanonico(item.estado);
+    const idEstadoActualizado = obtenerIdEstadoIncidencia(estadoCanonico);
 
     const estadoActualizado =
       typeof item.estado === 'object' && item.estado !== null
-        ? { ...item.estado, nombre_estado: estadoCanónico }
-        : { nombre_estado: estadoCanónico };
+        ? {
+            ...item.estado,
+            id_estado: idEstadoActualizado,
+            nombre_estado: estadoCanonico,
+            orden: idEstadoActualizado,
+            es_final: idEstadoActualizado === ESTADOS_INCIDENCIA_ID.CERRADA,
+          }
+        : {
+            id_estado: idEstadoActualizado,
+            nombre_estado: estadoCanonico,
+            orden: idEstadoActualizado,
+            es_final: idEstadoActualizado === ESTADOS_INCIDENCIA_ID.CERRADA,
+          };
 
     const esAsignacion =
       payload.tipo_evento === 'ASIGNACION_ORDEN' ||
-      normalizarTexto(payload.nuevo_estado) === 'asignada';
+      normalizarTextoEstado(payload.nuevo_estado) === 'asignada';
 
     const nuevoTecnicoId = esAsignacion
       ? payload.id_tecnico || payload.usuario_responsable || item.id_tecnico
