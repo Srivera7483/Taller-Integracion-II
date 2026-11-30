@@ -429,7 +429,7 @@ export const construirEventosDeIncidencia = (incidencia, mapaUsuarios = new Map(
     id: `INC-${idIncidencia.substring(0, 8)}`,
     fecha: incidencia.fecha_creacion
       ? new Date(incidencia.fecha_creacion).toISOString()
-      : new Date().toISOString(),
+      : null,
     tipo: 'fallo',
     tipoLabel: 'Avería / Incidencia Reportada',
     titulo: `Incidencia Registrada: ${incidencia.titulo || 'Reporte de falla'}`,
@@ -475,7 +475,9 @@ export const construirEventosDeIncidencia = (incidencia, mapaUsuarios = new Map(
         ? new Date(ot.fecha_creacion).toISOString()
         : incidencia.fecha_asignacion
           ? new Date(incidencia.fecha_asignacion).toISOString()
-          : new Date(incidencia.fecha_creacion || Date.now()).toISOString(),
+          : incidencia.fecha_creacion
+            ? new Date(incidencia.fecha_creacion).toISOString()
+            : null,
       tipo: 'mantenimiento',
       tipoLabel: 'Orden de Trabajo Asignada',
       titulo: `Intervención Técnica: ${incidencia.titulo || 'Atención de falla'}`,
@@ -527,7 +529,9 @@ export const construirEventosDeIncidencia = (incidencia, mapaUsuarios = new Map(
         ? new Date(incidencia.fecha_ultimo_cambio).toISOString()
         : incidencia.fecha_cierre
           ? new Date(incidencia.fecha_cierre).toISOString()
-          : new Date(incidencia.fecha_creacion || Date.now()).toISOString(),
+          : incidencia.fecha_creacion
+            ? new Date(incidencia.fecha_creacion).toISOString()
+            : null,
       tipo: 'resolucion',
       tipoLabel: esRechazada ? 'Incidencia Rechazada' : 'Incidencia Resuelta',
       titulo: esRechazada

@@ -21,6 +21,7 @@ import {
 import {
   buscarTransicionEstado,
   esEstadoTerminalIncidencia,
+  ESTADOS_INCIDENCIA_ID,
   ESTADOS_PROHIBIDOS_EN_PATCH_ESTADO,
   IDS_ESTADOS_OFICIALES,
 } from '../incidencias/estados-incidencia.config';
@@ -80,7 +81,7 @@ export class SincronizacionService {
           permisosUsuario.includes(permiso),
         );
         if (!tienePermisoBase) {
-          throw new BadRequestException(
+          throw new ForbiddenException(
             `Permiso insuficiente para ejecutar '${accion.tipo}': se requiere uno de [${permisosAceptados.join(', ')}]`,
           );
         }
@@ -124,6 +125,8 @@ export class SincronizacionService {
               idUsuario,
               usuario.rol || usuario.role,
               permisosUsuario,
+              emailUsuario,
+              authHeader,
             );
             resultadoItem.recurso_id = recurso_id;
             break;
@@ -255,6 +258,12 @@ export class SincronizacionService {
         'url_evidencia es obligatorio en el payload',
       );
     }
+    const urlTrimmed = urlEvidencia.trim();
+    if (!urlTrimmed.startsWith('https://')) {
+      throw new BadRequestException(
+        'url_evidencia debe ser una URL HTTPS válida',
+      );
+    }
     if (!idTipoEvidencia) {
       throw new BadRequestException(
         'id_tipo_evidencia es obligatorio en el payload',
@@ -288,6 +297,17 @@ export class SincronizacionService {
         }
       }
 
+      if (typeof (tx.evidencia as any)?.count === 'function') {
+        const totalEvidencias = await tx.evidencia.count({
+          where: { id_incidencia: idIncidencia },
+        });
+        if (totalEvidencias >= 5) {
+          throw new BadRequestException(
+            'Se alcanzó el límite máximo de 5 evidencias por incidencia',
+          );
+        }
+      }
+
       const tipoEvidencia = await tx.tipoEvidencia.findUnique({
         where: { id_tipo_evidencia: Number(idTipoEvidencia) },
       });
@@ -301,7 +321,7 @@ export class SincronizacionService {
         data: {
           id_incidencia: idIncidencia,
           id_tipo_evidencia: Number(idTipoEvidencia),
-          url_cloudinary: urlEvidencia,
+          url_cloudinary: urlTrimmed,
         },
       });
     });
@@ -319,6 +339,8 @@ export class SincronizacionService {
     idUsuario: string,
     rolUsuario?: string,
     permisosUsuario: string[] = [],
+    emailUsuario?: string,
+    authHeader?: string,
   ): Promise<string> {
     const payload = accion.payload ?? {};
     const idIncidencia = payload.id_incidencia;
@@ -333,7 +355,24 @@ export class SincronizacionService {
       throw new BadRequestException('id_estado es obligatorio en el payload');
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const diagnosticoRaw = payload.diagnostico_tecnico;
+    let diagnosticoLimpio: string | null = null;
+    if (diagnosticoRaw !== undefined && diagnosticoRaw !== null) {
+      if (typeof diagnosticoRaw !== 'string') {
+        throw new BadRequestException(
+          'diagnostico_tecnico debe ser una cadena de texto',
+        );
+      }
+      const diagSanitizado = sanitizeStringXss(diagnosticoRaw).trim();
+      if (diagSanitizado.length > 1000) {
+        throw new BadRequestException(
+          'diagnostico_tecnico no puede exceder 1000 caracteres',
+        );
+      }
+      diagnosticoLimpio = diagSanitizado || null;
+    }
+
+    const efectoPostTx = await this.prisma.$transaction(async (tx) => {
       const incidencia = await tx.incidencias.findUnique({
         where: { id_incidencia: idIncidencia },
       });
@@ -385,7 +424,10 @@ export class SincronizacionService {
         comentarioLimpio = sanitizado;
       }
 
-      // TAL-193: Validar concurrencia optimista y máquina de 8 estados contra HISTORIAL_ESTADOS
+      let idEstadoActual: number = ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION;
+      let ultimaOrdenVigente: { id_orden: string; id_tecnico: string } | null = null;
+
+      // TAL-193 / TAL-192 / TAL-221: Validar concurrencia optimista y máquina de 8 estados
       if (typeof tx.historialEstados?.findFirst === 'function') {
         const ultimoHistorial = await tx.historialEstados.findFirst({
           where: { id_incidencia: idIncidencia },
@@ -414,54 +456,53 @@ export class SincronizacionService {
           );
         }
 
-        if (ultimoHistorial?.id_estado) {
-          const transicion = buscarTransicionEstado(
-            ultimoHistorial.id_estado,
-            idEstadoNum,
-          );
-          if (!transicion || transicion.via !== 'estado') {
-            throw new ConflictException(
-              `Transición offline no permitida desde estado ${ultimoHistorial.id_estado} hacia ${idEstadoNum}.`,
-            );
-          }
+        idEstadoActual =
+          ultimoHistorial?.id_estado ??
+          ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION;
 
-          // Validar permiso PBAC exacto y actor permitido por la matriz oficial de 8 estados
-          const cumplePermisoTransicion = transicion.permisos_requeridos.every(
-            (permiso) => permisosUsuario.includes(permiso),
+        const transicion = buscarTransicionEstado(idEstadoActual, idEstadoNum);
+        if (!transicion || transicion.via !== 'estado') {
+          throw new ConflictException(
+            `Transición offline no permitida desde estado ${idEstadoActual} hacia ${idEstadoNum}.`,
           );
-          const rolNormalizado = this.normalizarRol(rolUsuario);
-          const rolProhibido =
-            rolNormalizado === 'ADMINISTRADOR' ||
-            (Boolean(rolNormalizado) &&
-              !transicion.roles_permitidos.includes(rolNormalizado));
+        }
 
-          if (!cumplePermisoTransicion || rolProhibido) {
+        // Validar permiso PBAC exacto y actor permitido por la matriz oficial de 8 estados
+        const cumplePermisoTransicion = transicion.permisos_requeridos.every(
+          (permiso) => permisosUsuario.includes(permiso),
+        );
+        const rolNormalizado = this.normalizarRol(rolUsuario);
+        const rolProhibido =
+          rolNormalizado === 'ADMINISTRADOR' ||
+          (Boolean(rolNormalizado) &&
+            !transicion.roles_permitidos.includes(rolNormalizado));
+
+        if (!cumplePermisoTransicion || rolProhibido) {
+          throw new ForbiddenException(
+            `Acceso denegado: la transición ${idEstadoActual} -> ${idEstadoNum} requiere permiso PBAC [${transicion.permisos_requeridos.join(', ')}] y actor autorizado (${transicion.roles_permitidos.join(', ')}).`,
+          );
+        }
+
+        // Ownership técnico estricto en transiciones ejecutadas por TECNICO
+        if (
+          transicion.roles_permitidos.includes('TECNICO') &&
+          typeof tx.ordenTrabajo?.findFirst === 'function'
+        ) {
+          ultimaOrdenVigente = await tx.ordenTrabajo.findFirst({
+            where: { id_incidencia: idIncidencia },
+            orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
+          });
+          if (!ultimaOrdenVigente || ultimaOrdenVigente.id_tecnico !== idUsuario) {
             throw new ForbiddenException(
-              `Acceso denegado: la transición ${ultimoHistorial.id_estado} -> ${idEstadoNum} requiere permiso PBAC [${transicion.permisos_requeridos.join(', ')}] y actor autorizado (${transicion.roles_permitidos.join(', ')}).`,
+              'Acceso denegado: Solo el técnico asignado a la orden vigente puede ejecutar esta transición offline.',
             );
           }
+        }
 
-          // Ownership técnico estricto en transiciones ejecutadas por TECNICO
-          if (
-            transicion.roles_permitidos.includes('TECNICO') &&
-            typeof tx.ordenTrabajo?.findFirst === 'function'
-          ) {
-            const ultimaOrden = await tx.ordenTrabajo.findFirst({
-              where: { id_incidencia: idIncidencia },
-              orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
-            });
-            if (!ultimaOrden || ultimaOrden.id_tecnico !== idUsuario) {
-              throw new ForbiddenException(
-                'Acceso denegado: Solo el técnico asignado a la orden vigente puede ejecutar esta transición offline.',
-              );
-            }
-          }
-
-          if (transicion.requiere_comentario && !comentarioLimpio) {
-            throw new BadRequestException(
-              `La transición hacia '${estado.nombre_estado}' requiere un comentario obligatorio.`,
-            );
-          }
+        if (transicion.requiere_comentario && !comentarioLimpio) {
+          throw new BadRequestException(
+            `La transición hacia '${estado.nombre_estado}' requiere un comentario obligatorio.`,
+          );
         }
       }
 
@@ -473,7 +514,95 @@ export class SincronizacionService {
           comentario: comentarioLimpio,
         },
       });
+
+      // TAL-194: Paridad con flujo online en ORDENES_TRABAJO (diagnostico_tecnico y fecha_cierre)
+      if (
+        diagnosticoLimpio &&
+        [
+          ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO,
+          ESTADOS_INCIDENCIA_ID.EN_REPARACION,
+          ESTADOS_INCIDENCIA_ID.RESUELTA,
+        ].includes(idEstadoNum as any) &&
+        typeof (tx.ordenTrabajo as any)?.update === 'function'
+      ) {
+        const ordenObjetivo =
+          ultimaOrdenVigente ??
+          (typeof tx.ordenTrabajo?.findFirst === 'function'
+            ? await tx.ordenTrabajo.findFirst({
+                where: { id_incidencia: idIncidencia },
+                orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
+              })
+            : null);
+        if (ordenObjetivo?.id_orden) {
+          await tx.ordenTrabajo.update({
+            where: { id_orden: ordenObjetivo.id_orden },
+            data: { diagnostico_tecnico: diagnosticoLimpio },
+          });
+        }
+      }
+
+      if (typeof (tx.ordenTrabajo as any)?.updateMany === 'function') {
+        if (
+          idEstadoNum === ESTADOS_INCIDENCIA_ID.RESUELTA ||
+          idEstadoNum === ESTADOS_INCIDENCIA_ID.CERRADA
+        ) {
+          await tx.ordenTrabajo.updateMany({
+            where: { id_incidencia: idIncidencia, fecha_cierre: null },
+            data: { fecha_cierre: new Date() },
+          });
+        } else if (
+          idEstadoActual === ESTADOS_INCIDENCIA_ID.RESUELTA &&
+          idEstadoNum === ESTADOS_INCIDENCIA_ID.EN_REPARACION
+        ) {
+          const ordenAReabrir =
+            ultimaOrdenVigente ??
+            (typeof tx.ordenTrabajo?.findFirst === 'function'
+              ? await tx.ordenTrabajo.findFirst({
+                  where: { id_incidencia: idIncidencia },
+                  orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
+                })
+              : null);
+          if (ordenAReabrir?.id_orden) {
+            await tx.ordenTrabajo.updateMany({
+              where: { id_orden: ordenAReabrir.id_orden },
+              data: { fecha_cierre: null },
+            });
+          }
+        }
+      }
+
+      return {
+        incidencia: {
+          id_incidencia: idIncidencia,
+          id_activo: (incidencia as any).id_activo,
+          id_reportante: (incidencia as any).id_reportante ?? null,
+          titulo: (incidencia as any).titulo ?? 'Incidencia',
+          prioridad: (incidencia as any).prioridad ?? null,
+          diagnostico_tecnico: diagnosticoLimpio,
+          estado: {
+            id_estado: estado.id_estado,
+            nombre_estado: estado.nombre_estado,
+          },
+        },
+        idEstadoNuevo: idEstadoNum,
+        comentario: comentarioLimpio,
+      };
     });
+
+    // TAL-185: Emitir eventos WebSocket, RabbitMQ y correo idénticos al flujo online
+    if (
+      typeof (this.incidenciasService as any)?.emitirEfectosCambioEstado ===
+      'function'
+    ) {
+      await this.incidenciasService.emitirEfectosCambioEstado({
+        incidencia: efectoPostTx.incidencia,
+        idEstadoNuevo: efectoPostTx.idEstadoNuevo,
+        usuarioId: idUsuario,
+        emailUsuario,
+        authHeader,
+        comentario: efectoPostTx.comentario,
+      });
+    }
 
     return idIncidencia;
   }

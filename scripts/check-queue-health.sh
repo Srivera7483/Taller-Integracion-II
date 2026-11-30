@@ -5,9 +5,12 @@ API_URL="${RABBITMQ_API_URL:-http://127.0.0.1:15672/api}"
 API_USER="${RABBITMQ_API_USER:-inframanager}"
 API_PASS="${RABBITMQ_API_PASS:-inframanager-local}"
 VHOST="${RABBITMQ_VHOST:-/}"
-QUEUES="${RABBITMQ_QUEUES:-incidencias_criticas}"
-DLQ_SUFFIX="${RABBITMQ_DLQ_SUFFIX:-.dlq}"
+# TAL-208: Topología vigente completa de RabbitMQ (directa + topic exchange uct.activos.events)
+QUEUES="${RABBITMQ_QUEUES:-incidencias_criticas,notificaciones.queue,auditoria.queue}"
+# DLQs reales: incidencias_criticas.dlq (incidencias_criticas.dlx) y dead-letter.queue (uct.dlx compartida)
+DLQS="${RABBITMQ_DLQS:-incidencias_criticas.dlq,dead-letter.queue}"
 CONTAINER="${RABBITMQ_CONTAINER:-rabbitmq}"
+SKIP_DOCKER_CHECK="${RABBITMQ_SKIP_DOCKER_CHECK:-false}"
 MIN_CONSUMERS="${RABBITMQ_MIN_CONSUMERS:-1}"
 MAX_PENDING="${RABBITMQ_MAX_PENDING_MESSAGES:-1000}"
 
@@ -19,8 +22,8 @@ if ! command -v jq >/dev/null 2>&1; then
   printf 'ERROR: jq es requerido.\n' >&2
   exit 2
 fi
-if ! command -v docker >/dev/null 2>&1; then
-  printf 'ERROR: Docker CLI es requerido para comprobar la salud del contenedor.\n' >&2
+if [[ "$SKIP_DOCKER_CHECK" != 'true' ]] && ! command -v docker >/dev/null 2>&1; then
+  printf 'ERROR: Docker CLI es requerido para comprobar la salud del contenedor (o usar RABBITMQ_SKIP_DOCKER_CHECK=true).\n' >&2
   exit 2
 fi
 if [[ ! "$MIN_CONSUMERS" =~ ^[0-9]+$ || ! "$MAX_PENDING" =~ ^[0-9]+$ ]]; then
@@ -64,24 +67,27 @@ report() {
 
 printf 'RabbitMQ queue health report\n'
 printf 'Management API: %s\n' "$API_URL"
-printf 'Container: %s\n' "$CONTAINER"
-
-if container_state="$(docker inspect --format '{{json .State}}' "$CONTAINER" 2>/dev/null)"; then
-  if ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$container_state"; then
-    report CRITICAL "Contenedor" "Docker devolvió un estado no válido para '$CONTAINER'"
-    exit 2
-  fi
-  docker_status="$(jq -r '.Status // "unknown"' <<<"$container_state")"
-  docker_health="$(jq -r '.Health.Status // "not-configured"' <<<"$container_state")"
-  if [[ "$docker_status" == 'running' && "$docker_health" == 'healthy' ]]; then
-    report OK "Contenedor" "running / healthy"
-  elif [[ "$docker_status" == 'running' && "$docker_health" == 'not-configured' ]]; then
-    report WARN "Contenedor" "running, sin healthcheck Docker configurado"
-  else
-    report CRITICAL "Contenedor" "estado=${docker_status}, health=${docker_health}"
-  fi
+if [[ "$SKIP_DOCKER_CHECK" == 'true' ]]; then
+  printf 'Container check: omitido (RABBITMQ_SKIP_DOCKER_CHECK=true)\n'
 else
-  report CRITICAL "Contenedor" "no se pudo inspeccionar '$CONTAINER'"
+  printf 'Container: %s\n' "$CONTAINER"
+  if container_state="$(docker inspect --format '{{json .State}}' "$CONTAINER" 2>/dev/null)"; then
+    if ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$container_state"; then
+      report CRITICAL "Contenedor" "Docker devolvió un estado no válido para '$CONTAINER'"
+      exit 2
+    fi
+    docker_status="$(jq -r '.Status // "unknown"' <<<"$container_state")"
+    docker_health="$(jq -r '.Health.Status // "not-configured"' <<<"$container_state")"
+    if [[ "$docker_status" == 'running' && "$docker_health" == 'healthy' ]]; then
+      report OK "Contenedor" "running / healthy"
+    elif [[ "$docker_status" == 'running' && "$docker_health" == 'not-configured' ]]; then
+      report WARN "Contenedor" "running, sin healthcheck Docker configurado"
+    else
+      report CRITICAL "Contenedor" "estado=${docker_status}, health=${docker_health}"
+    fi
+  else
+    report CRITICAL "Contenedor" "no se pudo inspeccionar '$CONTAINER'"
+  fi
 fi
 
 if ! queue_data="$(curl --fail --silent --show-error \
@@ -107,7 +113,6 @@ fi
 for queue_name in "${queue_names[@]}"; do
   queue_name="${queue_name//[[:space:]]/}"
   [[ -z "$queue_name" ]] && continue
-  dlq_name="${queue_name}${DLQ_SUFFIX}"
 
   queue_json="$(jq -c --arg name "$queue_name" --arg vhost "$VHOST" \
     '[.[] | select(.name == $name and .vhost == $vhost)][0] // empty' \
@@ -133,6 +138,13 @@ for queue_name in "${queue_names[@]}"; do
   if (( pending > MAX_PENDING )); then
     report WARN "Backlog ${queue_name}" "${pending} mensajes; umbral=${MAX_PENDING}"
   fi
+done
+
+# Verificar las colas Dead-Letter explícitas (no requieren consumidores activos)
+IFS=',' read -r -a dlq_names <<<"$DLQS"
+for dlq_name in "${dlq_names[@]}"; do
+  dlq_name="${dlq_name//[[:space:]]/}"
+  [[ -z "$dlq_name" ]] && continue
 
   dlq_json="$(jq -c --arg name "$dlq_name" --arg vhost "$VHOST" \
     '[.[] | select(.name == $name and .vhost == $vhost)][0] // empty' \

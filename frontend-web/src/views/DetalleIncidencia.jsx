@@ -398,7 +398,7 @@ const DetalleIncidencia = () => {
           prioridad_relativa: apiData.prioridad_relativa ?? null,
           id_estado: obtenerIdEstadoIncidencia(apiData.estado),
           estado: obtenerNombreEstadoCanonico(apiData.estado),
-          fecha_creacion: apiData.fecha_creacion || new Date().toISOString(),
+          fecha_creacion: apiData.fecha_creacion || null,
           fecha_asignacion:
             apiData.fecha_asignacion ||
             ordenAsociada?.fecha_creacion ||
@@ -495,7 +495,7 @@ const DetalleIncidencia = () => {
       id_estado: datosActualizados?.id_estado ?? ESTADOS_INCIDENCIA_ID.RESUELTA,
       estado: datosActualizados?.estado || 'Resuelta',
       resolucion: datosActualizados?.resolucion || prev?.resolucion,
-      fechaCierre: datosActualizados?.fechaCierre || new Date().toISOString(),
+      fechaCierre: datosActualizados?.fechaCierre ?? prev?.fechaCierre ?? null,
     }));
     void cargarIncidencia();
   };

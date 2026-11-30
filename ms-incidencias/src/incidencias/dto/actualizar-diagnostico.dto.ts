@@ -12,4 +12,9 @@ export class ActualizarDiagnosticoDto {
   @IsOptional()
   @IsISO8601()
   fecha_referencia?: string;
+
+  @IsOptional()
+  @IsString({ message: 'diagnostico_esperado debe ser una cadena de texto' })
+  @MaxLength(1000)
+  diagnostico_esperado?: string;
 }

@@ -7,7 +7,11 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
-import { IS_PUBLIC_KEY, PERMISSIONS_KEY } from './permissions.decorator';
+import {
+  AUTHENTICATED_ONLY_KEY,
+  IS_PUBLIC_KEY,
+  PERMISSIONS_KEY,
+} from './permissions.decorator';
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -21,7 +25,7 @@ export class PermissionsGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) {
+    if (isPublic === true) {
       return true;
     }
 
@@ -46,12 +50,22 @@ export class PermissionsGuard implements CanActivate {
 
     request.user = payload;
 
+    const isAuthenticatedOnly = this.reflector.getAllAndOverride<boolean>(
+      AUTHENTICATED_ONLY_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (isAuthenticatedOnly === true) {
+      return true;
+    }
+
     const requiredPermissions = this.reflector.getAllAndOverride<string[]>(
       PERMISSIONS_KEY,
       [context.getHandler(), context.getClass()],
     );
     if (!requiredPermissions?.length) {
-      return true;
+      throw new ForbiddenException(
+        'Acceso denegado: la ruta no declara política de autorización PBAC explícita',
+      );
     }
 
     const grantedPermissions: string[] = Array.isArray(payload.permissions)

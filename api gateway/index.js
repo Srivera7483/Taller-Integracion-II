@@ -10,6 +10,7 @@ const { AuditLogger } = require('./audit-logger');
 const { Server: IoServer } = require('socket.io');
 const { io: createIoClient } = require('socket.io-client');
 const { attachRedisAdapter } = require('./redis-adapter');
+const { createDailyJsonLogStream, SENSITIVE_REDACT_PATHS } = require('./daily-logger');
 const jwt = require('jsonwebtoken');
 
 const DEFAULT_PROXY_TIMEOUT_MS = 15_000;
@@ -256,10 +257,30 @@ const esSalaAutorizadaPBAC = (roomName, user) => {
 };
 
 const buildGateway = (options = {}) => {
+    let dailyLogStream = null;
+    let fastifyLoggerOption = options.logger;
+    if (fastifyLoggerOption === undefined) {
+        dailyLogStream = createDailyJsonLogStream({
+            prefix: 'gateway',
+            logDir: options.logDir,
+            retentionDays: options.logRetentionDays,
+            fileEnabled: options.logToFile,
+        });
+        fastifyLoggerOption = {
+            level: options.logLevel || process.env.LOG_LEVEL || 'info',
+            redact: {
+                paths: SENSITIVE_REDACT_PATHS,
+                censor: '[REDACTED]',
+            },
+            stream: dailyLogStream,
+        };
+    }
+
     const fastify = Fastify({
-        logger: options.logger ?? true,
+        logger: fastifyLoggerOption,
         trustProxy: getTrustProxy(options.trustProxy ?? process.env.GATEWAY_TRUST_PROXY),
     });
+    fastify.dailyLogStream = dailyLogStream;
 
     const killSwitch = options.killSwitchManager || new KillSwitchManager(options);
     fastify.killSwitch = killSwitch;
@@ -1187,6 +1208,10 @@ const buildGateway = (options = {}) => {
         await new Promise((resolve) => {
             io.close(() => resolve());
         });
+        if (dailyLogStream) {
+            await dailyLogStream.close();
+            dailyLogStream = null;
+        }
     });
 
     fastify.io = io;
@@ -1203,9 +1228,15 @@ const start = async () => {
     const port = Number(process.env.GATEWAY_PORT ?? process.env.PORT ?? 3000);
 
     try {
-        await fastify.initRedisAdapter();
+        // TAL-209: escuchar HTTP/WS primero y acoplar Redis con timeout acotado (fail-open)
+        // para que una caída o latencia de Redis nunca impida el arranque del Gateway.
         await fastify.listen({ port, host: '0.0.0.0' });
         fastify.log.info(`API Gateway y Socket.io ejecutándose en http://localhost:${port}`);
+        await fastify.initRedisAdapter().catch((redisErr) => {
+            fastify.log.warn(
+                `[Socket.io - Redis] Inicialización falló (${redisErr.message}); operando en modo local en memoria.`
+            );
+        });
     } catch (error) {
         fastify.log.error(error);
         process.exit(1);

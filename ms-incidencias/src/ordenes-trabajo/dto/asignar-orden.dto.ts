@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
+import { IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 import { SanitizeXss } from '../../validators/sanitize-xss.pipe';
 
 export class AsignarOrdenDto {
@@ -31,4 +31,13 @@ export class AsignarOrdenDto {
   })
   @SanitizeXss()
   comentario?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  fecha_referencia?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  diagnostico_esperado?: string;
 }

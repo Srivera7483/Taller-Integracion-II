@@ -1,4 +1,5 @@
 import {
+  IsISO8601,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -22,4 +23,8 @@ export class ClasificarPrioridadDto {
   })
   @SanitizeXss()
   comentario?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  fecha_referencia?: string;
 }

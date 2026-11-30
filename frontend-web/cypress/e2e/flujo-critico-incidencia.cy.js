@@ -20,11 +20,31 @@ describe('TAL-146: Flujo Crítico E2E — Autenticación y Registro de Incidenci
   beforeEach(() => {
     cy.limpiarSesion();
 
-    // Interceptores alineados con los datos reales de seed.cjs (TAL-142) para el entorno de desarrollo
+    // Interceptores alineados con PBAC (TAL-97 / TAL-222) y datos del entorno de desarrollo
+    const expFuturo = Math.floor(Date.now() / 1000) + 3600;
+    const permisosPrueba = [
+      'incidencias:ver',
+      'incidencias:crear',
+      'incidencias:clasificar_prioridad',
+      'evidencias:subir',
+      'ordenes:asignar',
+      'usuarios:ver',
+    ];
+    const headerB64 = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const payloadB64 = btoa(
+      JSON.stringify({
+        sub: 'usr-csanhueza-01',
+        rol: 'SUPERVISOR',
+        permissions: permisosPrueba,
+        tokenUse: 'access',
+        exp: expFuturo,
+      }),
+    );
+
     cy.intercept('POST', '**/api/v1/autenticacion/inicio-sesion', {
       statusCode: 200,
       body: {
-        token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3ItY3Nhbmh1ZXphLTAxIiwicm9sIjoiQURNSU5JU1RSQURPUiJ9.e2e-signature',
+        token: `${headerB64}.${payloadB64}.e2e-signature`,
         refreshToken: 'refresh-token-e2e-uct-2026',
         usuario: {
           id: 'usr-csanhueza-01',
@@ -32,7 +52,8 @@ describe('TAL-146: Flujo Crítico E2E — Autenticación y Registro de Incidenci
           nombre: 'Carlos',
           apellido: 'Sanhueza',
           email: 'csanhueza@uct.cl',
-          rol: 'ADMINISTRADOR',
+          rol: 'SUPERVISOR',
+          permissions: permisosPrueba,
         },
       },
     }).as('loginRequest');

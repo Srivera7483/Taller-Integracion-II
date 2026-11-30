@@ -4,10 +4,14 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'path';
 import { AppModule } from './app.module';
 import { configureHttp } from './configure-http';
+import { DailyJsonLoggerService } from './common/logging/daily-json-logger.service';
 import { SanitizeXssPipe } from './validators/sanitize-xss.pipe';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const logger = new DailyJsonLoggerService({ serviceName: 'ms-incidencias' });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    logger,
+  });
   configureHttp(app);
   app.useGlobalPipes(
     new SanitizeXssPipe(),

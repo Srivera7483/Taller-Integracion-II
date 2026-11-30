@@ -14,6 +14,8 @@ import {
 } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { AuthenticatedOnly } from '../auth/permissions.decorator';
+import { PermissionsGuard } from '../auth/permissions.guard';
 import type { JwtUser } from '../auth/auth.types';
 import { BatchSyncDto } from './dto/batch-sync.dto';
 import { BatchSyncResponseDto } from './dto/sync-resultado.dto';
@@ -30,7 +32,8 @@ import { SincronizacionService } from './sincronizacion.service';
  *   ya que el permiso requerido varía según el tipo de cada acción del lote.
  */
 @Controller('sincronizacion')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@AuthenticatedOnly()
 @ApiTags('Sincronizacion Offline')
 @ApiBearerAuth()
 export class SincronizacionController {

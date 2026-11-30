@@ -272,6 +272,33 @@ export class OrdenesTrabajoService {
       }
 
       const ordenAnterior = incidencia.ordenes_trabajo?.[0] || null;
+
+      if (dto.fecha_referencia) {
+        const ultimaActualizacion =
+          historialActual?.fecha_creacion ??
+          ordenAnterior?.fecha_creacion ??
+          incidencia.fecha_creacion;
+        const refMs = Date.parse(dto.fecha_referencia);
+        const serverMs = ultimaActualizacion
+          ? new Date(ultimaActualizacion).getTime()
+          : Number.NaN;
+        if (!Number.isNaN(refMs) && !Number.isNaN(serverMs) && serverMs > refMs) {
+          throw new ConflictException({
+            statusCode: 409,
+            error: 'Conflict',
+            codigo: 'CONFLICTO_CONCURRENCIA',
+            message:
+              'Conflicto de concurrencia: la incidencia o su asignación fue modificada en el servidor con posterioridad a la copia local.',
+            estado_servidor: {
+              id_incidencia: dto.id_incidencia,
+              estado_actual: nombreEstadoActual,
+              id_tecnico_actual: ordenAnterior?.id_tecnico ?? null,
+              ultima_actualizacion: new Date(serverMs).toISOString(),
+            },
+          });
+        }
+      }
+
       if (ordenAnterior && ordenAnterior.id_tecnico === dto.id_tecnico) {
         throw new BadRequestException(
           'La incidencia ya se encuentra asignada actualmente a este mismo técnico.',
@@ -605,6 +632,7 @@ export class OrdenesTrabajoService {
     idTecnicoPeticion: string,
     rolUsuario?: string,
     fechaReferencia?: string,
+    diagnosticoEsperado?: string,
   ) {
     const orden = await this.prisma.ordenTrabajo.findUnique({
       where: { id_orden: idOrden },
@@ -693,7 +721,24 @@ export class OrdenesTrabajoService {
       }
     }
 
+    if (diagnosticoEsperado !== undefined) {
+      const actualNorm = (orden.diagnostico_tecnico ?? '').trim();
+      const esperadoNorm = sanitizeStringXss(diagnosticoEsperado).trim();
+      if (actualNorm !== esperadoNorm) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          codigo: 'CONFLICTO_CONCURRENCIA',
+          message:
+            'Conflicto de concurrencia: el diagnóstico técnico fue modificado por otro usuario antes de guardar.',
+          estado_servidor: estadoServidor,
+        });
+      }
+    }
+
     const diagnosticoSanitizado = sanitizeStringXss(diagnostico_tecnico).trim();
+    const diagnosticoCambio =
+      (orden.diagnostico_tecnico ?? '').trim() !== diagnosticoSanitizado;
 
     const ordenActualizada = await this.prisma.ordenTrabajo.update({
       where: { id_orden: idOrden },
@@ -725,6 +770,21 @@ export class OrdenesTrabajoService {
           },
         });
       }
+    } else if (
+      diagnosticoCambio &&
+      ultimoHistorial?.estado?.id_estado &&
+      typeof this.prisma.historialEstados?.create === 'function'
+    ) {
+      // TAL-193: Registrar marca temporal auditable en HISTORIAL_ESTADOS al modificar diagnóstico
+      // en estados activos (4/5) para avanzar ultima_actualizacion y detectar escrituras concurrentes.
+      await this.prisma.historialEstados.create({
+        data: {
+          id_incidencia: orden.id_incidencia,
+          id_estado: ultimoHistorial.estado.id_estado,
+          id_usuario_cambio: idTecnicoPeticion,
+          comentario: diagnosticoSanitizado.slice(0, 500),
+        },
+      });
     }
 
     return ordenActualizada;
@@ -755,7 +815,16 @@ export class OrdenesTrabajoService {
     return this.prisma.$transaction(async (transaction) => {
       const incidencia = await transaction.incidencias.findUnique({
         where: { id_incidencia: dto.id_incidencia },
-        select: { id_incidencia: true },
+        select: {
+          id_incidencia: true,
+          historial_estados: {
+            orderBy: [{ fecha_creacion: 'desc' }, { id_historial: 'desc' }],
+            take: 1,
+            include: {
+              estado: { select: { id_estado: true, nombre_estado: true } },
+            },
+          },
+        },
       });
 
       if (!incidencia) {
@@ -774,10 +843,90 @@ export class OrdenesTrabajoService {
           );
         }
 
-        return transaction.ordenTrabajo.update({
+        const ultimoHistorial = (incidencia as any).historial_estados?.[0];
+        const estadoActual = ultimoHistorial?.estado?.nombre_estado ?? null;
+        const ultimaActualizacion =
+          ordenExistente.fecha_cierre ??
+          ultimoHistorial?.fecha_creacion ??
+          ordenExistente.fecha_creacion ??
+          null;
+        const estadoServidor = {
+          id_orden: ordenExistente.id_orden,
+          id_incidencia: ordenExistente.id_incidencia,
+          estado_actual: estadoActual,
+          diagnostico_tecnico: ordenExistente.diagnostico_tecnico ?? null,
+          fecha_cierre: ordenExistente.fecha_cierre ?? null,
+          ultima_actualizacion: ultimaActualizacion,
+        };
+
+        if (
+          ordenExistente.fecha_cierre ||
+          esEstadoSinAsignacionPermitida(
+            ultimoHistorial?.estado?.id_estado,
+            estadoActual,
+          )
+        ) {
+          throw new ConflictException({
+            statusCode: 409,
+            error: 'Conflict',
+            codigo: 'CONFLICTO_CONCURRENCIA',
+            message:
+              'Conflicto de concurrencia: la orden de trabajo o su incidencia ya fue cerrada en el servidor.',
+            estado_servidor: estadoServidor,
+          });
+        }
+
+        if (dto.fecha_referencia && ultimaActualizacion) {
+          const refMs = Date.parse(dto.fecha_referencia);
+          const serverMs = new Date(ultimaActualizacion).getTime();
+          if (!Number.isNaN(refMs) && !Number.isNaN(serverMs) && serverMs > refMs) {
+            throw new ConflictException({
+              statusCode: 409,
+              error: 'Conflict',
+              codigo: 'CONFLICTO_CONCURRENCIA',
+              message:
+                'Conflicto de concurrencia: la orden fue modificada en el servidor con posterioridad a la copia local del cliente.',
+              estado_servidor: estadoServidor,
+            });
+          }
+        }
+
+        if (dto.diagnostico_esperado !== undefined) {
+          const actualNorm = (ordenExistente.diagnostico_tecnico ?? '').trim();
+          const esperadoNorm = sanitizeStringXss(dto.diagnostico_esperado).trim();
+          if (actualNorm !== esperadoNorm) {
+            throw new ConflictException({
+              statusCode: 409,
+              error: 'Conflict',
+              codigo: 'CONFLICTO_CONCURRENCIA',
+              message:
+                'Conflicto de concurrencia: el diagnóstico técnico fue modificado por otro usuario antes de guardar.',
+              estado_servidor: estadoServidor,
+            });
+          }
+        }
+
+        const ordenActualizada = await transaction.ordenTrabajo.update({
           where: { id_orden: ordenExistente.id_orden },
           data: { diagnostico_tecnico: diagnosticoSanitizado },
         });
+
+        if (
+          (ordenExistente.diagnostico_tecnico ?? '').trim() !== diagnosticoSanitizado &&
+          ultimoHistorial?.estado?.id_estado &&
+          typeof (transaction.historialEstados as any)?.create === 'function'
+        ) {
+          await transaction.historialEstados.create({
+            data: {
+              id_incidencia: ordenExistente.id_incidencia,
+              id_estado: ultimoHistorial.estado.id_estado,
+              id_usuario_cambio: idUsuario,
+              comentario: diagnosticoSanitizado.slice(0, 500),
+            },
+          });
+        }
+
+        return ordenActualizada;
       }
 
       throw new ForbiddenException(

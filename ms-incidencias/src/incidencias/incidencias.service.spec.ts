@@ -1607,5 +1607,70 @@ const transaction = {
       );
       expect(creada.prioridad).toBeNull();
     });
+
+    it('TAL-128: excluye del cálculo MTTR incidencias resueltas anteriormente pero devueltas a En reparación', async () => {
+      const prismaLocal = {
+        incidencias: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id_incidencia: 'inc-devuelta-1',
+              id_activo: 'act-1',
+              prioridad: 'alta',
+              historial_estados: [
+                {
+                  id_historial: 'h-3',
+                  fecha_creacion: new Date('2026-11-26T15:00:00Z'),
+                  estado: { id_estado: 5, nombre_estado: 'En reparación' },
+                },
+                {
+                  id_historial: 'h-2',
+                  fecha_creacion: new Date('2026-11-26T12:00:00Z'),
+                  estado: { id_estado: 6, nombre_estado: 'Resuelta' },
+                },
+              ],
+              ordenes_trabajo: [
+                {
+                  id_orden: 'ot-1',
+                  id_tecnico: 'tec-1',
+                  fecha_creacion: new Date('2026-11-26T10:00:00Z'),
+                },
+              ],
+            },
+            {
+              id_incidencia: 'inc-verificada-2',
+              id_activo: 'act-2',
+              prioridad: 'media',
+              historial_estados: [
+                {
+                  id_historial: 'h-5',
+                  fecha_creacion: new Date('2026-11-26T16:00:00Z'),
+                  estado: { id_estado: 7, nombre_estado: 'Verificada' },
+                },
+                {
+                  id_historial: 'h-4',
+                  fecha_creacion: new Date('2026-11-26T14:00:00Z'),
+                  estado: { id_estado: 6, nombre_estado: 'Resuelta' },
+                },
+              ],
+              ordenes_trabajo: [
+                {
+                  id_orden: 'ot-2',
+                  id_tecnico: 'tec-2',
+                  fecha_creacion: new Date('2026-11-26T10:00:00Z'),
+                },
+              ],
+            },
+          ]),
+        },
+      } as any;
+
+      const svc = new IncidenciasService(prismaLocal, { get: jest.fn(), post: jest.fn() } as any);
+      const stats = await svc.obtenerEstadisticasTiempoResolucion();
+
+      expect(stats.totalOrdenesCerradas).toBe(1);
+      expect(stats.promedioHorasTotal).toBe(4);
+      expect(stats.desglosePorTecnico).toHaveLength(1);
+      expect(stats.desglosePorTecnico[0].id_tecnico).toBe('tec-2');
+    });
   });
 });

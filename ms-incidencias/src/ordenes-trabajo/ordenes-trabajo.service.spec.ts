@@ -347,5 +347,88 @@ describe('listarPorTecnico', () => {
       }
       expect(updateOrden).not.toHaveBeenCalled();
     });
+
+    it('TAL-193: rechaza con 409 cuando diagnostico_esperado difiere del diagnóstico ya guardado por otro usuario', async () => {
+      const updateOrden = jest.fn();
+      const prismaMock = {
+        ordenTrabajo: {
+          findUnique: jest.fn().mockResolvedValue({
+            id_orden: 'orden-1',
+            id_incidencia: 'inc-1',
+            id_tecnico: 'tecnico-1',
+            diagnostico_tecnico: 'Diagnóstico actualizado por sesión B',
+            fecha_creacion: new Date('2026-11-25T10:00:00Z'),
+            fecha_cierre: null,
+            incidencia: {
+              historial_estados: [
+                {
+                  fecha_creacion: new Date('2026-11-25T15:00:00Z'),
+                  estado: { id_estado: 4, nombre_estado: 'En diagnóstico' },
+                },
+              ],
+              ordenes_trabajo: [{ id_orden: 'orden-1', id_tecnico: 'tecnico-1' }],
+            },
+          }),
+          update: updateOrden,
+        },
+      } as unknown as PrismaService;
+
+      const service = new OrdenesTrabajoService(prismaMock);
+      await expect(
+        service.actualizarDiagnostico(
+          'orden-1',
+          'Mi nuevo diagnóstico',
+          'tecnico-1',
+          'TECNICO',
+          undefined,
+          'Diagnóstico antiguo en mi pantalla',
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(updateOrden).not.toHaveBeenCalled();
+    });
+
+    it('TAL-193: registrarDiagnostico rechaza con 409 si la orden ya está cerrada', async () => {
+      const updateOrden = jest.fn();
+      const txMock = {
+        incidencias: {
+          findUnique: jest.fn().mockResolvedValue({
+            id_incidencia: 'inc-1',
+            historial_estados: [
+              {
+                fecha_creacion: new Date('2026-11-25T16:00:00Z'),
+                estado: { id_estado: 6, nombre_estado: 'Resuelta' },
+              },
+            ],
+          }),
+        },
+        ordenTrabajo: {
+          findFirst: jest.fn().mockResolvedValue({
+            id_orden: 'orden-1',
+            id_incidencia: 'inc-1',
+            id_tecnico: 'tecnico-1',
+            fecha_creacion: new Date('2026-11-25T10:00:00Z'),
+            fecha_cierre: new Date('2026-11-25T16:00:00Z'),
+          }),
+          update: updateOrden,
+        },
+      };
+      const prismaMock = {
+        $transaction: jest.fn((cb: any) => cb(txMock)),
+      } as unknown as PrismaService;
+
+      const service = new OrdenesTrabajoService(prismaMock);
+      await expect(
+        service.registrarDiagnostico(
+          {
+            id_incidencia: 'inc-1',
+            id_tecnico: 'tecnico-1',
+            diagnostico_tecnico: 'Intento tras cierre',
+          },
+          'tecnico-1',
+          'TECNICO',
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(updateOrden).not.toHaveBeenCalled();
+    });
   });
 });

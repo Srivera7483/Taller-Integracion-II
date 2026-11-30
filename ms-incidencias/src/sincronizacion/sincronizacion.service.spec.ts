@@ -356,4 +356,86 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     expect(resSupervisor.detalle[0].estado).toBe('OK');
     expect(historialCreateSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('TAL-185 / TAL-194: actualizar_estado offline a Resuelta cierra fecha_cierre, guarda diagnostico_tecnico y emite efectos WS/RabbitMQ', async () => {
+    const updateOrdenSpy = jest.fn().mockResolvedValue({});
+    const updateManyOrdenSpy = jest.fn().mockResolvedValue({ count: 1 });
+    const emitirEfectosSpy = jest.fn().mockResolvedValue(undefined);
+    const txLocal = {
+      incidencias: {
+        findUnique: jest.fn().mockResolvedValue({
+          id_incidencia: 'inc-paridad-1',
+          id_activo: 'act-1',
+          id_reportante: 'rep-1',
+          titulo: 'Falla proyector',
+          prioridad: 'alta',
+        }),
+      },
+      estadoIncidencia: {
+        findUnique: jest.fn().mockResolvedValue({ id_estado: 6, nombre_estado: 'Resuelta' }),
+      },
+      ordenTrabajo: {
+        findFirst: jest.fn().mockResolvedValue({ id_orden: 'ot-paridad-1', id_tecnico: 'tec-1' }),
+        update: updateOrdenSpy,
+        updateMany: updateManyOrdenSpy,
+      },
+      historialEstados: {
+        findFirst: jest.fn().mockResolvedValue({
+          id_historial: 'h-5',
+          id_estado: 5,
+          fecha_creacion: new Date('2026-11-25T10:00:00.000Z'),
+          estado: { id_estado: 5, nombre_estado: 'En reparación' },
+        }),
+        create: jest.fn().mockResolvedValue({ id_historial: 'h-6' }),
+      },
+    };
+    const prismaLocal = {
+      $transaction: jest.fn((cb: any) => cb(txLocal)),
+    } as unknown as PrismaService;
+    const incServiceLocal = {
+      crear: jest.fn(),
+      emitirEfectosCambioEstado: emitirEfectosSpy,
+    } as unknown as IncidenciasService;
+
+    const svcLocal = new SincronizacionService(prismaLocal, incServiceLocal);
+    const res = await svcLocal.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-res-paridad',
+          tipo: 'actualizar_estado',
+          payload: {
+            id_incidencia: 'inc-paridad-1',
+            id_estado: 6,
+            comentario: 'Lámpara sustituida offline',
+            diagnostico_tecnico: 'Lámpara quemada, reemplazada por repuesto original',
+          },
+          timestamp_local: '2026-11-25T12:00:00.000Z',
+        },
+      ],
+      {
+        sub: 'tec-1',
+        rol: 'TECNICO',
+        email: 'tec@uct.cl',
+        permissions: ['incidencias:resolver'],
+      },
+      'Bearer jwt-offline',
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(updateOrdenSpy).toHaveBeenCalledWith({
+      where: { id_orden: 'ot-paridad-1' },
+      data: { diagnostico_tecnico: 'Lámpara quemada, reemplazada por repuesto original' },
+    });
+    expect(updateManyOrdenSpy).toHaveBeenCalledWith({
+      where: { id_incidencia: 'inc-paridad-1', fecha_cierre: null },
+      data: { fecha_cierre: expect.any(Date) },
+    });
+    expect(emitirEfectosSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idEstadoNuevo: 6,
+        usuarioId: 'tec-1',
+        comentario: 'Lámpara sustituida offline',
+      }),
+    );
+  });
 });

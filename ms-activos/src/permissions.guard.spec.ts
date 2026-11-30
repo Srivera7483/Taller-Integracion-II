@@ -1,7 +1,11 @@
 import { ExecutionContext, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
-import { IS_PUBLIC_KEY, PERMISSIONS_KEY } from './permissions.decorator';
+import {
+  AUTHENTICATED_ONLY_KEY,
+  IS_PUBLIC_KEY,
+  PERMISSIONS_KEY,
+} from './permissions.decorator';
 import { PermissionsGuard } from './permissions.guard';
 
 describe('PermissionsGuard de activos', () => {
@@ -63,13 +67,18 @@ describe('PermissionsGuard de activos', () => {
     expect(() => guard.canActivate(contextFor('Bearer token'))).toThrow(UnauthorizedException);
   });
 
-  it('exige JWT valido (401) en rutas de lectura sin @RequirePermissions (RNF4)', () => {
+  it('exige JWT valido (401) y rechaza (403 fail-closed) rutas sin política PBAC ni @AuthenticatedOnly', () => {
     reflector.getAllAndOverride.mockImplementation((key: unknown) =>
       key === PERMISSIONS_KEY ? undefined : false,
     );
     expect(() => guard.canActivate(contextFor())).toThrow(UnauthorizedException);
 
     jwtService.verify.mockReturnValue({ sub: 'user-1', permissions: [] });
+    expect(() => guard.canActivate(contextFor('Bearer valid_token'))).toThrow(ForbiddenException);
+
+    reflector.getAllAndOverride.mockImplementation((key: unknown) =>
+      key === AUTHENTICATED_ONLY_KEY ? true : false,
+    );
     expect(guard.canActivate(contextFor('Bearer valid_token'))).toBe(true);
   });
 
@@ -82,7 +91,7 @@ describe('PermissionsGuard de activos', () => {
 
   it('rechaza con 401 refresh tokens o tokenUse distinto de access', () => {
     reflector.getAllAndOverride.mockImplementation((key: unknown) =>
-      key === PERMISSIONS_KEY ? undefined : false,
+      key === AUTHENTICATED_ONLY_KEY ? true : false,
     );
 
     jwtService.verify.mockReturnValue({ sub: 'user-1', tokenUse: 'refresh', permissions: [] });

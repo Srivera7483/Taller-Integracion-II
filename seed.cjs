@@ -152,6 +152,83 @@ async function main() {
     REPORTANTE: rolReportante.id,
   };
 
+  // Sincronizar matriz PBAC oficial (TAL-97 / TAL-222) para que el seed raíz
+  // nunca deje usuarios con permissions: []
+  const catalogoPermisosPbac = [
+    ['incidencias:crear', 'Crear incidencias'],
+    ['incidencias:ver', 'Ver incidencias'],
+    ['incidencias:resolver', 'Resolver incidencias'],
+    ['incidencias:clasificar_prioridad', 'Clasificar la prioridad de incidencias'],
+    ['incidencias:verificar', 'Verificar resoluciones tecnicas y devolver incidencias a reparacion'],
+    ['incidencias:cerrar', 'Cerrar incidencias de forma definitiva'],
+    ['evidencias:subir', 'Subir evidencias'],
+    ['ordenes:asignar', 'Asignar ordenes de trabajo'],
+    ['ordenes:diagnosticar', 'Diagnosticar ordenes de trabajo'],
+    ['activos:gestionar', 'Gestionar activos'],
+    ['mantenimientos:crear', 'Crear mantenimientos'],
+    ['estadisticas:ver', 'Ver estadisticas'],
+    ['reportes:exportar', 'Exportar reportes de incidencias'],
+    ['usuarios:ver', 'Consultar usuarios y disponibilidad de tecnicos'],
+    ['usuarios:gestionar', 'Gestionar usuarios'],
+  ];
+  const matrizRolesPermisos = {
+    REPORTANTE: ['incidencias:crear', 'incidencias:ver', 'evidencias:subir'],
+    TECNICO: [
+      'incidencias:crear',
+      'incidencias:ver',
+      'incidencias:resolver',
+      'evidencias:subir',
+      'ordenes:diagnosticar',
+    ],
+    SUPERVISOR: [
+      'incidencias:crear',
+      'incidencias:ver',
+      'incidencias:clasificar_prioridad',
+      'incidencias:verificar',
+      'incidencias:cerrar',
+      'evidencias:subir',
+      'ordenes:asignar',
+      'mantenimientos:crear',
+      'usuarios:ver',
+    ],
+    ADMINISTRADOR: [
+      'incidencias:ver',
+      'activos:gestionar',
+      'estadisticas:ver',
+      'reportes:exportar',
+      'usuarios:ver',
+      'usuarios:gestionar',
+    ],
+  };
+
+  if (authPrisma.permission && authPrisma.rolePermission) {
+    const mapaPermisos = {};
+    for (const [nombrePermiso, descripcion] of catalogoPermisosPbac) {
+      const permiso = await authPrisma.permission.upsert({
+        where: { nombrePermiso },
+        update: { descripcion },
+        create: { nombrePermiso, descripcion },
+      });
+      mapaPermisos[nombrePermiso] = permiso.id;
+    }
+
+    for (const [nombreRol, permisosRol] of Object.entries(matrizRolesPermisos)) {
+      const roleId = mapaRoles[nombreRol];
+      const permissionIds = permisosRol.map((nombre) => mapaPermisos[nombre]).filter(Boolean);
+      await authPrisma.rolePermission.deleteMany({
+        where: { roleId, permissionId: { notIn: permissionIds } },
+      });
+      for (const permissionId of permissionIds) {
+        await authPrisma.rolePermission.upsert({
+          where: { roleId_permissionId: { roleId, permissionId } },
+          update: {},
+          create: { roleId, permissionId },
+        });
+      }
+    }
+    console.log(`Matriz PBAC sincronizada (${catalogoPermisosPbac.length} permisos).`);
+  }
+
   const usuariosConfig = cargarUsuariosSeed();
   const hash = await argon2.hash(seedPassword);
 
