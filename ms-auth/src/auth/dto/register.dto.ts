@@ -14,7 +14,9 @@ export class RegisterDto {
   apellido: string;
 
   @IsEmail({}, { message: 'Debe proporcionar un email válido' })
-  @Matches(/@uct\.cl$/i, { message: 'Solo se permiten correos institucionales (@uct.cl)' })
+  @Matches(/^[^\s@]+@(?:alu\.)?uct\.cl$/i, {
+    message: 'Solo se permiten correos institucionales (@uct.cl o @alu.uct.cl)',
+  })
   email: string;
 
   @IsString()

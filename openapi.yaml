@@ -273,7 +273,7 @@ paths:
         - Autenticacion
       summary: Registrar un nuevo usuario con correo institucional (alias /autenticacion/registro)
       description: |
-        Registro publico de cuenta institucional (`@uct.cl`). El usuario se crea automaticamente
+        Registro publico de cuenta institucional (`@uct.cl` o `@alu.uct.cl`). El usuario se crea automaticamente
         con el rol base `REPORTANTE` (TAL-109).
       operationId: registrarUsuario
       security: []
@@ -2928,7 +2928,7 @@ components:
 
     UsuarioRegistro:
       type: object
-      description: Datos requeridos para auto-registro de un usuario institucional (`@uct.cl`, rol inicial REPORTANTE).
+      description: Datos requeridos para auto-registro de un usuario institucional (`@uct.cl` o `@alu.uct.cl`, rol inicial REPORTANTE).
       required:
         - rut_o_id
         - nombre
@@ -2948,8 +2948,8 @@ components:
         email:
           type: string
           format: email
-          description: Correo institucional terminado en `@uct.cl`.
-          example: crojas@uct.cl
+          description: Correo institucional terminado en `@uct.cl` o `@alu.uct.cl`.
+          example: crojas@alu.uct.cl
         password:
           type: string
           format: password

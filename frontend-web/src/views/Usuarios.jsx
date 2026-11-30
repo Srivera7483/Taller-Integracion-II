@@ -27,7 +27,7 @@ import { formatearFechaChile } from '../utils/fechaChile';
 
 const ROLES_SISTEMA = ['ADMINISTRADOR', 'SUPERVISOR', 'TECNICO', 'REPORTANTE'];
 const SEGUNDOS_CONFIRMACION_BAJA = 5;
-const REGEX_CORREO_UCT = /^[^\s@]+@uct\.cl$/i;
+const REGEX_CORREO_UCT = /^[^\s@]+@(?:alu\.)?uct\.cl$/i;
 
 const normalizarTexto = (valor) =>
   String(valor || '')
@@ -283,7 +283,7 @@ const Usuarios = () => {
     }
 
     if (!REGEX_CORREO_UCT.test(nuevoUsuario.email.trim())) {
-      showToast('Solo se permiten correos institucionales terminados en @uct.cl.', 'error');
+      showToast('Solo se permiten correos institucionales terminados en @uct.cl o @alu.uct.cl.', 'error');
       return;
     }
 
@@ -859,7 +859,7 @@ const Usuarios = () => {
 
               <div>
                 <label htmlFor="nuevo-usr-email" className="block text-xs font-bold text-gray-700 mb-1">
-                  Correo Institucional (@uct.cl) *
+                  Correo Institucional (@uct.cl o @alu.uct.cl) *
                 </label>
                 <input
                   id="nuevo-usr-email"
@@ -867,7 +867,7 @@ const Usuarios = () => {
                   required
                   value={nuevoUsuario.email}
                   onChange={(e) => setNuevoUsuario((p) => ({ ...p, email: e.target.value }))}
-                  placeholder="usuario@uct.cl"
+                  placeholder="usuario@uct.cl o usuario@alu.uct.cl"
                   aria-invalid={correoInvalidoUct ? 'true' : undefined}
                   aria-describedby={correoInvalidoUct ? 'nuevo-usr-email-error' : undefined}
                   className={`w-full px-3 py-2 border rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary ${
@@ -882,7 +882,7 @@ const Usuarios = () => {
                     role="alert"
                     className="mt-1 text-xs font-medium text-red-700"
                   >
-                    Debe ser un correo institucional terminado en @uct.cl.
+                    Debe ser un correo institucional terminado en @uct.cl o @alu.uct.cl.
                   </p>
                 )}
               </div>

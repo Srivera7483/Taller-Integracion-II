@@ -41,7 +41,7 @@ const Login = () => {
   };
 
   const isPasswordValid = isStrongPassword(password);
-  const isUctEmail = (em) => /@uct\.cl$/i.test(em.trim());
+  const isUctEmail = (em) => /^[^\s@]+@(?:alu\.)?uct\.cl$/i.test(em.trim());
 
   const isFormValid =
     mode === 'login'
@@ -236,7 +236,7 @@ const Login = () => {
                   id="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={mode === 'register' ? 'usuario@uct.cl' : 'usuario@empresa.com'}
+                  placeholder="usuario@uct.cl o usuario@alu.uct.cl"
                   aria-invalid={mode === 'register' && email.length > 0 && !isUctEmail(email) ? 'true' : undefined}
                   aria-describedby={mode === 'register' && email.length > 0 && !isUctEmail(email) ? 'email-error-msg' : undefined}
                   required
@@ -245,7 +245,7 @@ const Login = () => {
               </div>
               {mode === 'register' && email.length > 0 && !isUctEmail(email) && (
                 <p id="email-error-msg" role="alert" className="text-xs text-red-700 mt-1 font-medium">
-                  Solo se permiten correos institucionales terminados en @uct.cl
+                  Solo se permiten correos institucionales terminados en @uct.cl o @alu.uct.cl
                 </p>
               )}
             </div>
