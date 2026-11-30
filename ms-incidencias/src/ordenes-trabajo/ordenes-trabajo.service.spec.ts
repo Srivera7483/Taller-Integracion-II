@@ -430,5 +430,80 @@ describe('listarPorTecnico', () => {
       ).rejects.toBeInstanceOf(ConflictException);
       expect(updateOrden).not.toHaveBeenCalled();
     });
+
+    it('TAL-193 (CA2/CA3): impide carrera TOCTOU (D2 sobre D1) mediante updateMany Compare-And-Swap atómico', async () => {
+      const findUniqueMock = jest
+        .fn()
+        // 1ra lectura dentro de transacción: Cliente B observa D0
+        .mockResolvedValueOnce({
+          id_orden: 'orden-cas-1',
+          id_incidencia: 'inc-cas-1',
+          id_tecnico: 'tecnico-1',
+          diagnostico_tecnico: 'D0',
+          fecha_creacion: new Date('2026-11-25T10:00:00Z'),
+          fecha_cierre: null,
+          incidencia: {
+            historial_estados: [
+              {
+                fecha_creacion: new Date('2026-11-25T15:00:00Z'),
+                estado: { id_estado: 4, nombre_estado: 'En diagnóstico' },
+              },
+            ],
+            ordenes_trabajo: [{ id_orden: 'orden-cas-1', id_tecnico: 'tecnico-1' }],
+          },
+        })
+        // 2da lectura tras count=0: el servidor ya tiene D1 guardado por Cliente A
+        .mockResolvedValueOnce({
+          id_orden: 'orden-cas-1',
+          diagnostico_tecnico: 'D1',
+          fecha_cierre: null,
+        });
+
+      const updateManyMock = jest.fn().mockResolvedValue({ count: 0 });
+      const historialCreateMock = jest.fn();
+      const txMock = {
+        ordenTrabajo: {
+          findUnique: findUniqueMock,
+          updateMany: updateManyMock,
+        },
+        historialEstados: { create: historialCreateMock },
+      };
+      const prismaMock = {
+        $transaction: jest.fn((cb: any) => cb(txMock)),
+      } as unknown as PrismaService;
+
+      const service = new OrdenesTrabajoService(prismaMock);
+      try {
+        await service.actualizarDiagnostico(
+          'orden-cas-1',
+          'D2',
+          'tecnico-1',
+          'TECNICO',
+        );
+        fail('Debió lanzar ConflictException (409) al fallar el CAS atómico');
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(ConflictException);
+        expect(err.getResponse()).toEqual(
+          expect.objectContaining({
+            codigo: 'CONFLICTO_CONCURRENCIA',
+            estado_servidor: expect.objectContaining({
+              id_orden: 'orden-cas-1',
+              diagnostico_tecnico: 'D1',
+            }),
+          }),
+        );
+      }
+
+      expect(updateManyMock).toHaveBeenCalledWith({
+        where: {
+          id_orden: 'orden-cas-1',
+          id_tecnico: 'tecnico-1',
+          fecha_cierre: null,
+          diagnostico_tecnico: 'D0',
+        },
+        data: { diagnostico_tecnico: 'D2' },
+      });
+      expect(historialCreateMock).not.toHaveBeenCalled();
+    });
   });
 });

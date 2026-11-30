@@ -10,6 +10,7 @@ import { PrioridadDinamicaService } from './prioridad-dinamica.service';
 import { RabbitmqProducerService } from '../rabbitmq/rabbitmq-producer.service';
 import { PrioridadDinamicaEscaladaEvento } from '../rabbitmq/interfaces/incidencia-evento.interface';
 import { IncidenciasGateway } from '../websockets/incidencias.gateway';
+import { RedisDedupClient } from '../common/redis/redis-dedup.client';
 
 export interface ResultadoEvaluacionPrioridades {
   evaluadas: number;
@@ -26,15 +27,20 @@ const ORDEN_PRIORIDAD: Record<string, number> = {
   critica: 3,
 };
 
+const CLAVES_PRIORIDAD_ESCALABLES = ['media', 'alta', 'critica'] as const;
+const DEFAULT_DEDUP_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 días
+const REDIS_DEDUP_PREFIX = 'inframanager:prioridad-dinamica:alerta';
+
 @Injectable()
 export class PrioridadDinamicaMonitorService
   implements OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(PrioridadDinamicaMonitorService.name);
   private readonly ultimaPrioridadNotificada = new Map<string, string>();
+  private readonly redisDedup: RedisDedupClient;
+  private readonly dedupTtlSeconds: number;
   private timer: NodeJS.Timeout | null = null;
   private ejecutando = false;
-  private tablaDeduplicacionLista = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -43,7 +49,18 @@ export class PrioridadDinamicaMonitorService
     private readonly rabbitmqProducer?: RabbitmqProducerService,
     @Optional()
     private readonly incidenciasGateway?: IncidenciasGateway,
-  ) {}
+    @Optional()
+    redisDedup?: RedisDedupClient,
+  ) {
+    this.redisDedup = redisDedup ?? new RedisDedupClient();
+    this.dedupTtlSeconds = Math.max(
+      60,
+      Number(
+        process.env.PRIORIDAD_DINAMICA_DEDUP_TTL_SECONDS ||
+          DEFAULT_DEDUP_TTL_SECONDS,
+      ),
+    );
+  }
 
   onModuleInit() {
     if (
@@ -84,99 +101,50 @@ export class PrioridadDinamicaMonitorService
     this.ultimaPrioridadNotificada.clear();
   }
 
-  private soportaPersistenciaDeduplicacion(): boolean {
-    return (
-      typeof (this.prisma as any)?.$executeRawUnsafe === 'function' &&
-      typeof (this.prisma as any)?.$queryRawUnsafe === 'function'
-    );
-  }
-
-  private async asegurarTablaDeduplicacion(): Promise<boolean> {
-    if (!this.soportaPersistenciaDeduplicacion()) {
-      return false;
-    }
-    if (this.tablaDeduplicacionLista) {
-      return true;
-    }
-    try {
-      await this.prisma.$executeRawUnsafe(`
-        CREATE TABLE IF NOT EXISTS "ALERTAS_ESCALAMIENTO_ENVIADAS" (
-          "id_incidencia" TEXT NOT NULL,
-          "prioridad_escalada" VARCHAR(20) NOT NULL,
-          "enviada_en" TIMESTAMP NOT NULL DEFAULT NOW(),
-          PRIMARY KEY ("id_incidencia", "prioridad_escalada")
-        )
-      `);
-      this.tablaDeduplicacionLista = true;
-      return true;
-    } catch (error) {
-      this.logger.warn(
-        `[PRIORIDAD_DINAMICA] No se pudo inicializar tabla persistente de deduplicación; operando con respaldo en memoria: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-      return false;
-    }
+  private claveRedisAlerta(idIncidencia: string, clavePrioridad: string): string {
+    return `${REDIS_DEDUP_PREFIX}:${idIncidencia}:${clavePrioridad}`;
   }
 
   /**
-   * TAL-222: Reserva de forma atómica y persistente en PostgreSQL la notificación
-   * `(id_incidencia, prioridad_escalada)` para evitar duplicados tras reinicios o entre réplicas.
-   * Devuelve `true` si esta instancia ganó la reserva y debe publicar, o `false` si ya fue emitida.
+   * TAL-222: Reserva atómica distribuida y persistente en Redis (`SET ... NX EX`)
+   * para evitar notificaciones duplicadas tras reinicios o entre réplicas,
+   * sin agregar tablas ajenas al MER oficial en PostgreSQL.
    */
-  private async reservarNotificacionPersistente(
+  private async reservarNotificacionDistribuida(
     idIncidencia: string,
     clavePrioridad: string,
   ): Promise<boolean> {
-    if (!(await this.asegurarTablaDeduplicacion())) {
+    if (!this.redisDedup.isEnabled()) {
       return true;
     }
-    try {
-      const filas = await this.prisma.$queryRawUnsafe<
-        Array<{ id_incidencia: string }>
-      >(
-        `INSERT INTO "ALERTAS_ESCALAMIENTO_ENVIADAS" ("id_incidencia", "prioridad_escalada")
-         VALUES ($1, $2)
-         ON CONFLICT ("id_incidencia", "prioridad_escalada") DO NOTHING
-         RETURNING "id_incidencia"`,
-        idIncidencia,
-        clavePrioridad,
-      );
-      return Array.isArray(filas) && filas.length > 0;
-    } catch {
-      return true;
-    }
+    const resultado = await this.redisDedup.setIfNotExists(
+      this.claveRedisAlerta(idIncidencia, clavePrioridad),
+      new Date().toISOString(),
+      this.dedupTtlSeconds,
+    );
+    // null = Redis temporalmente no disponible -> fail-open al respaldo local en memoria
+    return resultado === null ? true : resultado;
   }
 
-  private async liberarReservaPersistente(
+  private async liberarReservaDistribuida(
     idIncidencia: string,
     clavePrioridad: string,
   ): Promise<void> {
-    if (!this.tablaDeduplicacionLista) return;
-    try {
-      await this.prisma.$executeRawUnsafe(
-        `DELETE FROM "ALERTAS_ESCALAMIENTO_ENVIADAS"
-         WHERE "id_incidencia" = $1 AND "prioridad_escalada" = $2`,
-        idIncidencia,
-        clavePrioridad,
-      );
-    } catch {
-      // Ignorar errores de limpieza en rollback
-    }
+    if (!this.redisDedup.isEnabled()) return;
+    await this.redisDedup.del(
+      this.claveRedisAlerta(idIncidencia, clavePrioridad),
+    );
   }
 
-  private async limpiarAlertasPersistentesIncidencia(
+  private async limpiarAlertasDistribuidasIncidencia(
     idIncidencia: string,
   ): Promise<void> {
-    if (!this.tablaDeduplicacionLista) return;
-    try {
-      await this.prisma.$executeRawUnsafe(
-        `DELETE FROM "ALERTAS_ESCALAMIENTO_ENVIADAS" WHERE "id_incidencia" = $1`,
-        idIncidencia,
-      );
-    } catch {
-      // Ignorar si la limpieza falla
-    }
+    if (!this.redisDedup.isEnabled()) return;
+    await this.redisDedup.del(
+      ...CLAVES_PRIORIDAD_ESCALABLES.map((p) =>
+        this.claveRedisAlerta(idIncidencia, p),
+      ),
+    );
   }
 
   private clavePrioridad(prioridad: string): string {
@@ -242,7 +210,7 @@ export class PrioridadDinamicaMonitorService
         );
         if (!estaActiva) {
           this.ultimaPrioridadNotificada.delete(inc.id_incidencia);
-          await this.limpiarAlertasPersistentesIncidencia(inc.id_incidencia);
+          await this.limpiarAlertasDistribuidasIncidencia(inc.id_incidencia);
           continue;
         }
 
@@ -270,11 +238,11 @@ export class PrioridadDinamicaMonitorService
           continue;
         }
 
-        const reservadaEnDb = await this.reservarNotificacionPersistente(
+        const reservadaEnRedis = await this.reservarNotificacionDistribuida(
           inc.id_incidencia,
           claveNueva,
         );
-        if (!reservadaEnDb) {
+        if (!reservadaEnRedis) {
           this.ultimaPrioridadNotificada.set(inc.id_incidencia, claveNueva);
           duplicadosOmitidos++;
           continue;
@@ -310,31 +278,29 @@ export class PrioridadDinamicaMonitorService
           : false;
 
         if (!publicado) {
-          await this.liberarReservaPersistente(inc.id_incidencia, claveNueva);
+          await this.liberarReservaDistribuida(inc.id_incidencia, claveNueva);
           continue;
         }
 
-        if (publicado) {
-          this.ultimaPrioridadNotificada.set(inc.id_incidencia, claveNueva);
-          eventosEmitidos.push(evento);
+        this.ultimaPrioridadNotificada.set(inc.id_incidencia, claveNueva);
+        eventosEmitidos.push(evento);
 
-          if (this.incidenciasGateway) {
-            this.incidenciasGateway.emitirIncidenciaActualizada({
-              id_incidencia: inc.id_incidencia,
-              id_reportante: inc.id_reportante ?? null,
-              titulo: inc.titulo,
-              id_activo: inc.id_activo,
-              nuevo_estado: calculo.estado_actual,
-              prioridad: calculo.prioridad_relativa,
-              prioridad_anterior: prioridadAnteriorLabel,
-              accion: 'CAMBIO_PRIORIDAD',
-              tipo_cambio: 'CAMBIO_PRIORIDAD',
-              cambio_prioridad: true,
-              usuario_responsable: null,
-              timestamp: evento.timestamp,
-              tipo_evento: 'CAMBIO_ESTADO',
-            });
-          }
+        if (this.incidenciasGateway) {
+          this.incidenciasGateway.emitirIncidenciaActualizada({
+            id_incidencia: inc.id_incidencia,
+            id_reportante: inc.id_reportante ?? null,
+            titulo: inc.titulo,
+            id_activo: inc.id_activo,
+            nuevo_estado: calculo.estado_actual,
+            prioridad: calculo.prioridad_relativa,
+            prioridad_anterior: prioridadAnteriorLabel,
+            accion: 'CAMBIO_PRIORIDAD',
+            tipo_cambio: 'CAMBIO_PRIORIDAD',
+            cambio_prioridad: true,
+            usuario_responsable: null,
+            timestamp: evento.timestamp,
+            tipo_evento: 'CAMBIO_ESTADO',
+          });
         }
       }
 

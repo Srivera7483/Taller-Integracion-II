@@ -157,51 +157,117 @@ describe('PrioridadDinamicaMonitorService (TAL-222)', () => {
     expect(rabbitmqMock.emitirCambioPrioridadDinamica).toHaveBeenCalledTimes(2);
   });
 
-  it('TAL-222: persiste deduplicación en PostgreSQL para evitar duplicados tras reinicio o múltiples réplicas', async () => {
-    const alertasDb = new Set<string>();
-    const prismaPersistente = {
-      incidencias: {
-        findMany: jest.fn().mockResolvedValue([
-          {
-            id_incidencia: 'inc-persist-1',
-            id_activo: 'act-1',
-            titulo: 'Falla router',
-            prioridad: 'baja',
-            fecha_creacion: new Date('2026-11-20T10:00:00Z'),
-            historial_estados: [{ estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' } }],
-            ordenes_trabajo: [],
-          },
-        ]),
-      },
-      $executeRawUnsafe: jest.fn().mockResolvedValue(0),
-      $queryRawUnsafe: jest.fn().mockImplementation(async (_sql: string, id: string, prio: string) => {
-        const key = `${id}:${prio}`;
-        if (alertasDb.has(key)) return [];
-        alertasDb.add(key);
-        return [{ id_incidencia: id }];
-      }),
-    };
-    const rabbitLocal = { emitirCambioPrioridadDinamica: jest.fn().mockResolvedValue(true) };
-    const ahora = new Date('2026-11-22T12:00:00Z');
+  it('TAL-222: persiste deduplicación en Redis (SET NX EX) sin crear tablas fuera del MER y sobrevive reinicios/réplicas', async () => {
+    const net = await import('node:net');
+    const { RedisDedupClient } = await import('../common/redis/redis-dedup.client');
 
-    // Instancia 1 (antes de reinicio)
-    const monitor1 = new PrioridadDinamicaMonitorService(
-      prismaPersistente as any,
-      prioridadService,
-      rabbitLocal as any,
-    );
-    const res1 = await monitor1.evaluarYNotificarCambiosPrioridad({ fechaActual: ahora });
-    expect(res1.notificaciones_emitidas).toBe(1);
+    // Mini servidor Redis RESP2 real en memoria para validar el protocolo SET ... NX EX y DEL
+    const store = new Map<string, string>();
+    const server = net.createServer((socket) => {
+      let raw = '';
+      socket.on('data', (chunk) => {
+        raw += chunk.toString('utf8');
+        while (raw.length > 0) {
+          const lines = raw.split('\r\n');
+          if (!lines[0]?.startsWith('*')) break;
+          const argCount = Number(lines[0].slice(1));
+          const neededLines = 1 + argCount * 2;
+          if (lines.length < neededLines + 1) break;
+          const args: string[] = [];
+          for (let i = 0; i < argCount; i++) {
+            args.push(lines[2 + i * 2]);
+          }
+          const consumed = lines.slice(0, neededLines).join('\r\n').length + 2;
+          raw = raw.slice(consumed);
 
-    // Instancia 2 (simula reinicio / segunda réplica con memoria limpia)
-    const monitor2 = new PrioridadDinamicaMonitorService(
-      prismaPersistente as any,
-      prioridadService,
-      rabbitLocal as any,
-    );
-    const res2 = await monitor2.evaluarYNotificarCambiosPrioridad({ fechaActual: ahora });
-    expect(res2.notificaciones_emitidas).toBe(0);
-    expect(res2.duplicados_omitidos).toBe(1);
-    expect(rabbitLocal.emitirCambioPrioridadDinamica).toHaveBeenCalledTimes(1);
+          const cmd = (args[0] || '').toUpperCase();
+          if (cmd === 'SET') {
+            const key = args[1];
+            const val = args[2];
+            const hasNx = args.map((a) => a.toUpperCase()).includes('NX');
+            if (hasNx && store.has(key)) {
+              socket.write('$-1\r\n');
+            } else {
+              store.set(key, val);
+              socket.write('+OK\r\n');
+            }
+          } else if (cmd === 'DEL') {
+            let deleted = 0;
+            for (const k of args.slice(1)) {
+              if (store.delete(k)) deleted += 1;
+            }
+            socket.write(`:${deleted}\r\n`);
+          } else {
+            socket.write('+OK\r\n');
+          }
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as { port: number };
+
+    try {
+      const executeRawSpy = jest.fn();
+      const queryRawSpy = jest.fn();
+      const prismaSoloLectura = {
+        incidencias: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id_incidencia: 'inc-redis-1',
+              id_activo: 'act-1',
+              titulo: 'Falla router',
+              prioridad: 'baja',
+              fecha_creacion: new Date('2026-11-20T10:00:00Z'),
+              historial_estados: [
+                { estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' } },
+              ],
+              ordenes_trabajo: [],
+            },
+          ]),
+        },
+        $executeRawUnsafe: executeRawSpy,
+        $queryRawUnsafe: queryRawSpy,
+      };
+      const rabbitLocal = {
+        emitirCambioPrioridadDinamica: jest.fn().mockResolvedValue(true),
+      };
+      const ahora = new Date('2026-11-22T12:00:00Z');
+      const redisUrl = `redis://127.0.0.1:${address.port}`;
+
+      // Instancia 1 (antes de reinicio)
+      const monitor1 = new PrioridadDinamicaMonitorService(
+        prismaSoloLectura as any,
+        prioridadService,
+        rabbitLocal as any,
+        undefined,
+        new RedisDedupClient({ enabled: true, redisUrl }),
+      );
+      const res1 = await monitor1.evaluarYNotificarCambiosPrioridad({
+        fechaActual: ahora,
+      });
+      expect(res1.notificaciones_emitidas).toBe(1);
+
+      // Instancia 2 (simula reinicio / segunda réplica con memoria limpia)
+      const monitor2 = new PrioridadDinamicaMonitorService(
+        prismaSoloLectura as any,
+        prioridadService,
+        rabbitLocal as any,
+        undefined,
+        new RedisDedupClient({ enabled: true, redisUrl }),
+      );
+      const res2 = await monitor2.evaluarYNotificarCambiosPrioridad({
+        fechaActual: ahora,
+      });
+      expect(res2.notificaciones_emitidas).toBe(0);
+      expect(res2.duplicados_omitidos).toBe(1);
+      expect(rabbitLocal.emitirCambioPrioridadDinamica).toHaveBeenCalledTimes(1);
+
+      // Verificar estricto respeto al MER: cero DDL / consultas raw a PostgreSQL
+      expect(executeRawSpy).not.toHaveBeenCalled();
+      expect(queryRawSpy).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
