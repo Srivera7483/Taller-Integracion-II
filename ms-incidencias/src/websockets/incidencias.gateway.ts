@@ -41,7 +41,7 @@ export interface NuevaIncidenciaPayload {
   id?: string;
   titulo: string;
   descripcion?: string;
-  prioridad?: string;
+  prioridad?: string | null;
   id_activo?: string;
   id_reportante?: string;
   estado?:

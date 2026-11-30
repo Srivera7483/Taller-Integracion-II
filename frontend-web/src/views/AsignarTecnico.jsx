@@ -5,7 +5,6 @@ import {
   FiUserCheck,
   FiAlertCircle,
   FiClock,
-  FiShield,
   FiBox,
   FiArrowLeft,
   FiCheckCircle,
@@ -245,11 +244,6 @@ const AsignarTecnico = () => {
           <p className="text-gray-600 text-sm mt-1">
             Asigna o reasigna incidencias activas al personal técnico disponible.
           </p>
-        </div>
-
-        <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 text-amber-800 text-xs font-medium rounded-lg border border-amber-200 self-start md:self-auto">
-          <FiShield className="w-4 h-4 text-amber-700 flex-shrink-0" aria-hidden="true" />
-          <span>Rol <strong>Supervisor / Administrador</strong></span>
         </div>
       </div>
 

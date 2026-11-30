@@ -1436,5 +1436,176 @@ const transaction = {
         expect(creada.prioridad).toBe(prioridad);
       }
     });
+
+    it('listarHistorial devuelve el campo comentario persistido (texto o null) en cada hito de HISTORIAL_ESTADOS', async () => {
+      const fecha1 = new Date('2026-11-28T10:00:00.000Z');
+      const fecha2 = new Date('2026-11-28T12:30:00.000Z');
+      const prismaLocal = {
+        incidencias: {
+          findUnique: jest.fn().mockResolvedValue({ id_incidencia: 'inc-hist-1' }),
+        },
+        historialEstados: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id_historial: 'h-1',
+              id_incidencia: 'inc-hist-1',
+              id_estado: 1,
+              id_usuario_cambio: 'usr-1',
+              comentario: null,
+              fecha_creacion: fecha1,
+              estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' },
+            },
+            {
+              id_historial: 'h-2',
+              id_incidencia: 'inc-hist-1',
+              id_estado: 6,
+              id_usuario_cambio: 'tec-1',
+              comentario: 'Se reemplazó fusible y se verificó encendido.',
+              fecha_creacion: fecha2,
+              estado: { id_estado: 6, nombre_estado: 'Resuelta' },
+            },
+          ]),
+        },
+      } as any;
+
+      const svc = new IncidenciasService(prismaLocal, { get: jest.fn(), post: jest.fn() } as any);
+      const historial = await svc.listarHistorial('inc-hist-1');
+
+      expect(historial).toHaveLength(2);
+      expect(historial[0].comentario).toBeNull();
+      expect(historial[1].comentario).toBe('Se reemplazó fusible y se verificó encendido.');
+      expect(historial[1].estado?.id_estado).toBe(6);
+    });
+
+    it('actualizarEstado rechaza comentario >500 caracteres a nivel de servicio', async () => {
+      const prismaLocal = { $transaction: jest.fn() } as any;
+      const svc = new IncidenciasService(prismaLocal, { get: jest.fn(), post: jest.fn() } as any);
+
+      await expect(
+        svc.actualizarEstado(
+          'inc-1',
+          6,
+          'tec-1',
+          'TECNICO',
+          'tec@uct.cl',
+          undefined,
+          'a'.repeat(501),
+          ['incidencias:resolver'],
+        ),
+      ).rejects.toThrow('500 caracteres');
+      expect(prismaLocal.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('permite a un TECNICO subir evidencia en una incidencia que el mismo reporto (Casos de Uso + PBAC)', async () => {
+      const evidenciaCreateSpy = jest.fn().mockResolvedValue({
+        id_evidencia: 'ev-propia-1',
+        id_incidencia: 'inc-propia-1',
+        url_cloudinary: 'https://res.cloudinary.com/uct/image/upload/v1/foto.jpg',
+        fecha_creacion: new Date(),
+        tipo_evidencia: { id_tipo_evidencia: 1, nombre_tipo: 'Imagen' },
+      });
+      const prismaLocal = {
+        incidencias: {
+          findUnique: jest.fn().mockResolvedValue({
+            id_incidencia: 'inc-propia-1',
+            id_reportante: 'tec-reportante-1',
+          }),
+        },
+        ordenTrabajo: {
+          findFirst: jest.fn().mockResolvedValue(null),
+        },
+        evidencia: {
+          count: jest.fn().mockResolvedValue(0),
+          create: evidenciaCreateSpy,
+        },
+        tipoEvidencia: {
+          findUnique: jest.fn().mockResolvedValue({ id_tipo_evidencia: 1, nombre_tipo: 'Imagen' }),
+        },
+      } as any;
+
+      const svc = new IncidenciasService(prismaLocal, { get: jest.fn(), post: jest.fn() } as any);
+      const res = await svc.crearEvidencia(
+        'inc-propia-1',
+        {
+          id_tipo_evidencia: 1,
+          url_evidencia: 'https://res.cloudinary.com/uct/image/upload/v1/foto.jpg',
+        },
+        undefined,
+        { sub: 'tec-reportante-1', rol: 'TECNICO' },
+      );
+
+      expect(evidenciaCreateSpy).toHaveBeenCalledTimes(1);
+      expect(res.id_evidencia).toBe('ev-propia-1');
+    });
+
+    it('crea incidencia con prioridad null (Sin clasificar) cuando el usuario no tiene permiso incidencias:clasificar_prioridad', async () => {
+      const httpGet = jest.fn().mockReturnValue(
+        of({
+          status: 200,
+          data: {
+            id: '55555555-5555-4555-8555-555555555555',
+            nombre: 'Switch Core',
+            estado: 'OPERATIVO',
+          },
+        }),
+      );
+      const httpPost = jest.fn().mockReturnValue(of({ status: 200 }));
+      const createSpy = jest.fn().mockResolvedValue({ id_incidencia: 'inc-sin-prio' });
+      const prismaLocal = {
+        $transaction: jest.fn(async (cb: any) =>
+          cb({
+            estadoIncidencia: {
+              findFirst: jest
+                .fn()
+                .mockResolvedValue({ id_estado: 1, nombre_estado: 'Pendiente de revisión' }),
+            },
+            incidencias: {
+              create: createSpy,
+              findUnique: jest.fn().mockResolvedValue({
+                id_incidencia: 'inc-sin-prio',
+                id_activo: '55555555-5555-4555-8555-555555555555',
+                id_reportante: 'rep-1',
+                titulo: 'Falla sin clasificar',
+                descripcion: 'Reportada por usuario sin permiso de clasificacion',
+                prioridad: null,
+                fecha_creacion: new Date(),
+                historial_estados: [
+                  {
+                    id_historial: 'h-1',
+                    id_estado: 1,
+                    fecha_creacion: new Date(),
+                    estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' },
+                  },
+                ],
+                evidencias: [],
+                ordenes_trabajo: [],
+              }),
+            },
+            historialEstados: { create: jest.fn().mockResolvedValue({}) },
+          }),
+        ),
+      } as any;
+
+      const svc = new IncidenciasService(prismaLocal, { get: httpGet, post: httpPost } as any);
+      const creada = await svc.crear(
+        {
+          id_activo: '55555555-5555-4555-8555-555555555555',
+          titulo: 'Falla sin clasificar',
+          descripcion: 'Reportada por usuario sin permiso de clasificacion',
+          prioridad: 'media' as any,
+        },
+        'rep-1',
+        'rep@uct.cl',
+        undefined,
+        ['incidencias:crear', 'incidencias:ver', 'evidencias:subir'],
+      );
+
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ prioridad: null }),
+        }),
+      );
+      expect(creada.prioridad).toBeNull();
+    });
   });
 });

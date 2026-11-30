@@ -8,13 +8,16 @@ import {
   FiInfo,
   FiCheckCircle,
   FiShield,
-  FiLayers,
-  FiFileText
+  FiFileText,
+  FiImage,
+  FiExternalLink,
+  FiZoomIn
 } from 'react-icons/fi';
 import StatusBadge from '../components/StatusBadge';
 import SkeletonCard from '../components/SkeletonCard';
 import ModalCierreMantenimiento from '../components/ModalCierreMantenimiento';
-import { getUsuarioActual } from '../services/authService';
+import ModalPrevisualizadorImagen from '../components/ModalPrevisualizadorImagen';
+import { getUsuarioActual, hasPermission } from '../services/authService';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { formatearNombreEstadoCanonico } from '../utils/realtimeIncidencias';
 import { formatearFechaHoraChile } from '../utils/fechaChile';
@@ -31,6 +34,7 @@ const DetalleOrden = () => {
   const [error, setError] = useState(null);
   const [tecnicoActual] = useState(() => getUsuarioActual());
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [imagenModal, setImagenModal] = useState({ url: null, nombre: null });
 
   const cargarOrden = async () => {
     try {
@@ -84,11 +88,58 @@ const DetalleOrden = () => {
         const estadoHistorial =
           apiOrden.incidencia?.historial_estados?.[0]?.estado?.nombre_estado || null;
 
+        const idIncidenciaResuelto = apiOrden.id_incidencia || apiOrden.incidencia_id;
+        let evidenciasNormalizadas = Array.isArray(apiOrden.incidencia?.evidencias)
+          ? apiOrden.incidencia.evidencias
+          : null;
+        let descripcionIncidencia =
+          apiOrden.incidencia?.descripcion || apiOrden.descripcion || null;
+        let prioridadIncidencia =
+          apiOrden.incidencia?.prioridad || apiOrden.prioridad || null;
+
+        if (idIncidenciaResuelto && (!evidenciasNormalizadas || !descripcionIncidencia)) {
+          try {
+            const [incResp, evResp] = await Promise.all([
+              !descripcionIncidencia
+                ? api.get(`/incidencias/${idIncidenciaResuelto}`, { skipGlobalErrorHandler: true }).catch(() => null)
+                : Promise.resolve(null),
+              !evidenciasNormalizadas
+                ? api.get(`/incidencias/${idIncidenciaResuelto}/evidencias`, { skipGlobalErrorHandler: true }).catch(() => null)
+                : Promise.resolve(null),
+            ]);
+            if (incResp?.data) {
+              descripcionIncidencia = incResp.data.descripcion || descripcionIncidencia;
+              prioridadIncidencia = incResp.data.prioridad || prioridadIncidencia;
+              if (!evidenciasNormalizadas && Array.isArray(incResp.data.evidencias)) {
+                evidenciasNormalizadas = incResp.data.evidencias;
+              }
+            }
+            if (!evidenciasNormalizadas && Array.isArray(evResp?.data)) {
+              evidenciasNormalizadas = evResp.data;
+            }
+          } catch {
+            // Silencioso: conservar los datos ya recibidos desde la orden
+          }
+        }
+
+        const evidenciasLimpias = (Array.isArray(evidenciasNormalizadas) ? evidenciasNormalizadas : [])
+          .map((ev, index) => ({
+            id_evidencia: ev.id_evidencia || ev.id || `ev-${index}`,
+            url: ev.url_evidencia || ev.url_cloudinary || ev.url || null,
+            tipo: ev.tipo?.nombre_tipo || ev.tipo_evidencia?.nombre_tipo || 'Evidencia fotográfica',
+            fecha_creacion: ev.fecha_creacion || null,
+          }))
+          .filter((ev) => Boolean(ev.url));
+
         setOrden({
           ...apiOrden,
           id_orden: apiOrden.id_orden || idOrden,
           incidencia_id: apiOrden.id_incidencia || apiOrden.incidencia_id,
+          incidencia_id: idIncidenciaResuelto,
           incidencia_titulo: apiOrden.incidencia?.titulo || 'Orden de Trabajo',
+          incidencia_descripcion: descripcionIncidencia,
+          incidencia_prioridad: prioridadIncidencia,
+          evidencias: evidenciasLimpias,
           id_activo: idActivo || 'N/A',
           nombre_activo: nombreActivo,
           codigo_qr_activo: codigoQrActivo,
@@ -144,7 +195,6 @@ const DetalleOrden = () => {
       ...prev,
       estado: datosActualizados?.estado || 'Resuelta',
       resolucion: datosActualizados.resolucion,
-      materialesUsados: datosActualizados.materialesUsados,
       fechaCierre: datosActualizados.fechaCierre,
       diagnostico_tecnico: datosActualizados.resolucion,
     }));
@@ -163,13 +213,15 @@ const DetalleOrden = () => {
     return <div role="alert" className="p-8 text-center text-red-700 font-medium">Error al cargar la orden de trabajo.</div>;
   }
 
-  // Validación de Ownership: ¿Es el técnico asignado?
+  // Validación combinada PBAC + Ownership: permiso técnico vigente y titularidad sobre la orden
   const idUsuarioActual =
     tecnicoActual?.id_usuario || tecnicoActual?.id || tecnicoActual?.userId || null;
+  const tienePermisoOperativoTecnico = hasPermission(['ordenes:diagnosticar', 'incidencias:resolver']);
   const esTecnicoAsignado = Boolean(
+    tienePermisoOperativoTecnico &&
     orden.tecnico_id &&
-      idUsuarioActual &&
-      String(orden.tecnico_id).toLowerCase() === String(idUsuarioActual).toLowerCase()
+    idUsuarioActual &&
+    String(orden.tecnico_id).toLowerCase() === String(idUsuarioActual).toLowerCase()
   );
 
   const estaCompletada =
@@ -224,8 +276,8 @@ const DetalleOrden = () => {
                 {esTecnicoAsignado && tecnicoActual?.nombre
                   ? `${tecnicoActual.nombre} ${tecnicoActual.apellido || ''}`.trim()
                   : (esUuid(orden.tecnico_nombre)
-                      ? `ID ${orden.tecnico_nombre.substring(0, 8)}`
-                      : orden.tecnico_nombre)}
+                    ? `ID ${orden.tecnico_nombre.substring(0, 8)}`
+                    : orden.tecnico_nombre)}
               </span>
             </div>
           </div>
@@ -233,166 +285,237 @@ const DetalleOrden = () => {
             <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold mb-1">
               Incidencia y Activo Asociado
             </h3>
-            <div className="flex items-center gap-2 text-gray-800 font-medium text-sm">
-              <FiBox className="w-4 h-4 text-orange-600" aria-hidden="true" />
-              <span>{orden.incidencia_id}</span>
-              <span className="text-gray-600">•</span>
-              <span className="font-mono text-xs bg-gray-100 px-2 py-0.5 rounded text-gray-700">
-                {orden.nombre_activo
-                  ? `${orden.nombre_activo}${orden.codigo_qr_activo ? ` (${orden.codigo_qr_activo})` : ''}`
-                  : (orden.id_activo ? (esUuid(orden.id_activo) ? `ID ${orden.id_activo.substring(0, 8)}` : orden.id_activo) : 'Sin activo asociado')}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* SECCIÓN FINALIZATIVA: SEGÚN ESTADO Y OWNERSHIP DEL TÉCNICO */}
-      {estaCompletada ? (
-        /* VISTA: MANTENIMIENTO YA CONFIRMADO Y COMPLETADO */
-        <div id="seccion-reporte-cierre" className="bg-white rounded-2xl shadow-sm border border-emerald-200 p-6 space-y-5">
-          <div className="flex items-center justify-between border-b border-emerald-100 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center flex-shrink-0">
-                <FiCheckCircle className="w-6 h-6" aria-hidden="true" />
-              </div>
-              <div>
-                <h2 className="font-bold text-lg text-emerald-950">Mantenimiento Técnico Completado</h2>
-                <p className="text-xs text-emerald-800">
-                  El técnico responsable ha cerrado esta tarea y rendido cuentas de su trabajo.
-                </p>
-              </div>
-            </div>
-            <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-              {orden.estado || 'Resuelta'}
-            </span>
-          </div>
-
-          <div className="bg-emerald-50/40 p-4 rounded-xl border border-emerald-100">
-            <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1 flex items-center gap-1">
-              <FiLayers className="w-3.5 h-3.5" aria-hidden="true" /> Materiales e Insumos Usados
-            </span>
-            {orden.materialesUsados && orden.materialesUsados.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5 mt-1">
-                {orden.materialesUsados.map((m, idx) => (
-                  <span
-                    key={idx}
-                    className="px-2.5 py-1 rounded-md text-xs font-semibold bg-white border border-emerald-200 text-emerald-900 shadow-2xs"
+            <div className="flex items-center flex-wrap gap-2 text-gray-800 font-medium text-sm">
+                <FiBox className="w-4 h-4 text-orange-600 flex-shrink-0" aria-hidden="true" />
+                {orden.incidencia_id ? (
+                  <Link
+                    to={`/incidencias/${orden.incidencia_id}`}
+                    className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    title="Ver ficha completa e historial de la incidencia"
                   >
-                    {m.cantidad}x {m.nombre}
-                  </span>
+                    <span>{orden.incidencia_id}</span>
+                    <FiExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </Link>
+                ) : (
+                  <span>Sin incidencia</span>
+                )}
+                <span className="text-gray-600">•</span>
+                <span className="font-mono text-xs bg-gray-100 px-2 py-0.5 rounded text-gray-700">
+                  {orden.nombre_activo
+                    ? `${orden.nombre_activo}${orden.codigo_qr_activo ? ` (${orden.codigo_qr_activo})` : ''}`
+                    : (orden.id_activo ? (esUuid(orden.id_activo) ? `ID ${orden.id_activo.substring(0, 8)}` : orden.id_activo) : 'Sin activo asociado')}
+                </span>
+                {orden.incidencia_prioridad && (
+                  <StatusBadge status={orden.incidencia_prioridad} />
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Descripción completa de la incidencia */}
+          <div className="pt-4 border-t border-gray-100 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold flex items-center gap-1.5">
+                <FiInfo className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                <span>Descripción de la Incidencia</span>
+              </h3>
+              {orden.incidencia_id && (
+                <Link
+                  to={`/incidencias/${orden.incidencia_id}`}
+                  className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <span>Ver historial completo</span>
+                  <FiExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </Link>
+              )}
+            </div>
+            <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">
+              {orden.incidencia_descripcion || 'Sin descripción registrada en el reporte de incidencia.'}
+            </div>
+          </div>
+
+          {/* Evidencias fotográficas de la incidencia */}
+          <div className="pt-4 border-t border-gray-100 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs uppercase tracking-wider text-gray-600 font-semibold flex items-center gap-1.5">
+                <FiImage className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                <span>Evidencias Fotográficas</span>
+                <span className="font-mono text-[11px] bg-gray-100 text-gray-700 px-2 py-0.5 rounded-full border border-gray-200">
+                  {Array.isArray(orden.evidencias) ? orden.evidencias.length : 0}
+                </span>
+              </h3>
+            </div>
+
+            {Array.isArray(orden.evidencias) && orden.evidencias.length > 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                {orden.evidencias.map((ev, index) => (
+                  <button
+                    key={ev.id_evidencia || index}
+                    type="button"
+                    onClick={() =>
+                      setImagenModal({
+                        url: ev.url,
+                        nombre: `${ev.tipo} #${index + 1}`,
+                      })
+                    }
+                    className="group relative rounded-xl overflow-hidden border border-gray-200 bg-gray-100 aspect-video text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    aria-label={`Ampliar ${ev.tipo} ${index + 1}`}
+                  >
+                    <img
+                      src={ev.url}
+                      alt={`${ev.tipo} ${index + 1} de la incidencia ${orden.incidencia_titulo}`}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                      loading="lazy"
+                    />
+                    <div className="absolute inset-0 bg-gray-900/0 group-hover:bg-gray-900/35 transition-colors flex items-center justify-center">
+                      <span className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/95 text-gray-900 text-xs font-semibold shadow-sm">
+                        <FiZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+                        Ver
+                      </span>
+                    </div>
+                  </button>
                 ))}
               </div>
             ) : (
-              <span className="text-xs text-gray-600 italic mt-1 block">
-                Sin materiales adicionales consumidos.
-              </span>
+              <p className="text-xs text-gray-600 bg-gray-50 border border-dashed border-gray-300 rounded-xl px-4 py-3">
+                Esta incidencia no tiene evidencias fotográficas adjuntas.
+              </p>
             )}
           </div>
-
-          <div className="space-y-1.5 pt-2">
-            <span className="text-xs uppercase font-bold text-gray-600 block flex items-center gap-1">
-              <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" /> Resolución Técnica Registrada
-            </span>
-            <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">
-              {orden.resolucion || orden.diagnostico_tecnico || 'Resolución satisfactoria del servicio.'}
-            </div>
-          </div>
-
-          {orden.fechaCierre && (
-            <div className="text-xs text-gray-600 text-right pt-2 border-t border-gray-100">
-              Cierre formal registrado el: {formatearFechaHoraChile(orden.fechaCierre, {}, orden.fechaCierre)}
-            </div>
-          )}
         </div>
-      ) : (
-        /* VISTA: TAREA PENDIENTE DE COMPLETAR */
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 sm:p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                <FiCheckCircle className="w-5 h-5 text-blue-600" aria-hidden="true" />
-                Cierre de Tarea y Rendición de Cuentas
-              </h2>
-              <p className="text-xs text-gray-600 mt-0.5">
-                Al concluir los trabajos en terreno, confirma la resolución y materiales para cambiar el estado a <strong>Resuelta</strong>.
-              </p>
-            </div>
-          </div>
 
-          {/* EVALUACIÓN DE OWNERSHIP / ACCESO AL FORMULARIO */}
-          {esTecnicoAsignado ? (
-            /* TÉCNICO ASIGNADO: BOTÓN PRINCIPAL HABILITADO */
-            <div className="bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-200 text-emerald-900 font-mono">
-                    Técnico Asignado
-                  </span>
-                  <strong className="text-sm text-emerald-950">{tecnicoActual?.nombre}</strong>
+        {/* SECCIÓN FINALIZATIVA: SEGÚN ESTADO Y OWNERSHIP DEL TÉCNICO */}
+        {estaCompletada ? (
+          /* VISTA: MANTENIMIENTO YA CONFIRMADO Y COMPLETADO */
+          <div id="seccion-reporte-cierre" className="bg-white rounded-2xl shadow-sm border border-emerald-200 p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-emerald-100 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center flex-shrink-0">
+                  <FiCheckCircle className="w-6 h-6" aria-hidden="true" />
                 </div>
-                <p className="text-xs text-emerald-800">
-                  Eres el técnico designado para esta orden. Puedes ingresar al formulario finalizativo táctil para rendir cuentas de tu trabajo.
+                <div>
+                  <h2 className="font-bold text-lg text-emerald-950">Mantenimiento Técnico Completado</h2>
+                  <p className="text-xs text-emerald-800">
+                    El técnico responsable ha cerrado esta tarea y rendido cuentas de su trabajo.
+                  </p>
+                </div>
+              </div>
+              <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                {orden.estado || 'Resuelta'}
+              </span>
+            </div>
+
+            <div className="space-y-1.5 pt-2">
+              <span className="text-xs uppercase font-bold text-gray-600 block flex items-center gap-1">
+                <FiFileText className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" /> Resolución Técnica Registrada
+              </span>
+              <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">
+                {orden.resolucion || orden.diagnostico_tecnico || 'Resolución satisfactoria del servicio.'}
+              </div>
+            </div>
+
+            {orden.fechaCierre && (
+              <div className="text-xs text-gray-600 text-right pt-2 border-t border-gray-100">
+                Cierre formal registrado el: {formatearFechaHoraChile(orden.fechaCierre, {}, orden.fechaCierre)}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* VISTA: TAREA PENDIENTE DE COMPLETAR */
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                  <FiCheckCircle className="w-5 h-5 text-blue-600" aria-hidden="true" />
+                  Cierre de Tarea y Rendición de Cuentas
+                </h2>
+                <p className="text-xs text-gray-600 mt-0.5">
+                  Al concluir los trabajos en terreno, confirma la resolución técnica para cambiar el estado a <strong>Resuelta</strong>.
                 </p>
               </div>
-
-              <button
-                type="button"
-                id="btn-abrir-modal-cierre"
-                onClick={() => setIsModalOpen(true)}
-                className="btn-hover-emerald w-full sm:w-auto px-6 py-3.5 bg-emerald-700 hover:bg-emerald-800 active:scale-98 text-white rounded-lg font-bold text-sm shadow-md shadow-emerald-700/25 flex items-center justify-center gap-2 cursor-pointer min-h-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-              >
-                <FiCheckCircle className="w-5 h-5" aria-hidden="true" />
-                <span>Confirmar y Cerrar Mantenimiento</span>
-              </button>
             </div>
-          ) : (
-            /* OTRO TÉCNICO: REGLA DE NEGOCIO APLICADA - ACCESO DENEGADO */
-            <div
-              id="banner-acceso-denegado-ownership"
-              className="bg-amber-50 border-2 border-dashed border-amber-300 rounded-xl p-4 sm:p-5 text-amber-900 space-y-3"
-            >
-              <div className="flex items-start gap-3">
-                <FiShield className="w-6 h-6 text-amber-700 flex-shrink-0 mt-0.5" aria-hidden="true" />
+
+            {/* EVALUACIÓN DE OWNERSHIP / ACCESO AL FORMULARIO */}
+            {esTecnicoAsignado ? (
+              /* TÉCNICO ASIGNADO: BOTÓN PRINCIPAL HABILITADO */
+              <div className="bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <h3 className="font-bold text-sm text-amber-950">
-                    Formulario Finalizativo No Disponible para este Perfil
-                  </h3>
-                  <p className="text-xs text-amber-800 leading-relaxed">
-                    Esta orden fue asignada por el supervisor a <strong>{orden.tecnico_nombre}</strong>. Tu perfil activo actual es <strong>{tecnicoActual?.nombre}</strong>.
-                  </p>
-                  <p className="text-[11px] text-amber-700 italic">
-                    Regla de negocio: Los técnicos no eligen tareas de otros compañeros. Solo el técnico responsable asignado puede abrir el formulario finalizativo y cerrar el mantenimiento.
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-200 text-emerald-900 font-mono">
+                      Técnico Asignado
+                    </span>
+                    <strong className="text-sm text-emerald-950">{tecnicoActual?.nombre}</strong>
+                  </div>
+                  <p className="text-xs text-emerald-800">
+                    Eres el técnico designado para esta orden. Puedes ingresar al formulario finalizativo táctil para rendir cuentas de tu trabajo.
                   </p>
                 </div>
-              </div>
 
-              <div className="pt-1 flex items-center justify-between border-t border-amber-200 text-xs">
-                <span className="text-amber-800 font-medium">Acceso restringido por rol y asignación</span>
                 <button
                   type="button"
-                  disabled
-                  title="Solo el técnico asignado puede ingresar al formulario finalizativo"
-                  className="px-4 py-2 bg-gray-200 text-gray-500 rounded-lg text-xs font-semibold cursor-not-allowed opacity-70"
+                  id="btn-abrir-modal-cierre"
+                  onClick={() => setIsModalOpen(true)}
+                  className="btn-hover-emerald w-full sm:w-auto px-6 py-3.5 bg-emerald-700 hover:bg-emerald-800 active:scale-98 text-white rounded-lg font-bold text-sm shadow-md shadow-emerald-700/25 flex items-center justify-center gap-2 cursor-pointer min-h-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                 >
-                  Confirmación Bloqueada
+                  <FiCheckCircle className="w-5 h-5" aria-hidden="true" />
+                  <span>Confirmar y Cerrar Mantenimiento</span>
                 </button>
               </div>
-            </div>
-          )}
-        </div>
-      )}
+            ) : (
+              /* OTRO TÉCNICO: REGLA DE NEGOCIO APLICADA - ACCESO DENEGADO */
+              <div
+                id="banner-acceso-denegado-ownership"
+                className="bg-amber-50 border-2 border-dashed border-amber-300 rounded-xl p-4 sm:p-5 text-amber-900 space-y-3"
+              >
+                <div className="flex items-start gap-3">
+                  <FiShield className="w-6 h-6 text-amber-700 flex-shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <h3 className="font-bold text-sm text-amber-950">
+                      Formulario Finalizativo No Disponible para este Perfil
+                    </h3>
+                    <p className="text-xs text-amber-800 leading-relaxed">
+                      Esta orden fue asignada por el supervisor a <strong>{orden.tecnico_nombre}</strong>. Tu perfil activo actual es <strong>{tecnicoActual?.nombre}</strong>.
+                    </p>
+                    <p className="text-[11px] text-amber-700 italic">
+                      Regla de negocio: Los técnicos no eligen tareas de otros compañeros. Solo el técnico responsable asignado puede abrir el formulario finalizativo y cerrar el mantenimiento.
+                    </p>
+                  </div>
+                </div>
 
-      {/* COMPONENTE MODAL DE CIERRE DE MANTENIMIENTO TÉCNICO */}
-      <ModalCierreMantenimiento
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        orden={orden}
-        tecnicoActual={tecnicoActual}
-        onCierreExitoso={handleCierreExitoso}
-      />
-    </div>
-  );
+                <div className="pt-1 flex items-center justify-between border-t border-amber-200 text-xs">
+                  <span className="text-amber-800 font-medium">Acceso restringido por rol y asignación</span>
+                  <button
+                    type="button"
+                    disabled
+                    title="Solo el técnico asignado puede ingresar al formulario finalizativo"
+                    className="px-4 py-2 bg-gray-200 text-gray-500 rounded-lg text-xs font-semibold cursor-not-allowed opacity-70"
+                  >
+                    Confirmación Bloqueada
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* COMPONENTE MODAL DE CIERRE DE MANTENIMIENTO TÉCNICO */}
+        <ModalCierreMantenimiento
+          isOpen={isModalOpen}
+          onClose={() => setIsModalOpen(false)}
+          orden={orden}
+          tecnicoActual={tecnicoActual}
+          onCierreExitoso={handleCierreExitoso}
+        />
+
+        {/* PREVISUALIZADOR DE EVIDENCIAS FOTOGRÁFICAS */}
+        <ModalPrevisualizadorImagen
+          isOpen={Boolean(imagenModal.url)}
+          onClose={() => setImagenModal({ url: null, nombre: null })}
+          imageUrl={imagenModal.url}
+          imageName={imagenModal.nombre}
+        />
+      </div>
+      );
 };
 
-export default DetalleOrden;
+      export default DetalleOrden;

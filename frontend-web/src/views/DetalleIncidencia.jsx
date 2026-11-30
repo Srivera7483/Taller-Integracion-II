@@ -51,15 +51,16 @@ const normalizarPrioridadValor = (prioridad) => {
   if (limpio === 'critica' || limpio === 'alta' || limpio === 'media' || limpio === 'baja') {
     return limpio;
   }
-  return 'media';
+  return '';
 };
 
 const formatearPrioridadEtiqueta = (prioridad) => {
   const p = normalizarPrioridadValor(prioridad);
   if (p === 'critica') return 'Crítica';
   if (p === 'alta') return 'Alta';
+  if (p === 'media') return 'Media';
   if (p === 'baja') return 'Baja';
-  return 'Media';
+  return 'Sin clasificar';
 };
 
 const getPriorityBadgeClass = (prioridad) => {
@@ -67,7 +68,8 @@ const getPriorityBadgeClass = (prioridad) => {
   if (p === 'critica') return 'bg-purple-100 text-purple-800 border-purple-300';
   if (p === 'alta') return 'bg-red-100 text-red-800 border-red-300';
   if (p === 'media') return 'bg-amber-100 text-amber-800 border-amber-300';
-  return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+  if (p === 'baja') return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+  return 'bg-slate-100 text-slate-700 border-slate-300';
 };
 
 const TarjetaEvidenciaCloudinary = ({ url, nombre, onAmpliar }) => {
@@ -392,8 +394,8 @@ const DetalleIncidencia = () => {
           codigo_qr_activo: codigoQrActivo,
           numero_serie_activo: numeroSerieActivo,
           nombre_reportante: apiData.nombre_reportante || null,
-          prioridad: apiData.prioridad || apiData.prioridad_relativa || 'Media',
-          prioridad_relativa: apiData.prioridad_relativa,
+          prioridad: apiData.prioridad ?? null,
+          prioridad_relativa: apiData.prioridad_relativa ?? null,
           id_estado: obtenerIdEstadoIncidencia(apiData.estado),
           estado: obtenerNombreEstadoCanonico(apiData.estado),
           fecha_creacion: apiData.fecha_creacion || new Date().toISOString(),
@@ -403,7 +405,6 @@ const DetalleIncidencia = () => {
             null,
           asignado: nombreTecnicoApi,
           resolucion: diagnosticoApi || apiData.resolucion || null,
-          materialesUsados: Array.isArray(apiData.materiales_usados) ? apiData.materiales_usados : [],
           fechaCierre: ordenAsociada?.fecha_cierre || null,
           evidencias: Array.isArray(apiData.evidencias) ? apiData.evidencias : [],
         });
@@ -494,7 +495,6 @@ const DetalleIncidencia = () => {
       id_estado: datosActualizados?.id_estado ?? ESTADOS_INCIDENCIA_ID.RESUELTA,
       estado: datosActualizados?.estado || 'Resuelta',
       resolucion: datosActualizados?.resolucion || prev?.resolucion,
-      materialesUsados: datosActualizados?.materialesUsados ?? prev?.materialesUsados,
       fechaCierre: datosActualizados?.fechaCierre || new Date().toISOString(),
     }));
     void cargarIncidencia();
@@ -516,10 +516,16 @@ const DetalleIncidencia = () => {
         idTecnicoActualIncidencia &&
         String(idTecnicoActualIncidencia).toLowerCase() === String(idUsuarioActual).toLowerCase()
     );
+    const idReportanteIncidencia = incidencia?.id_reportante || incidencia?.reportante_id || null;
+    const reportadaPorUsuarioActual = Boolean(
+      idUsuarioActual &&
+        idReportanteIncidencia &&
+        String(idReportanteIncidencia).toLowerCase() === String(idUsuarioActual).toLowerCase()
+    );
 
-    if (esRolTecnico && !asignadaAlTecnicoActual) {
+    if (esRolTecnico && !asignadaAlTecnicoActual && !reportadaPorUsuarioActual) {
       showToast(
-        'Acceso denegado: Solo puedes añadir evidencias a incidencias que estén asignadas a tu usuario.',
+        'Acceso denegado: Solo puedes añadir evidencias a incidencias que hayas reportado o que estén asignadas a tu usuario.',
         'error'
       );
       setMostrarSubidorNuevo(false);
@@ -684,8 +690,17 @@ const DetalleIncidencia = () => {
       ESTADOS_INCIDENCIA_ID.EN_REPARACION,
     ].includes(idEstadoActual);
 
+  const idReportanteActual = incidencia?.id_reportante || incidencia?.reportante_id || null;
+  const esReportantePropio = Boolean(
+    idUsuarioSesion &&
+      idReportanteActual &&
+      String(idReportanteActual).toLowerCase() === String(idUsuarioSesion).toLowerCase()
+  );
+
   const puedeSubirEvidenciaEnIncidencia =
-    puedeSubirEvidencia && (!esRolTecnico || esTecnicoAsignado) && !estaCerradaDefinitiva;
+    puedeSubirEvidencia &&
+    (!esRolTecnico || esTecnicoAsignado || esReportantePropio) &&
+    !estaCerradaDefinitiva;
 
   const evidencias = Array.isArray(incidencia.evidencias) ? incidencia.evidencias : [];
   const historialAsignaciones = Array.isArray(incidencia.historial_asignaciones)
@@ -790,10 +805,13 @@ const DetalleIncidencia = () => {
                     aria-label="Clasificar prioridad de la incidencia"
                     disabled={actualizandoPrioridad}
                     value={normalizarPrioridadValor(incidencia.prioridad)}
-                    onChange={(e) => void handleCambiarPrioridad(e.target.value)}
+                    onChange={(e) => {
+                      if (e.target.value) void handleCambiarPrioridad(e.target.value);
+                    }}
                     className="text-xs border border-gray-300 rounded-lg px-2 py-1 bg-white text-gray-700 font-medium focus:ring-2 focus:ring-primary focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer"
-                    title="Clasificar Prioridad (Solo Supervisor / Administrador)"
+                    title="Clasificar Prioridad (Solo Supervisor)"
                   >
+                    <option value="" disabled>Seleccionar prioridad...</option>
                     <option value="baja">Baja</option>
                     <option value="media">Media</option>
                     <option value="alta">Alta</option>
@@ -979,23 +997,6 @@ const DetalleIncidencia = () => {
               </h2>
             </div>
             <StatusBadge status={incidencia.estado} />
-          </div>
-
-          <div className="bg-emerald-50/50 p-3.5 rounded-xl border border-emerald-100">
-            <span className="text-[11px] uppercase font-bold text-emerald-800 block mb-1">
-              Materiales e Insumos
-            </span>
-            {incidencia.materialesUsados && incidencia.materialesUsados.length > 0 ? (
-              <div className="flex flex-wrap gap-1 mt-1">
-                {incidencia.materialesUsados.map((m, idx) => (
-                  <span key={idx} className="px-2 py-0.5 rounded text-xs bg-white border border-emerald-200 text-emerald-900 font-medium">
-                    {m.cantidad}x {m.nombre}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <span className="text-xs text-gray-600 italic">Sin materiales adicionales.</span>
-            )}
           </div>
 
           <div className="space-y-1">
@@ -1197,7 +1198,6 @@ const DetalleIncidencia = () => {
           titulo: incidencia.titulo,
           id_activo: incidencia.id_activo,
           resolucion: incidencia.resolucion,
-          materialesUsados: incidencia.materialesUsados,
         }}
         tecnicoActual={usuarioSesion}
         onCierreExitoso={handleCierreExitoso}

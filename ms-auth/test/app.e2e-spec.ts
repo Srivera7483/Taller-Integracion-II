@@ -4,9 +4,10 @@ import { JwtService } from '@nestjs/jwt';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
 import { hash } from 'argon2';
 import request from 'supertest';
-import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module.js';
 import { PrismaService } from './../src/prisma/prisma.service.js';
+
+type App = Parameters<typeof request>[0];
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;

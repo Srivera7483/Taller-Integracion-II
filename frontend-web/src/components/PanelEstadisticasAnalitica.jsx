@@ -440,7 +440,7 @@ const PanelEstadisticasAnalitica = ({ soloActivos = false, refreshTrigger = 0 })
         </div>
       )}
 
-      {/* BLOQUE 2 (TAL-6): Estadísticas de Activos por Categoría y Ubicación — SUPERVISOR y ADMINISTRADOR */}
+      {/* BLOQUE 2 (TAL-6): Estadísticas de Activos por Categoría y Ubicación — Solo ADMINISTRADOR con estadisticas:ver */}
       {autorizadoActivos && (
         <div>
           {cargandoActivos && !estadisticasActivos ? (

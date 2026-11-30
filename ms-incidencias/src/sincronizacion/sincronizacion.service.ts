@@ -14,7 +14,7 @@ import type { JwtUser } from '../auth/auth.types';
 import type { SyncActionDto } from './dto/sync-action.dto';
 import {
   ItemResultadoSincronizacion,
-  PERMISO_POR_TIPO_ACCION,
+  PERMISOS_ACEPTADOS_POR_TIPO_ACCION,
   ResultadoLoteSincronizacion,
   TIPOS_ACCION_VALIDOS,
 } from './sincronizacion.types';
@@ -24,6 +24,7 @@ import {
   ESTADOS_PROHIBIDOS_EN_PATCH_ESTADO,
   IDS_ESTADOS_OFICIALES,
 } from '../incidencias/estados-incidencia.config';
+import { sanitizeStringXss } from '../validators/sanitize-xss.pipe';
 
 /**
  * TAL-192: Servicio de sincronización masiva en lote para datos offline.
@@ -68,16 +69,19 @@ export class SincronizacionService {
       };
 
       try {
-        // 1. Validación de permiso granular por tipo de acción (TAL-97 / RBAC).
-        const permisoRequerido = PERMISO_POR_TIPO_ACCION[accion.tipo];
-        if (!permisoRequerido || !TIPOS_ACCION_VALIDOS.includes(accion.tipo)) {
+        // 1. Validación de permiso granular PBAC por tipo de acción (TAL-97 / TAL-222).
+        const permisosAceptados = PERMISOS_ACEPTADOS_POR_TIPO_ACCION[accion.tipo];
+        if (!permisosAceptados || !TIPOS_ACCION_VALIDOS.includes(accion.tipo)) {
           throw new BadRequestException(
             `Tipo de acción no soportado: ${accion.tipo}`,
           );
         }
-        if (!permisosUsuario.includes(permisoRequerido)) {
+        const tienePermisoBase = permisosAceptados.some((permiso) =>
+          permisosUsuario.includes(permiso),
+        );
+        if (!tienePermisoBase) {
           throw new BadRequestException(
-            `Permiso insuficiente para ejecutar '${accion.tipo}': se requiere '${permisoRequerido}'`,
+            `Permiso insuficiente para ejecutar '${accion.tipo}': se requiere uno de [${permisosAceptados.join(', ')}]`,
           );
         }
 
@@ -99,6 +103,7 @@ export class SincronizacionService {
               idUsuario,
               emailUsuario,
               authHeader,
+              permisosUsuario,
             );
             resultadoItem.recurso_id = recurso_id;
             break;
@@ -117,6 +122,8 @@ export class SincronizacionService {
             const recurso_id = await this.ejecutarActualizarEstado(
               accion,
               idUsuario,
+              usuario.rol || usuario.role,
+              permisosUsuario,
             );
             resultadoItem.recurso_id = recurso_id;
             break;
@@ -163,6 +170,7 @@ export class SincronizacionService {
     idUsuario: string,
     emailUsuario?: string,
     authHeader?: string,
+    permisosUsuario: string[] = [],
   ): Promise<string> {
     const payload = accion.payload ?? {};
     const idActivo = payload.id_activo;
@@ -183,25 +191,34 @@ export class SincronizacionService {
       throw new BadRequestException('descripcion es obligatorio en el payload');
     }
 
+    const prioridadNormalizada = this.normalizarPrioridad(payload.prioridad);
+    const puedeClasificar = permisosUsuario.includes(
+      'incidencias:clasificar_prioridad',
+    );
     const crearDto: CrearIncidenciaDto = {
       id_activo: idActivo,
       titulo: titulo.trim(),
       descripcion: descripcion.trim(),
-      prioridad: this.normalizarPrioridad(payload.prioridad),
+      ...(puedeClasificar && prioridadNormalizada
+        ? { prioridad: prioridadNormalizada }
+        : {}),
     };
 
     const creada = authHeader
       ? await this.incidenciasService.crear(
-          crearDto,
-          idUsuario,
-          emailUsuario,
-          authHeader,
-        )
+        crearDto,
+        idUsuario,
+        emailUsuario,
+        authHeader,
+        permisosUsuario,
+      )
       : await this.incidenciasService.crear(
-          crearDto,
-          idUsuario,
-          emailUsuario,
-        );
+        crearDto,
+        idUsuario,
+        emailUsuario,
+        undefined,
+        permisosUsuario,
+      );
     if (!creada?.id_incidencia) {
       throw new Error(
         'No se obtuvo id_incidencia tras crear la incidencia',
@@ -255,14 +272,19 @@ export class SincronizacionService {
       }
 
       if (esRolTecnico) {
-        const ultimaOrden = await tx.ordenTrabajo.findFirst({
-          where: { id_incidencia: idIncidencia },
-          orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
-        });
-        if (!ultimaOrden || ultimaOrden.id_tecnico !== idUsuario) {
-          throw new ForbiddenException(
-            'Acceso denegado: Esta incidencia no está asignada a tu usuario o fue reasignada a otro técnico.',
-          );
+        const esReportantePropio =
+          Boolean((incidencia as any).id_reportante) &&
+          (incidencia as any).id_reportante === idUsuario;
+        if (!esReportantePropio) {
+          const ultimaOrden = await tx.ordenTrabajo.findFirst({
+            where: { id_incidencia: idIncidencia },
+            orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
+          });
+          if (!ultimaOrden || ultimaOrden.id_tecnico !== idUsuario) {
+            throw new ForbiddenException(
+              'Acceso denegado: Esta incidencia no está asignada a tu usuario o fue reasignada a otro técnico.',
+            );
+          }
         }
       }
 
@@ -295,6 +317,8 @@ export class SincronizacionService {
   private async ejecutarActualizarEstado(
     accion: SyncActionDto,
     idUsuario: string,
+    rolUsuario?: string,
+    permisosUsuario: string[] = [],
   ): Promise<string> {
     const payload = accion.payload ?? {};
     const idIncidencia = payload.id_incidencia;
@@ -340,10 +364,26 @@ export class SincronizacionService {
       }
 
       const comentarioRaw = payload.comentario ?? payload.motivo_rechazo;
-      const comentarioLimpio =
-        typeof comentarioRaw === 'string' && comentarioRaw.trim()
-          ? comentarioRaw.trim()
-          : null;
+      let comentarioLimpio: string | null = null;
+      if (comentarioRaw !== undefined && comentarioRaw !== null) {
+        if (typeof comentarioRaw !== 'string') {
+          throw new BadRequestException(
+            'El comentario debe ser una cadena de texto',
+          );
+        }
+        const sanitizado = sanitizeStringXss(comentarioRaw).trim();
+        if (!sanitizado) {
+          throw new BadRequestException(
+            'El comentario no puede contener únicamente espacios en blanco',
+          );
+        }
+        if (sanitizado.length > 500) {
+          throw new BadRequestException(
+            'El comentario no puede exceder 500 caracteres',
+          );
+        }
+        comentarioLimpio = sanitizado;
+      }
 
       // TAL-193: Validar concurrencia optimista y máquina de 8 estados contra HISTORIAL_ESTADOS
       if (typeof tx.historialEstados?.findFirst === 'function') {
@@ -384,6 +424,39 @@ export class SincronizacionService {
               `Transición offline no permitida desde estado ${ultimoHistorial.id_estado} hacia ${idEstadoNum}.`,
             );
           }
+
+          // Validar permiso PBAC exacto y actor permitido por la matriz oficial de 8 estados
+          const cumplePermisoTransicion = transicion.permisos_requeridos.every(
+            (permiso) => permisosUsuario.includes(permiso),
+          );
+          const rolNormalizado = this.normalizarRol(rolUsuario);
+          const rolProhibido =
+            rolNormalizado === 'ADMINISTRADOR' ||
+            (Boolean(rolNormalizado) &&
+              !transicion.roles_permitidos.includes(rolNormalizado));
+
+          if (!cumplePermisoTransicion || rolProhibido) {
+            throw new ForbiddenException(
+              `Acceso denegado: la transición ${ultimoHistorial.id_estado} -> ${idEstadoNum} requiere permiso PBAC [${transicion.permisos_requeridos.join(', ')}] y actor autorizado (${transicion.roles_permitidos.join(', ')}).`,
+            );
+          }
+
+          // Ownership técnico estricto en transiciones ejecutadas por TECNICO
+          if (
+            transicion.roles_permitidos.includes('TECNICO') &&
+            typeof tx.ordenTrabajo?.findFirst === 'function'
+          ) {
+            const ultimaOrden = await tx.ordenTrabajo.findFirst({
+              where: { id_incidencia: idIncidencia },
+              orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
+            });
+            if (!ultimaOrden || ultimaOrden.id_tecnico !== idUsuario) {
+              throw new ForbiddenException(
+                'Acceso denegado: Solo el técnico asignado a la orden vigente puede ejecutar esta transición offline.',
+              );
+            }
+          }
+
           if (transicion.requiere_comentario && !comentarioLimpio) {
             throw new BadRequestException(
               `La transición hacia '${estado.nombre_estado}' requiere un comentario obligatorio.`,
@@ -405,9 +478,9 @@ export class SincronizacionService {
     return idIncidencia;
   }
 
-  private normalizarPrioridad(valor: unknown): PrioridadIncidencia {
+  private normalizarPrioridad(valor: unknown): PrioridadIncidencia | undefined {
     if (valor === undefined || valor === null || valor === '') {
-      return PrioridadIncidencia.media;
+      return undefined;
     }
     const v = String(valor)
       .trim()

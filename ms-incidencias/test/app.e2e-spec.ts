@@ -131,13 +131,13 @@ describe('MS Incidencias OpenAPI 1.1.0 (e2e)', () => {
   });
 
   it('registra cambios de estado y aplica permisos por etapa', async () => {
-    const reportada = await prisma.estadoIncidencia.findUniqueOrThrow({
+    const reportada = await prisma.estadoIncidencia.findFirstOrThrow({
       where: { nombre_estado: 'Reportada' },
     });
-    const asignada = await prisma.estadoIncidencia.findUniqueOrThrow({
+    const asignada = await prisma.estadoIncidencia.findFirstOrThrow({
       where: { nombre_estado: 'Asignada' },
     });
-    const resuelta = await prisma.estadoIncidencia.findUniqueOrThrow({
+    const resuelta = await prisma.estadoIncidencia.findFirstOrThrow({
       where: { nombre_estado: 'Resuelta' },
     });
     const created = await request(app.getHttpServer())
@@ -282,7 +282,7 @@ describe('MS Incidencias OpenAPI 1.1.0 (e2e)', () => {
   });
 
   it('rechaza una transición de Reportada directamente a Resuelta', async () => {
-    const resuelta = await prisma.estadoIncidencia.findUniqueOrThrow({
+    const resuelta = await prisma.estadoIncidencia.findFirstOrThrow({
       where: { nombre_estado: 'Resuelta' },
     });
     const created = await request(app.getHttpServer())

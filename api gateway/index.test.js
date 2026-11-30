@@ -402,11 +402,30 @@ test('los proxies devuelven 502 y el Gateway sigue disponible', async (t) => {
     assert.equal(health.statusCode, 200);
 });
 
-// TAL-4: Pruebas del Middleware / Guardián de Kill Switch
-const createMockJwt = (role) => {
+// TAL-4: Pruebas del Middleware / Guardián de Kill Switch (JWT firmado HS256 + PBAC)
+const createMockJwt = (role, permissionsOverride = undefined) => {
+    const nodeCrypto = require('node:crypto');
+    const secret = process.env.JWT_SECRET || 'super_secret_key_change_me';
     const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-    const payload = Buffer.from(JSON.stringify({ userId: 'u-admin-1', rol: role, email: 'admin@uct.cl' })).toString('base64url');
-    return `${header}.${payload}.mockSignature`;
+    const permissions =
+        permissionsOverride !== undefined
+            ? permissionsOverride
+            : role === 'ADMINISTRADOR'
+              ? ['incidencias:ver', 'activos:gestionar', 'estadisticas:ver', 'reportes:exportar', 'usuarios:ver', 'usuarios:gestionar']
+              : ['incidencias:ver', 'incidencias:crear', 'incidencias:resolver'];
+    const payload = Buffer.from(
+        JSON.stringify({
+            sub: 'u-admin-1',
+            userId: 'u-admin-1',
+            rol: role,
+            email: 'admin@uct.cl',
+            permissions,
+            tokenUse: 'access',
+            exp: Math.floor(Date.now() / 1000) + 3600,
+        }),
+    ).toString('base64url');
+    const sig = nodeCrypto.createHmac('sha256', secret).update(`${header}.${payload}`).digest('base64url');
+    return `${header}.${payload}.${sig}`;
 };
 
 test('TAL-4: GET /api/v1/kill-switch expone el estado actual para frontend (TAL-188)', async (t) => {
@@ -537,6 +556,25 @@ test('TAL-4: Endpoint de control administrativo requiere rol ADMINISTRADOR o cla
         payload: { activo: true },
     });
     assert.equal(tecnicoRes.statusCode, 403);
+
+    // 2b. Intento con JWT sin firma válida (forjado) -> 403 Forbidden
+    const forgedPayload = Buffer.from(JSON.stringify({ rol: 'ADMINISTRADOR', permissions: ['usuarios:gestionar'] })).toString('base64url');
+    const forgedRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/kill-switch',
+        headers: { authorization: `Bearer eyJhbGciOiJIUzI1NiJ9.${forgedPayload}.firmaInvalida` },
+        payload: { activo: true },
+    });
+    assert.equal(forgedRes.statusCode, 403);
+
+    // 2c. Intento con JWT firmado de ADMINISTRADOR pero con permisos PBAC revocados ([]) -> 403 Forbidden
+    const revokedAdminRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/kill-switch',
+        headers: { authorization: `Bearer ${createMockJwt('ADMINISTRADOR', [])}` },
+        payload: { activo: true },
+    });
+    assert.equal(revokedAdminRes.statusCode, 403);
 
     // 3. Con rol ADMINISTRADOR -> 200 OK
     const adminRes = await app.inject({

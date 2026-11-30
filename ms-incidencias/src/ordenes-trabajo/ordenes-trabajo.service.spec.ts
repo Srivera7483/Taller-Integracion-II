@@ -242,6 +242,25 @@ describe('listarPorTecnico', () => {
         ),
       ).rejects.toThrow(ForbiddenException);
       expect(updateOrden).not.toHaveBeenCalled();
+
+      // PBAC + Casos de Uso: ni SUPERVISOR ni ADMINISTRADOR pueden omitir ownership tecnico
+      await expect(
+        service.actualizarDiagnostico(
+          'orden-1',
+          'Diagnostico desde supervisor',
+          'sup-1',
+          'SUPERVISOR',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.actualizarDiagnostico(
+          'orden-1',
+          'Diagnostico desde admin',
+          'admin-1',
+          'ADMINISTRADOR',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(updateOrden).not.toHaveBeenCalled();
     });
 
     it('actualiza el diagnostico cuando el tecnico coincide', async () => {

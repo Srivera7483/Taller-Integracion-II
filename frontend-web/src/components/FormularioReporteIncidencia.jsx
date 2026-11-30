@@ -15,7 +15,7 @@ import {
 import { useToast } from '../context/ToastContext';
 import NetworkStatusContext from '../context/NetworkStatusContext';
 import { createIncidencia } from '../services/incidenciasService';
-import { getUsuarioActual, hasPermission } from '../services/authService';
+import { hasPermission } from '../services/authService';
 import { encolarAccionSincronizable } from '../services/sync/syncManager';
 import ModalPrevisualizadorImagen from './ModalPrevisualizadorImagen';
 import ImageUploader from './ImageUploader';
@@ -39,22 +39,19 @@ const CATEGORIAS_FALLA = [
   { id: 'otro', nombre: 'Otro', desc: 'Cualquier otra anomalía no categorizada' },
 ];
 
+const PRIORIDADES_INCIDENCIA = [
+  { id: 'baja', nombre: 'Baja', desc: 'Afectación menor sin interrupción operativa.' },
+  { id: 'media', nombre: 'Media', desc: 'Afectación moderada con alternativa temporal.' },
+  { id: 'alta', nombre: 'Alta', desc: 'Afectación relevante en operación de sala o servicio.' },
+  { id: 'critica', nombre: 'Crítica', desc: 'Detención total o riesgo crítico inmediato.' },
+];
+
 const FormularioReporteIncidencia = ({ onCancel }) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { showToast } = useToast();
-  const usuarioSesion = getUsuarioActual();
-  const puedeClasificarPrioridad = hasPermission(
-    'incidencias:clasificar_prioridad'
-  );
-  const [prioridad, setPrioridad] = useState('media');
-
-  const esRolTecnico =
-    String(usuarioSesion?.rol || usuarioSesion?.role || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim()
-      .toUpperCase() === 'TECNICO';
+  const puedeSubirEvidencia = hasPermission('evidencias:subir');
+  const puedeClasificarPrioridad = hasPermission('incidencias:clasificar_prioridad');
 
   // Extraer ID del activo desde varios posibles parámetros de URL
   const assetFromUrl =
@@ -69,6 +66,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
   const [idActivo, setIdActivo] = useDraftState('incidencia', 'idActivo', assetFromUrl, { preferInitial: true });
   const [isUrlPreloaded, setIsUrlPreloaded] = useState(Boolean(assetFromUrl));
   const [categoria, setCategoria] = useDraftState('incidencia', 'categoria', '');
+  const [prioridad, setPrioridad] = useDraftState('incidencia', 'prioridad', '');
   const [descripcion, setDescripcion] = useDraftState('incidencia', 'descripcion', '');
   const [ubicacion, setUbicacion] = useDraftState('incidencia', 'ubicacion', '');
 
@@ -192,6 +190,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       setIdActivo(value);
       setIsUrlPreloaded(false);
     } else if (field === 'categoria') setCategoria(value);
+    else if (field === 'prioridad') setPrioridad(value);
     else if (field === 'descripcion') setDescripcion(value);
 
     // Si el usuario ya intentó enviar o tocó el campo, revalidar inmediatamente
@@ -300,9 +299,9 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       setIsUrlPreloaded(false);
     }
     setCategoria('');
+    setPrioridad('media');
     setDescripcion('');
     setUbicacion('');
-    setPrioridad('media');
     handleLimpiarImagenes({ silent: true });
     setErrors({});
     setTouched({});
@@ -406,7 +405,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
       titulo: titulo.trim(),
       id_activo: resolvedActivoId,
       descripcion: descripcionCompleta,
-      ...(puedeClasificarPrioridad ? { prioridad } : {}),
+      ...(puedeClasificarPrioridad && prioridad ? { prioridad } : {}),
     };
 
     if (esOffline) {
@@ -486,7 +485,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
 
     let fallosSubida = 0;
 
-    if (!esRolTecnico && idGenerado && evidenciasAdjuntas.length > 0) {
+    if (puedeSubirEvidencia && idGenerado && evidenciasAdjuntas.length > 0) {
       for (const item of evidenciasAdjuntas.slice(0, MAX_EVIDENCIAS)) {
         if (!item.file || item.file.size > MAX_FILE_SIZE_BYTES) continue;
         try {
@@ -687,7 +686,7 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Campo: Categoría de Falla */}
           <div>
             <label htmlFor="incidencia-categoria" className="block text-sm font-medium text-gray-700 mb-1">
@@ -734,35 +733,46 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
             )}
           </div>
 
-          {/* Campo: Prioridad de la Incidencia */}
-          {puedeClasificarPrioridad && (
-            <div className="space-y-2">
-              <label
-                htmlFor="incidencia-prioridad"
-                className="block text-sm font-semibold text-gray-700"
-              >
-                Prioridad de la incidencia
+          {/* Campo: Nivel de Prioridad (solo visible si el usuario posee incidencias:clasificar_prioridad) */}
+          {puedeClasificarPrioridad ? (
+            <div>
+              <label htmlFor="incidencia-prioridad" className="block text-sm font-medium text-gray-700 mb-1">
+                Prioridad <span className="text-xs text-gray-600 font-normal">(Opcional — Clasificación de Supervisión)</span>
               </label>
-
-              <select
-                id="incidencia-prioridad"
-                value={prioridad}
-                onChange={(e) => setPrioridad(e.target.value)}
-                disabled={isSubmitting}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm focus:ring-2 focus:ring-primary"
-              >
-                <option value="baja">Baja</option>
-                <option value="media">Media</option>
-                <option value="alta">Alta</option>
-                <option value="critica">Crítica</option>
-              </select>
+              <div className="relative">
+                <select
+                  id="incidencia-prioridad"
+                  value={prioridad}
+                  onChange={(e) => handleFieldChange('prioridad', e.target.value)}
+                  disabled={isSubmitting}
+                  className="w-full px-4 py-2.5 rounded-lg border border-gray-300 text-sm transition-all outline-none appearance-none bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-primary focus-visible:ring disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed"
+                >
+                  <option value="">Sin clasificar (definir posteriormente)</option>
+                  {PRIORIDADES_INCIDENCIA.map((prio) => (
+                    <option key={prio.id} value={prio.id}>
+                      {prio.nombre}
+                    </option>
+                  ))}
+                </select>
+                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3.5 text-gray-400">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                  </svg>
+                </div>
+              </div>
+              <p className="mt-1 text-xs text-gray-600">
+                {PRIORIDADES_INCIDENCIA.find((p) => p.id === prioridad)?.desc ||
+                  'Si se deja sin seleccionar, la incidencia ingresará como Sin clasificar hasta su revisión.'}
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+              <span className="font-semibold block text-slate-900 mb-0.5">Prioridad: Sin clasificar</span>
+              La prioridad será evaluada y asignada posteriormente por un Supervisor.
             </div>
           )}
-
         </div>
       </div>
-
-        {/* SECCIÓN 3: DESCRIPCIÓN DETALLADA Y EVIDENCIA */}
 
       {/* SECCIÓN 3: DESCRIPCIÓN DETALLADA Y EVIDENCIA */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 space-y-6">
@@ -821,9 +831,9 @@ const FormularioReporteIncidencia = ({ onCancel }) => {
             Evidencias Fotográficas <span className="text-xs text-gray-600 font-normal">(Opcional — Máx. {MAX_EVIDENCIAS} fotos, 5MB c/u)</span>
           </span>
 
-          {esRolTecnico ? (
+          {!puedeSubirEvidencia ? (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-              Como técnico, solo puedes añadir evidencias a incidencias que estén asignadas a tu usuario.
+              Tu cuenta no cuenta con el permiso <code>evidencias:subir</code> para adjuntar fotografías.
             </p>
           ) : (
             <ImageUploader

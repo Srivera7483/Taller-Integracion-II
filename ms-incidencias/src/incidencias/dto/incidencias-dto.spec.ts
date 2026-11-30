@@ -2,11 +2,14 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CrearIncidenciaDto } from './crear-incidencia.dto';
 import { ActualizarEstadoDto } from './actualizar-estado.dto';
+import { ClasificarPrioridadDto } from './clasificar-prioridad.dto';
+import { ResolverIncidenciaDto } from './resolver-incidencia.dto';
 import { ActualizarDiagnosticoDto } from './actualizar-diagnostico.dto';
 import { CrearEvidenciaDto } from './crear-evidencia.dto';
 import { ListarIncidenciasQueryDto } from './listar-incidencias-query.dto';
 import { ExportarIncidenciasQueryDto } from './exportar-incidencias-query.dto';
 import { PrioridadDinamicaQueryDto } from './prioridad-dinamica-query.dto';
+import { AsignarOrdenDto } from '../../ordenes-trabajo/dto/asignar-orden.dto';
 
 describe('TAL-165: Validación de DTOs en MS-Incidencias (Incidencias)', () => {
   describe('CrearIncidenciaDto', () => {
@@ -123,6 +126,85 @@ describe('TAL-165: Validación de DTOs en MS-Incidencias (Incidencias)', () => {
       });
       const errorsLargo = await validate(dtoLargo);
       expect(errorsLargo.some((e) => e.property === 'motivo_rechazo')).toBe(true);
+    });
+
+    it('valida comentario en HISTORIAL_ESTADOS: acepta hasta 500 caracteres, sanitiza XSS y rechaza espacios o >500', async () => {
+      const dtoValido = plainToInstance(ActualizarEstadoDto, {
+        id_estado: 6,
+        comentario: '  <b>Reparado</b> y verificado en terreno.  ',
+      });
+      expect(await validate(dtoValido)).toHaveLength(0);
+      expect(dtoValido.comentario).not.toContain('<b>');
+
+      const dtoEspacios = plainToInstance(ActualizarEstadoDto, {
+        id_estado: 6,
+        comentario: '     ',
+      });
+      expect((await validate(dtoEspacios)).some((e) => e.property === 'comentario')).toBe(true);
+
+      const dtoLargo = plainToInstance(ActualizarEstadoDto, {
+        id_estado: 6,
+        comentario: 'c'.repeat(501),
+      });
+      expect((await validate(dtoLargo)).some((e) => e.property === 'comentario')).toBe(true);
+    });
+  });
+
+  describe('ClasificarPrioridadDto, ResolverIncidenciaDto y AsignarOrdenDto (campo comentario)', () => {
+    it('valida comentario opcional en ClasificarPrioridadDto y rechaza >500 caracteres o solo espacios', async () => {
+      const ok = plainToInstance(ClasificarPrioridadDto, {
+        prioridad: 'alta',
+        comentario: 'Se eleva prioridad por afectar sala de clases activa.',
+      });
+      expect(await validate(ok)).toHaveLength(0);
+
+      const espacios = plainToInstance(ClasificarPrioridadDto, {
+        prioridad: 'alta',
+        comentario: '   ',
+      });
+      expect((await validate(espacios)).some((e) => e.property === 'comentario')).toBe(true);
+
+      const largo = plainToInstance(ClasificarPrioridadDto, {
+        prioridad: 'alta',
+        comentario: 'a'.repeat(501),
+      });
+      expect((await validate(largo)).some((e) => e.property === 'comentario')).toBe(true);
+    });
+
+    it('valida comentario en ResolverIncidenciaDto y rechaza >500 caracteres o solo espacios', async () => {
+      const ok = plainToInstance(ResolverIncidenciaDto, {
+        comentario: 'Se reemplazo fuente de poder y se validaron voltajes.',
+      });
+      expect(await validate(ok)).toHaveLength(0);
+
+      const largo = plainToInstance(ResolverIncidenciaDto, {
+        comentario: 'r'.repeat(501),
+      });
+      expect((await validate(largo)).some((e) => e.property === 'comentario')).toBe(true);
+    });
+
+    it('valida comentario opcional en AsignarOrdenDto y rechaza >500 caracteres o solo espacios', async () => {
+      const base = {
+        id_incidencia: 'c2834b9d-472e-4e44-8d99-52e85e282570',
+        id_tecnico: '7bc12d89-4120-4881-a1de-9f8831a7bc10',
+      };
+      const ok = plainToInstance(AsignarOrdenDto, {
+        ...base,
+        comentario: 'Asignado al tecnico de turno de laboratorio.',
+      });
+      expect(await validate(ok)).toHaveLength(0);
+
+      const espacios = plainToInstance(AsignarOrdenDto, {
+        ...base,
+        comentario: '   ',
+      });
+      expect((await validate(espacios)).some((e) => e.property === 'comentario')).toBe(true);
+
+      const largo = plainToInstance(AsignarOrdenDto, {
+        ...base,
+        comentario: 'x'.repeat(501),
+      });
+      expect((await validate(largo)).some((e) => e.property === 'comentario')).toBe(true);
     });
   });
 
