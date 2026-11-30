@@ -877,19 +877,22 @@ const transaction = {
       ).rejects.toThrow('comentario obligatorio');
     });
 
-    it('expone las 10 transiciones oficiales en listarTransicionesEstados()', () => {
+    it('expone las 9 transiciones oficiales en listarTransicionesEstados() sin salto directo 1 -> 3', () => {
       const transiciones = service.listarTransicionesEstados();
-      expect(transiciones).toHaveLength(10);
+      expect(transiciones).toHaveLength(9);
       expect(transiciones).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ id_estado_origen: 1, id_estado_destino: 2, roles_permitidos: ['SUPERVISOR'], requiere_comentario: false }),
-          expect.objectContaining({ id_estado_origen: 1, id_estado_destino: 3, roles_permitidos: ['SUPERVISOR'], requiere_comentario: false }),
+          expect.objectContaining({ id_estado_origen: 2, id_estado_destino: 3, roles_permitidos: ['SUPERVISOR'], requiere_comentario: false }),
           expect.objectContaining({ id_estado_origen: 1, id_estado_destino: 8, roles_permitidos: ['SUPERVISOR'], requiere_comentario: true }),
           expect.objectContaining({ id_estado_origen: 5, id_estado_destino: 6, roles_permitidos: ['TECNICO'], requiere_comentario: true }),
           expect.objectContaining({ id_estado_origen: 6, id_estado_destino: 5, roles_permitidos: ['SUPERVISOR'], requiere_comentario: true }),
           expect.objectContaining({ id_estado_origen: 7, id_estado_destino: 8, roles_permitidos: ['SUPERVISOR'], requiere_comentario: false }),
         ]),
       );
+      expect(
+        transiciones.some((t) => t.id_estado_origen === 1 && t.id_estado_destino === 3),
+      ).toBe(false);
     });
   });
 

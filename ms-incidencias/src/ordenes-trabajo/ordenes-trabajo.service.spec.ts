@@ -122,8 +122,13 @@ describe('listarPorTecnico', () => {
   });
 
   describe('asignarOrden', () => {
-    it('crea una orden de trabajo dentro de una transaccion', async () => {
-      findUniqueIncidencia.mockResolvedValue({ id_incidencia: 'inc-1' });
+    it('crea una orden de trabajo dentro de una transaccion cuando la incidencia esta Clasificada (estado 2)', async () => {
+      findUniqueIncidencia.mockResolvedValue({
+        id_incidencia: 'inc-1',
+        historial_estados: [
+          { estado: { id_estado: 2, nombre_estado: 'Clasificada' } },
+        ],
+      });
       createOrden.mockResolvedValue({
         id_orden: 'orden-1',
         id_incidencia: 'inc-1',
@@ -143,6 +148,34 @@ describe('listarPorTecnico', () => {
         }),
       );
     });
+
+    it.each([
+      [1, 'Pendiente de revisión'],
+      [3, 'Asignada'],
+      [4, 'En diagnóstico'],
+      [5, 'En reparación'],
+      [6, 'Resuelta'],
+      [7, 'Verificada'],
+      [8, 'Cerrada'],
+    ])(
+      'responde 409 Conflict si la incidencia esta en estado %i (%s) y no en Clasificada',
+      async (idEstado, nombreEstado) => {
+        findUniqueIncidencia.mockResolvedValue({
+          id_incidencia: 'inc-estado-invalido',
+          historial_estados: [
+            { estado: { id_estado: idEstado, nombre_estado: nombreEstado } },
+          ],
+        });
+
+        await expect(
+          service.asignarOrden(
+            { id_incidencia: 'inc-estado-invalido', id_tecnico: 'tecnico-1' },
+            'supervisor-1',
+          ),
+        ).rejects.toThrow(ConflictException);
+        expect(createOrden).not.toHaveBeenCalled();
+      },
+    );
 
     it('rechaza asignacion si la incidencia no existe', async () => {
       findUniqueIncidencia.mockResolvedValue(null);
@@ -176,6 +209,9 @@ describe('listarPorTecnico', () => {
         id_incidencia: 'inc-1',
         titulo: 'Falla en tablero eléctrico',
         id_activo: 'activo-edificio-1',
+        historial_estados: [
+          { estado: { id_estado: 2, nombre_estado: 'Clasificada' } },
+        ],
       });
       createOrden.mockResolvedValue({
         id_orden: 'orden-1',

@@ -304,14 +304,22 @@ export class AuthService {
   async listUsers(page: number = 1, limit: number = 15, rol?: string, estado?: string) {
     const clampedLimit = Math.max(1, Math.min(50, limit));
     const clampedPage = Math.max(1, page);
+    const rolNormalizado =
+      typeof rol === 'string' && rol.trim()
+        ? rol
+            .trim()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toUpperCase()
+        : undefined;
     const estadoNormalizado =
       typeof estado === 'string' &&
       ['activo', 'inactivo', 'todos'].includes(estado.trim().toLowerCase())
         ? estado.trim().toLowerCase()
         : undefined;
     const { usuarios, total, totalPages } = estadoNormalizado
-      ? await this.userRepository.findMany(clampedPage, clampedLimit, rol, estadoNormalizado)
-      : await this.userRepository.findMany(clampedPage, clampedLimit, rol);
+      ? await this.userRepository.findMany(clampedPage, clampedLimit, rolNormalizado, estadoNormalizado)
+      : await this.userRepository.findMany(clampedPage, clampedLimit, rolNormalizado);
     return {
       datos: usuarios.map((user: any) => ({
         id_usuario: user.id,

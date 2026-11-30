@@ -20,7 +20,20 @@ import { isKillSwitchError } from '../services/killSwitchService';
 import { useDraftState, clearDrafts } from '../hooks/useDraftState';
 import { formatearFechaChile, formatearHoraChile } from '../utils/fechaChile';
 
-const ESTADOS_CERRADOS = ['resuelta', 'verificada', 'completada', 'cerrada', 'rechazada', 'cancelada'];
+const esIncidenciaClasificada = (inc) => {
+  const idEstado =
+    inc?.id_estado ??
+    (typeof inc?.estado === 'object' ? inc?.estado?.id_estado : null);
+  if (Number(idEstado) === 2) {
+    return true;
+  }
+  const estadoStr = (
+    typeof inc?.estado === 'object' ? inc?.estado?.nombre_estado : inc?.estado || ''
+  )
+    .trim()
+    .toLowerCase();
+  return estadoStr === 'clasificada';
+};
 
 const AsignarTecnico = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -122,25 +135,19 @@ const AsignarTecnico = () => {
     cargarDatosReales();
   }, []);
 
-  // Preseleccionar incidencia enviada vía query param (?incidenciaId=...)
+  // Preseleccionar incidencia enviada vía query param (?incidenciaId=...) solo si está Clasificada
   useEffect(() => {
     const queryIncId = searchParams.get('incidenciaId');
     if (queryIncId && incidencias.length > 0) {
       const encontrada = incidencias.find((i) => i.id_incidencia === queryIncId);
-      if (encontrada) {
-        const estadoStr = (typeof encontrada.estado === 'object' ? encontrada.estado?.nombre_estado : encontrada.estado || '').toLowerCase();
-        if (!ESTADOS_CERRADOS.includes(estadoStr)) {
-          setSelectedIncidenciaId(queryIncId);
-        }
+      if (encontrada && esIncidenciaClasificada(encontrada)) {
+        setSelectedIncidenciaId(queryIncId);
       }
     }
   }, [searchParams, incidencias]);
 
-  // Todas las incidencias abiertas (tanto sin asignar como asignadas para reasignación)
-  const incidenciasGestionables = incidencias.filter((inc) => {
-    const estadoStr = (typeof inc.estado === 'object' ? inc.estado?.nombre_estado : inc.estado || '').toLowerCase();
-    return !ESTADOS_CERRADOS.includes(estadoStr);
-  });
+  // Solo las incidencias en estado Clasificada (2) pueden asignarse a un técnico
+  const incidenciasGestionables = incidencias.filter(esIncidenciaClasificada);
 
   const incidenciaSeleccionada = incidencias.find((item) => item.id_incidencia === selectedIncidenciaId);
   const idTecnicoActualIncidencia =

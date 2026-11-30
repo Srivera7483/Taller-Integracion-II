@@ -98,14 +98,6 @@ export const TRANSICIONES_ESTADOS_INCIDENCIA: readonly TransicionEstadoDefinicio
       via: 'clasificacion',
     },
     {
-      id_estado_origen: ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION,
-      id_estado_destino: ESTADOS_INCIDENCIA_ID.ASIGNADA,
-      roles_permitidos: ['SUPERVISOR'],
-      permisos_requeridos: ['ordenes:asignar'],
-      requiere_comentario: false,
-      via: 'orden_trabajo',
-    },
-    {
       id_estado_origen: ESTADOS_INCIDENCIA_ID.CLASIFICADA,
       id_estado_destino: ESTADOS_INCIDENCIA_ID.ASIGNADA,
       roles_permitidos: ['SUPERVISOR'],
@@ -235,6 +227,17 @@ export const esEstadoTerminalIncidencia = (
   }
   const nombreNormalizado = normalizarNombreEstado(nombreEstado);
   return nombreNormalizado === 'cerrada';
+};
+
+export const esEstadoClasificadaIncidencia = (
+  idEstado?: number | null,
+  nombreEstado?: string | null,
+): boolean => {
+  if (idEstado === ESTADOS_INCIDENCIA_ID.CLASIFICADA) {
+    return true;
+  }
+  const nombreNormalizado = normalizarNombreEstado(nombreEstado);
+  return nombreNormalizado === 'clasificada';
 };
 
 export const esEstadoSinAsignacionPermitida = (

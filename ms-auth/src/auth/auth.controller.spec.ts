@@ -17,6 +17,7 @@ describe('AuthController', () => {
       updateUserRole: vi.fn(),
       deleteUser: vi.fn(),
       reactivateUser: vi.fn(),
+      listUsers: vi.fn(),
       getAuthenticatedUser: vi.fn(),
     } as unknown as AuthService;
 
@@ -216,6 +217,18 @@ describe('AuthController', () => {
 
       expect(spy).toHaveBeenCalledWith('uuid-baja');
       expect(result).toEqual(expected);
+    });
+  });
+
+  describe('listUsers', () => {
+    it('reenvía el filtro rol (o alias role) y estado al servicio', async () => {
+      const spy = vi.spyOn(authServiceMock, 'listUsers').mockResolvedValue({ datos: [] } as any);
+
+      await authController.listUsers('1', '15', 'TECNICO', undefined, 'activo');
+      expect(spy).toHaveBeenLastCalledWith(1, 15, 'TECNICO', 'activo');
+
+      await authController.listUsers('2', '20', undefined, 'SUPERVISOR', 'inactivo');
+      expect(spy).toHaveBeenLastCalledWith(2, 20, 'SUPERVISOR', 'inactivo');
     });
   });
 });

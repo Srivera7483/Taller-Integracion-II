@@ -2021,6 +2021,8 @@ paths:
           $ref: '#/components/responses/SinPermiso'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -2028,10 +2030,11 @@ paths:
     post:
       tags:
         - Incidencias
-      summary: Asignar o reasignar una orden de trabajo a un tecnico
+      summary: Asignar una orden de trabajo a un tecnico
       description: |
-        Requiere permiso PBAC `ordenes:asignar`. Transiciona automaticamente incidencias en estado `1` o `2`
-        hacia `3` (`Asignada`) sin exigir clasificacion previa (acuerdo TI-IV v1.3.0).
+        Requiere permiso PBAC `ordenes:asignar`. Solo permite asignar incidencias que se encuentren
+        en estado `2` (`Clasificada`), transicionandolas a `3` (`Asignada`). Desde cualquier otro estado
+        (incluido `1` `Pendiente de revision`) responde `409 Conflict`.
       operationId: asignarOrdenTrabajo
       requestBody:
         required: true
@@ -2054,6 +2057,8 @@ paths:
           $ref: '#/components/responses/SinPermiso'
         '404':
           $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
         '500':
           $ref: '#/components/responses/ErrorServidor'
 
@@ -2301,7 +2306,7 @@ paths:
         - Incidencias
       summary: Listar la matriz oficial de transiciones permitidas de incidencias
       description: |
-        Devuelve las 10 transiciones del flujo de 8 estados (incluidas 1->2, 1->3 y 2->3)
+        Devuelve las 9 transiciones del flujo de 8 estados (incluidas 1->2, 2->3 y 1->8)
         con roles_permitidos, permisos_requeridos y requiere_comentario para clientes Web y Movil.
       operationId: listarTransicionesEstadosIncidencia
       responses:

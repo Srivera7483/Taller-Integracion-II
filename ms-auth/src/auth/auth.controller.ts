@@ -178,12 +178,16 @@ export class AuthController {
   async listUsers(
     @Query('page') page?: string,
     @Query('limit') limit?: string,
-    @Query('rol') rol?: string,
+    @Query('rol') rol?: string | string[],
+    @Query('role') role?: string | string[],
     @Query('estado') estado?: string,
   ) {
     const pageNum = Math.max(1, parseInt(page || '1', 10) || 1);
     const limitNum = Math.max(1, Math.min(50, parseInt(limit || '15', 10) || 15));
-    return await this.authService.listUsers(pageNum, limitNum, rol, estado);
+    const rolParam =
+      (Array.isArray(rol) ? rol[0] : rol) ??
+      (Array.isArray(role) ? role[0] : role);
+    return await this.authService.listUsers(pageNum, limitNum, rolParam, estado);
   }
 
   @Post(['register', 'registro'])

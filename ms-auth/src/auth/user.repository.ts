@@ -76,8 +76,23 @@ export class UserRepository {
     } else if (estadoNormalizado !== 'todos') {
       where.fechaEliminacion = null;
     }
-    if (rol && rol.trim()) {
-      where.role = { nombreRol: rol.trim().toUpperCase() };
+    const rolNormalizado =
+      typeof rol === 'string'
+        ? rol
+            .trim()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toUpperCase()
+        : '';
+    if (rolNormalizado) {
+      where.role = {
+        is: {
+          nombreRol: {
+            equals: rolNormalizado,
+            mode: 'insensitive',
+          },
+        },
+      };
     }
     const [usuarios, total] = await Promise.all([
       this.prisma.user.findMany({

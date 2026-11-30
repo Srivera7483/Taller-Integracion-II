@@ -678,7 +678,7 @@ const DetalleIncidencia = () => {
   const estaVerificada = idEstadoActual === ESTADOS_INCIDENCIA_ID.VERIFICADA;
   const estaCerradaDefinitiva = esEstadoTerminal(idEstadoActual);
   const estaBloqueadaAsignacion =
-    estaResuelta || estaVerificada || estaCerradaDefinitiva;
+    idEstadoActual !== ESTADOS_INCIDENCIA_ID.CLASIFICADA;
 
   const idUsuarioSesion =
     usuarioSesion?.id_usuario ||

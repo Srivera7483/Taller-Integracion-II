@@ -18,6 +18,7 @@ import {
 } from '../websockets/incidencias.gateway';
 import { RabbitmqProducerService } from '../rabbitmq/rabbitmq-producer.service';
 import {
+  esEstadoClasificadaIncidencia,
   esEstadoSinAsignacionPermitida,
   ESTADOS_INCIDENCIA_ID,
 } from '../incidencias/estados-incidencia.config';
@@ -257,18 +258,26 @@ export class OrdenesTrabajoService {
 
       const historialActual = incidencia.historial_estados?.[0] || null;
       const estadoActualObj = historialActual?.estado || null;
+      const idEstadoActual =
+        estadoActualObj?.id_estado ?? ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION;
       const nombreEstadoActual =
         estadoActualObj?.nombre_estado || 'Pendiente de revisión';
 
-      if (
-        esEstadoSinAsignacionPermitida(
-          estadoActualObj?.id_estado,
-          nombreEstadoActual,
-        )
-      ) {
-        throw new BadRequestException(
-          `No se puede asignar o reasignar una incidencia en estado "${estadoActualObj?.nombre_estado}".`,
-        );
+      if (!esEstadoClasificadaIncidencia(idEstadoActual, nombreEstadoActual)) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          codigo: 'ESTADO_NO_ASIGNABLE',
+          message: `Solo se puede asignar una orden de trabajo a una incidencia en estado "Clasificada" (estado actual: "${nombreEstadoActual}").`,
+          estado_actual: {
+            id_estado: idEstadoActual,
+            nombre_estado: nombreEstadoActual,
+          },
+          estado_requerido: {
+            id_estado: ESTADOS_INCIDENCIA_ID.CLASIFICADA,
+            nombre_estado: 'Clasificada',
+          },
+        });
       }
 
       const ordenAnterior = incidencia.ordenes_trabajo?.[0] || null;

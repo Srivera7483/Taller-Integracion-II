@@ -77,13 +77,6 @@ export const TRANSICIONES_ESTADOS_RESPALDO = Object.freeze([
     requiere_comentario: false,
   },
   {
-    id_estado_origen: 1,
-    id_estado_destino: 3,
-    roles_permitidos: ['SUPERVISOR'],
-    permisos_requeridos: ['ordenes:asignar'],
-    requiere_comentario: false,
-  },
-  {
     id_estado_origen: 2,
     id_estado_destino: 3,
     roles_permitidos: ['SUPERVISOR'],

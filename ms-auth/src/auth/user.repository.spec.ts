@@ -11,6 +11,8 @@ describe('UserRepository', () => {
       user: {
         findUnique: vi.fn(),
         update: vi.fn(),
+        findMany: vi.fn(),
+        count: vi.fn(),
       },
     } as unknown as PrismaService;
 
@@ -100,6 +102,47 @@ describe('findById', () => {
         include: { role: true },
       });
       expect(result).toEqual(mockUpdatedUser);
+    });
+  });
+
+  describe('findMany', () => {
+    it('filtra estrictamente por rol normalizado (insensible a mayúsculas y tildes)', async () => {
+      const findManySpy = vi.spyOn(prismaService.user, 'findMany').mockResolvedValue([] as any);
+      const countSpy = vi.spyOn(prismaService.user, 'count').mockResolvedValue(0);
+
+      await userRepository.findMany(1, 15, 'Técnico');
+
+      const expectedWhere = {
+        fechaEliminacion: null,
+        role: {
+          is: {
+            nombreRol: {
+              equals: 'TECNICO',
+              mode: 'insensitive',
+            },
+          },
+        },
+      };
+      expect(findManySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expectedWhere,
+          include: { role: true },
+        }),
+      );
+      expect(countSpy).toHaveBeenCalledWith({ where: expectedWhere });
+    });
+
+    it('filtra usuarios inactivos cuando estado=inactivo', async () => {
+      const findManySpy = vi.spyOn(prismaService.user, 'findMany').mockResolvedValue([] as any);
+      const countSpy = vi.spyOn(prismaService.user, 'count').mockResolvedValue(0);
+
+      await userRepository.findMany(1, 15, undefined, 'inactivo');
+
+      const expectedWhere = { fechaEliminacion: { not: null } };
+      expect(findManySpy).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expectedWhere }),
+      );
+      expect(countSpy).toHaveBeenCalledWith({ where: expectedWhere });
     });
   });
 });
