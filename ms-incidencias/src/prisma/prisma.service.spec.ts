@@ -63,7 +63,10 @@ describe('PrismaService migración controlada y semántica de 8 estados + coment
 
     const queryRawSpy = jest
       .spyOn(service as any, '$queryRawUnsafe')
-      .mockResolvedValue([]);
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { is_nullable: 'NO', column_default: "'media'::\"PrioridadIncidencia\"" },
+      ]);
     const executeRawSpy = jest
       .spyOn(service as any, '$executeRawUnsafe')
       .mockResolvedValue(0);
@@ -73,9 +76,12 @@ describe('PrismaService migración controlada y semántica de 8 estados + coment
 
     await service.asegurarEsquemaYCatalogoOchoEstados();
 
-    expect(queryRawSpy).toHaveBeenCalledTimes(1);
+    expect(queryRawSpy).toHaveBeenCalledTimes(2);
     expect(executeRawSpy).toHaveBeenCalledWith(
       'ALTER TABLE "HISTORIAL_ESTADOS" ADD COLUMN IF NOT EXISTS "comentario" TEXT',
+    );
+    expect(executeRawSpy).toHaveBeenCalledWith(
+      'ALTER TABLE "INCIDENCIAS" ALTER COLUMN "prioridad" DROP NOT NULL, ALTER COLUMN "prioridad" DROP DEFAULT',
     );
     expect(txSpy).toHaveBeenCalledTimes(1);
 
@@ -117,7 +123,8 @@ describe('PrismaService migración controlada y semántica de 8 estados + coment
 
     jest
       .spyOn(service as any, '$queryRawUnsafe')
-      .mockResolvedValue([{ exists: 1 }]);
+      .mockResolvedValueOnce([{ exists: 1 }])
+      .mockResolvedValueOnce([{ is_nullable: 'YES', column_default: null }]);
     const executeRawSpy = jest
       .spyOn(service as any, '$executeRawUnsafe')
       .mockResolvedValue(0);

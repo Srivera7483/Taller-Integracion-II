@@ -50,10 +50,12 @@ export class PrismaService
    * donde el contenedor inicia con `node dist/main.js` sin ejecutar manualmente
    * `prisma migrate deploy` / `prisma db seed`):
    * 1. Que exista la columna `comentario` en `"HISTORIAL_ESTADOS"` (evita P2022).
-   * 2. Que `"ESTADOS_INCIDENCIA"` tenga los 8 estados oficiales y que cualquier
+   * 2. Que `"INCIDENCIAS"."prioridad"` sea nullable y sin valor por defecto
+   *    (permite incidencias "Sin clasificar" sin error NOT NULL en PostgreSQL).
+   * 3. Que `"ESTADOS_INCIDENCIA"` tenga los 8 estados oficiales y que cualquier
    *    historial previo se remapeé semánticamente en un solo UPDATE atómico sin
    *    colisiones ni pérdida de significado (preservando 'Rechazada' en comentario).
-   * 3. Que la secuencia de `"ESTADOS_INCIDENCIA"` y `"TIPOS_EVIDENCIA"` queden sincronizadas.
+   * 4. Que la secuencia de `"ESTADOS_INCIDENCIA"` y `"TIPOS_EVIDENCIA"` queden sincronizadas.
    */
   async asegurarEsquemaYCatalogoOchoEstados(): Promise<void> {
     if (process.env.NODE_ENV === 'test') {
@@ -78,6 +80,32 @@ export class PrismaService
         );
         this.logger.log(
           '[Bootstrap DB] Columna "comentario" agregada a "HISTORIAL_ESTADOS".',
+        );
+      }
+
+      const columnasPrioridad = await this.$queryRawUnsafe<
+        Array<{ is_nullable: string; column_default: string | null }>
+      >(
+        `SELECT is_nullable, column_default
+         FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND table_name = 'INCIDENCIAS'
+           AND column_name = 'prioridad'
+         LIMIT 1`,
+      );
+
+      const colPrioridad = Array.isArray(columnasPrioridad)
+        ? columnasPrioridad[0]
+        : undefined;
+      if (
+        colPrioridad &&
+        (colPrioridad.is_nullable !== 'YES' || colPrioridad.column_default !== null)
+      ) {
+        await this.$executeRawUnsafe(
+          'ALTER TABLE "INCIDENCIAS" ALTER COLUMN "prioridad" DROP NOT NULL, ALTER COLUMN "prioridad" DROP DEFAULT',
+        );
+        this.logger.log(
+          '[Bootstrap DB] Columna "prioridad" en "INCIDENCIAS" actualizada a nullable sin valor por defecto.',
         );
       }
 
