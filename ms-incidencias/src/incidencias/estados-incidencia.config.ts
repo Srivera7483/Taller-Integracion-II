@@ -270,3 +270,101 @@ export const esEstadoSuspendidoPrioridadDinamica = (
     nombreNormalizado,
   );
 };
+
+export interface RemapeoEstadoHistorico {
+  id_origen: number;
+  id_destino: number;
+  nombre_origen: string;
+  comentario_respaldo: string | null;
+}
+
+const DESTINO_SEMANTICO_POR_NOMBRE: Readonly<
+  Record<string, { id_destino: number; comentario_respaldo: string | null }>
+> = {
+  reportada: {
+    id_destino: ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION,
+    comentario_respaldo: null,
+  },
+  pendiente: {
+    id_destino: ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION,
+    comentario_respaldo: null,
+  },
+  'pendiente de revision': {
+    id_destino: ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION,
+    comentario_respaldo: null,
+  },
+  clasificada: {
+    id_destino: ESTADOS_INCIDENCIA_ID.CLASIFICADA,
+    comentario_respaldo: null,
+  },
+  asignada: {
+    id_destino: ESTADOS_INCIDENCIA_ID.ASIGNADA,
+    comentario_respaldo: null,
+  },
+  'en diagnostico': {
+    id_destino: ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO,
+    comentario_respaldo: null,
+  },
+  'en proceso': {
+    id_destino: ESTADOS_INCIDENCIA_ID.EN_REPARACION,
+    comentario_respaldo: null,
+  },
+  'en reparacion': {
+    id_destino: ESTADOS_INCIDENCIA_ID.EN_REPARACION,
+    comentario_respaldo: null,
+  },
+  resuelta: {
+    id_destino: ESTADOS_INCIDENCIA_ID.RESUELTA,
+    comentario_respaldo: null,
+  },
+  completada: {
+    id_destino: ESTADOS_INCIDENCIA_ID.RESUELTA,
+    comentario_respaldo: null,
+  },
+  finalizada: {
+    id_destino: ESTADOS_INCIDENCIA_ID.RESUELTA,
+    comentario_respaldo: null,
+  },
+  verificada: {
+    id_destino: ESTADOS_INCIDENCIA_ID.VERIFICADA,
+    comentario_respaldo: null,
+  },
+  cerrada: {
+    id_destino: ESTADOS_INCIDENCIA_ID.CERRADA,
+    comentario_respaldo: null,
+  },
+  rechazada: {
+    id_destino: ESTADOS_INCIDENCIA_ID.CERRADA,
+    comentario_respaldo: 'Migrado desde estado histórico: Rechazada',
+  },
+  cancelada: {
+    id_destino: ESTADOS_INCIDENCIA_ID.CERRADA,
+    comentario_respaldo: 'Migrado desde estado histórico: Cancelada',
+  },
+};
+
+/**
+ * Calcula un plan de remapeo semántico exacto (por nombre real del estado previo)
+ * para migrar registros de HISTORIAL_ESTADOS sin colisiones ni pérdida de significado.
+ */
+export const resolverPlanMigracionEstadosHistoricos = (
+  estadosPrevios: ReadonlyArray<{ id_estado: number; nombre_estado: string }>,
+): RemapeoEstadoHistorico[] => {
+  const remapeos: RemapeoEstadoHistorico[] = [];
+
+  for (const registro of estadosPrevios) {
+    const nombreNorm = normalizarNombreEstado(registro.nombre_estado);
+    const destino = DESTINO_SEMANTICO_POR_NOMBRE[nombreNorm];
+    if (!destino) continue;
+    if (registro.id_estado !== destino.id_destino) {
+      remapeos.push({
+        id_origen: registro.id_estado,
+        id_destino: destino.id_destino,
+        nombre_origen: registro.nombre_estado,
+        comentario_respaldo: destino.comentario_respaldo,
+      });
+    }
+  }
+
+  return remapeos;
+};

@@ -37,6 +37,7 @@ export class MantenimientosCron {
         sub: process.env.CRON_SYSTEM_USER_ID || DEFAULT_SYSTEM_REPORTER_ID,
         email: 'cron-mantenimientos@uct.cl',
         rol: 'SUPERVISOR',
+        tokenUse: 'access',
         permissions: ['incidencias:crear', 'incidencias:ver'],
       },
       { expiresIn: '5m' },

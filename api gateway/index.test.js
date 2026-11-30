@@ -134,10 +134,12 @@ test('redirige activos e incidencias a sus microservicios', async (t) => {
     assert.deepEqual(incidenciasEstadisticasResponse.json(), { service: 'incidencias', path: '/api/v1/incidencias/estadisticas/tiempo-resolucion' });
 });
 
-test('redirige POST de notificaciones al endpoint interno /notificar', async (t) => {
+test('redirige POST de notificaciones al endpoint interno /notificar solo con JWT válido y rechaza con 401 sin autenticación', async (t) => {
     const notificaciones = await startNotificationsTarget();
+    const secretPrueba = 'test-notif-jwt-secret';
     const app = buildGateway({
         notificacionesUrl: notificaciones.url,
+        jwtSecret: secretPrueba,
         logger: false,
     });
     t.after(async () => {
@@ -146,9 +148,37 @@ test('redirige POST de notificaciones al endpoint interno /notificar', async (t)
     });
 
     const payload = { destinatario: 'usuario-1', mensaje: 'Prueba' };
+
+    const sinToken = await app.inject({
+        method: 'POST',
+        url: '/api/v1/notificaciones',
+        payload,
+    });
+    assert.equal(sinToken.statusCode, 401);
+
+    const jwtLib = require('jsonwebtoken');
+    const refreshToken = jwtLib.sign(
+        { sub: 'usr-1', rol: 'SUPERVISOR', tokenUse: 'refresh' },
+        secretPrueba,
+        { expiresIn: '15m' },
+    );
+    const conRefresh = await app.inject({
+        method: 'POST',
+        url: '/api/v1/notificaciones',
+        headers: { authorization: `Bearer ${refreshToken}` },
+        payload,
+    });
+    assert.equal(conRefresh.statusCode, 401);
+
+    const accessToken = jwtLib.sign(
+        { sub: 'usr-1', rol: 'SUPERVISOR', tokenUse: 'access' },
+        secretPrueba,
+        { expiresIn: '15m' },
+    );
     const response = await app.inject({
         method: 'POST',
         url: '/api/v1/notificaciones',
+        headers: { authorization: `Bearer ${accessToken}` },
         payload,
     });
 
@@ -2051,4 +2081,84 @@ test('WebSocket PBAC + Puente: reauth revoca salas y actualiza join_room, y leav
     );
     assert.deepEqual(joinTrasDegradar.rooms, []);
     assert.deepEqual(joinTrasDegradar.denied, ['coordinadores']);
+});
+
+test('CORS HTTP estricto: permite orígenes en whitelist, bloquea orígenes no autorizados y prohíbe wildcard en producción', async (t) => {
+    const app = buildGateway({
+        ...unavailableServices,
+        corsOrigins: ['https://inframanager.inf.uct.cl/', 'capacitor://localhost'],
+    });
+    t.after(async () => {
+        await app.close();
+    });
+
+    // 1. Origen autorizado (con normalización de barra final) recibe ACAO + ACAC
+    const resPermitido = await app.inject({
+        method: 'GET',
+        url: '/health',
+        headers: { origin: 'https://inframanager.inf.uct.cl' },
+    });
+    assert.equal(resPermitido.statusCode, 200);
+    assert.equal(resPermitido.headers['access-control-allow-origin'], 'https://inframanager.inf.uct.cl');
+    assert.equal(resPermitido.headers['access-control-allow-credentials'], 'true');
+
+    // 2. Origen móvil Capacitor autorizado en preflight OPTIONS
+    const resCapOptions = await app.inject({
+        method: 'OPTIONS',
+        url: '/api/v1/activos',
+        headers: {
+            origin: 'capacitor://localhost',
+            'access-control-request-method': 'GET',
+        },
+    });
+    assert.equal(resCapOptions.headers['access-control-allow-origin'], 'capacitor://localhost');
+    assert.equal(resCapOptions.headers['access-control-allow-credentials'], 'true');
+
+    // 3. Origen malicioso NO recibe Access-Control-Allow-Origin ni credentials en GET ni OPTIONS
+    const resMaliciosoGet = await app.inject({
+        method: 'GET',
+        url: '/health',
+        headers: { origin: 'https://atacante.evil.com' },
+    });
+    assert.equal(resMaliciosoGet.headers['access-control-allow-origin'], undefined);
+    assert.equal(resMaliciosoGet.headers['access-control-allow-credentials'], undefined);
+
+    const resMaliciosoOpt = await app.inject({
+        method: 'OPTIONS',
+        url: '/api/v1/activos',
+        headers: {
+            origin: 'https://atacante.evil.com',
+            'access-control-request-method': 'GET',
+        },
+    });
+    assert.equal(resMaliciosoOpt.headers['access-control-allow-origin'], undefined);
+    assert.equal(resMaliciosoOpt.headers['access-control-allow-credentials'], undefined);
+
+    // 4. Peticiones sin Origin (app móvil nativa / curl / healthcheck) funcionan sin problema
+    const resSinOrigin = await app.inject({
+        method: 'GET',
+        url: '/health',
+    });
+    assert.equal(resSinOrigin.statusCode, 200);
+
+    // 5. En NODE_ENV=production el wildcard '*' no se refleja con credentials: true
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    const appProdWildcard = buildGateway({
+        ...unavailableServices,
+        jwtSecret: 'prod-secret-cors-test',
+        corsOrigins: ['*'],
+    });
+    t.after(async () => {
+        process.env.NODE_ENV = prevNodeEnv;
+        await appProdWildcard.close();
+    });
+
+    const resProdWildcard = await appProdWildcard.inject({
+        method: 'GET',
+        url: '/health',
+        headers: { origin: 'https://atacante.evil.com' },
+    });
+    assert.equal(resProdWildcard.headers['access-control-allow-origin'], undefined);
+    assert.equal(resProdWildcard.headers['access-control-allow-credentials'], undefined);
 });

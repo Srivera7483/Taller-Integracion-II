@@ -79,4 +79,19 @@ describe('PermissionsGuard de activos', () => {
     );
     expect(guard.canActivate(contextFor())).toBe(true);
   });
+
+  it('rechaza con 401 refresh tokens o tokenUse distinto de access', () => {
+    reflector.getAllAndOverride.mockImplementation((key: unknown) =>
+      key === PERMISSIONS_KEY ? undefined : false,
+    );
+
+    jwtService.verify.mockReturnValue({ sub: 'user-1', tokenUse: 'refresh', permissions: [] });
+    expect(() => guard.canActivate(contextFor('Bearer refresh_token'))).toThrow(UnauthorizedException);
+
+    jwtService.verify.mockReturnValue({ sub: 'user-1', tokenUse: 'other', permissions: [] });
+    expect(() => guard.canActivate(contextFor('Bearer other_token'))).toThrow(UnauthorizedException);
+
+    jwtService.verify.mockReturnValue({ sub: 'user-1', tokenUse: 'access', permissions: [] });
+    expect(guard.canActivate(contextFor('Bearer access_token'))).toBe(true);
+  });
 });

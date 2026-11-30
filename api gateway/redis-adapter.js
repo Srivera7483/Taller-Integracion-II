@@ -18,11 +18,24 @@ async function attachRedisAdapter(io, options = {}) {
     options.redisUrl ||
     process.env.REDIS_URL ||
     `redis://${process.env.REDIS_HOST || '127.0.0.1'}:${process.env.REDIS_PORT || 6379}`;
+  const redisPassword = options.password ?? process.env.REDIS_PASSWORD ?? undefined;
+
+  const sanitizeRedisUrlForLog = (rawUrl) => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.password) parsed.password = '***';
+      return parsed.toString();
+    } catch {
+      return String(rawUrl).replace(/:\/\/[^@]+@/, '://***@');
+    }
+  };
+  const safeRedisUrl = sanitizeRedisUrlForLog(redisUrl);
 
   const connectTimeout = Number(options.connectTimeoutMs ?? 2000);
 
   const pubClient = createClient({
     url: redisUrl,
+    ...(redisPassword ? { password: redisPassword } : {}),
     socket: {
       connectTimeout,
       reconnectStrategy: (retries) => {
@@ -51,7 +64,7 @@ async function attachRedisAdapter(io, options = {}) {
 
   pubClient.on('ready', () => {
     if (!state.connected) {
-      logger.info(`[Socket.io - Redis] Conexión activa con Redis (${redisUrl}). Modo distribuido operativo.`);
+      logger.info(`[Socket.io - Redis] Conexión activa con Redis (${safeRedisUrl}). Modo distribuido operativo.`);
       state.connected = true;
       state.mode = 'redis';
     }
@@ -62,7 +75,7 @@ async function attachRedisAdapter(io, options = {}) {
     io.adapter(createAdapter(pubClient, subClient));
     state.connected = true;
     state.mode = 'redis';
-    logger.info(`[Socket.io - Redis] Adaptador Pub/Sub acoplado correctamente en ${redisUrl}`);
+    logger.info(`[Socket.io - Redis] Adaptador Pub/Sub acoplado correctamente en ${safeRedisUrl}`);
   } catch (err) {
     logger.warn(
       `[Socket.io - Redis] Redis no disponible al iniciar (${err.message}). Continuando con fallback local en memoria.`

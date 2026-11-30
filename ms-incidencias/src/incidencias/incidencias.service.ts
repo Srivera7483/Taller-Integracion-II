@@ -1546,13 +1546,23 @@ export class IncidenciasService {
     }
 
     try {
-      await firstValueFrom(
-        this.httpService.post(this.notificacionesUrl, {
-          email,
-          asunto,
-          cuerpoMensaje,
-        }),
-      );
+      const internalApiKey = (process.env.INTERNAL_API_KEY || '').trim();
+      const postObservable = internalApiKey
+        ? this.httpService.post(
+            this.notificacionesUrl,
+            {
+              email,
+              asunto,
+              cuerpoMensaje,
+            },
+            { headers: { 'x-internal-api-key': internalApiKey } },
+          )
+        : this.httpService.post(this.notificacionesUrl, {
+            email,
+            asunto,
+            cuerpoMensaje,
+          });
+      await firstValueFrom(postObservable);
     } catch (error) {
       const detalle = error instanceof Error ? error.message : String(error);
       this.logger.error(`Error al notificar al usuario ${email}: ${detalle}`);

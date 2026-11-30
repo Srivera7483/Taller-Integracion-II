@@ -523,8 +523,34 @@ const buildGateway = (options = {}) => {
             },
         });
 
+    const isOriginAllowed = (origin) => {
+        // Solicitudes sin cabecera Origin (apps móviles nativas, curl, healthchecks, llamadas internas)
+        if (!origin) {
+            return true;
+        }
+        const normalizedOrigin = String(origin).trim().replace(/\/+$/, '');
+        if (!normalizedOrigin) {
+            return false;
+        }
+        const currentAllowed = getAllowedOrigins(options.corsOrigins);
+        return currentAllowed.some((allowed) => {
+            const normalizedAllowed = String(allowed || '').trim().replace(/\/+$/, '');
+            if (!normalizedAllowed) {
+                return false;
+            }
+            if (normalizedAllowed === '*') {
+                // Con credentials: true no se permite wildcard reflejado en producción
+                return process.env.NODE_ENV !== 'production';
+            }
+            return normalizedAllowed === normalizedOrigin;
+        });
+    };
+
     fastify.register(fastifyCors, {
-        origin: true,
+        origin: (origin, callback) => {
+            callback(null, isOriginAllowed(origin));
+        },
+        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
         credentials: true,
         maxAge: 600,
         exposedHeaders: [
@@ -636,17 +662,51 @@ const buildGateway = (options = {}) => {
         rewritePrefix: '/auth/usuarios',
     });
 
+    const verifyProtectedProxyJwt = async (request, reply) => {
+        const authHeader = request.headers?.authorization;
+        const match = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(\S+)$/i) : null;
+        const sendUnauthorized = (mensaje) =>
+            reply.code(401).send({
+                statusCode: 401,
+                error: 'Unauthorized',
+                codigo: 'NO_AUTENTICADO',
+                mensaje,
+                message: mensaje,
+                timestamp: new Date().toISOString(),
+                path: String(request.url || '/').split('?')[0],
+            });
+
+        if (!match) {
+            return sendUnauthorized('Token de acceso requerido');
+        }
+        if (!gatewayJwtSecret) {
+            return sendUnauthorized('Verificación JWT no disponible en el servidor');
+        }
+
+        try {
+            const payload = verifyJWT(match[1], gatewayJwtSecret);
+            if (payload?.tokenUse && payload.tokenUse !== 'access') {
+                return sendUnauthorized('No se permite utilizar un refresh token como token de acceso');
+            }
+            request.user = payload;
+        } catch {
+            return sendUnauthorized('Token inválido o expirado');
+        }
+    };
+
     registerServiceProxy({
         upstream: options.notificacionesUrl || process.env.MS_NOTIFICACIONES_URL || 'http://127.0.0.1:3004',
         prefix: '/api/v1/notificaciones',
         rewritePrefix: '/notificar',
+        preHandler: verifyProtectedProxyJwt,
     });
 
     // TAL-2: Configuración de Socket.io sobre el servidor HTTP nativo de Fastify
-    const allowedOrigins = getAllowedOrigins(options.corsOrigins);
     const io = new IoServer(fastify.server, {
         cors: {
-            origin: allowedOrigins,
+            origin: (origin, callback) => {
+                callback(null, isOriginAllowed(origin));
+            },
             methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
             credentials: true,
         },
@@ -662,8 +722,7 @@ const buildGateway = (options = {}) => {
     // 1. Middleware CORS del lado de Socket.io sincronizado con HTTP (rechazo perimetral inmediato)
     io.use((socket, next) => {
         const origin = socket.handshake.headers.origin;
-        const currentAllowed = getAllowedOrigins(options.corsOrigins);
-        if (!origin || currentAllowed.includes('*') || currentAllowed.includes(origin)) {
+        if (isOriginAllowed(origin)) {
             socket.data.origin = origin;
             return next();
         }

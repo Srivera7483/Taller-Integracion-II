@@ -8,6 +8,7 @@ import { PrismaClient } from '@prisma/client';
 import {
   CATALOGO_ESTADOS_INCIDENCIA,
   normalizarNombreEstado,
+  resolverPlanMigracionEstadosHistoricos,
 } from '../incidencias/estados-incidencia.config';
 
 const ADVISORY_LOCK_8_ESTADOS = 8042026;
@@ -47,11 +48,12 @@ export class PrismaService
   /**
    * Garantiza de forma idempotente en el arranque (p. ej. despliegues en Kubero
    * donde el contenedor inicia con `node dist/main.js` sin ejecutar manualmente
-   * `prisma db push` / `prisma db seed`):
+   * `prisma migrate deploy` / `prisma db seed`):
    * 1. Que exista la columna `comentario` en `"HISTORIAL_ESTADOS"` (evita P2022).
    * 2. Que `"ESTADOS_INCIDENCIA"` tenga los 8 estados oficiales y que cualquier
-   *    historial previo del modelo de 4 estados se remapeé una sola vez bajo lock.
-   * 3. Que existan los tipos base en `"TIPOS_EVIDENCIA"`.
+   *    historial previo se remapeé semánticamente en un solo UPDATE atómico sin
+   *    colisiones ni pérdida de significado (preservando 'Rechazada' en comentario).
+   * 3. Que la secuencia de `"ESTADOS_INCIDENCIA"` y `"TIPOS_EVIDENCIA"` queden sincronizadas.
    */
   async asegurarEsquemaYCatalogoOchoEstados(): Promise<void> {
     if (process.env.NODE_ENV === 'test') {
@@ -94,13 +96,10 @@ export class PrismaService
           ]),
         );
 
-        const requiereMigracionDesdeCuatroEstados =
-          nombrePorIdPrevio.get(2) === 'asignada' ||
-          nombrePorIdPrevio.get(3) === 'resuelta' ||
-          nombrePorIdPrevio.get(5) === 'rechazada';
+        const planRemapeo = resolverPlanMigracionEstadosHistoricos(estadosPrevios);
 
         const catalogoYaAlineado =
-          !requiereMigracionDesdeCuatroEstados &&
+          planRemapeo.length === 0 &&
           CATALOGO_ESTADOS_INCIDENCIA.every(
             (estado) =>
               nombrePorIdPrevio.get(estado.id_estado) ===
@@ -119,23 +118,35 @@ export class PrismaService
             });
           }
 
-          if (requiereMigracionDesdeCuatroEstados) {
-            await tx.historialEstados.updateMany({
-              where: { id_estado: 5 },
-              data: { id_estado: 8 },
-            });
-            await tx.historialEstados.updateMany({
-              where: { id_estado: 4 },
-              data: { id_estado: 8 },
-            });
-            await tx.historialEstados.updateMany({
-              where: { id_estado: 3 },
-              data: { id_estado: 6 },
-            });
-            await tx.historialEstados.updateMany({
-              where: { id_estado: 2 },
-              data: { id_estado: 3 },
-            });
+          if (planRemapeo.length > 0) {
+            const caseEstadoSql = planRemapeo
+              .map(
+                (item) =>
+                  `WHEN ${Math.trunc(item.id_origen)} THEN ${Math.trunc(item.id_destino)}`,
+              )
+              .join(' ');
+            const idsOrigenSql = planRemapeo
+              .map((item) => Math.trunc(item.id_origen))
+              .join(', ');
+
+            const itemsConComentario = planRemapeo.filter((item) =>
+              Boolean(item.comentario_respaldo),
+            );
+            const setComentarioSql =
+              itemsConComentario.length > 0
+                ? `, "comentario" = COALESCE("comentario", CASE "id_estado" ${itemsConComentario
+                    .map(
+                      (item) =>
+                        `WHEN ${Math.trunc(item.id_origen)} THEN '${String(
+                          item.comentario_respaldo,
+                        ).replace(/'/g, "''")}'`,
+                    )
+                    .join(' ')} ELSE NULL END)`
+                : '';
+
+            await tx.$executeRawUnsafe(
+              `UPDATE "HISTORIAL_ESTADOS" SET "id_estado" = CASE "id_estado" ${caseEstadoSql} ELSE "id_estado" END${setComentarioSql} WHERE "id_estado" IN (${idsOrigenSql})`,
+            );
           }
 
           for (const estado of CATALOGO_ESTADOS_INCIDENCIA) {
@@ -149,9 +160,15 @@ export class PrismaService
             });
           }
 
+          await tx.$executeRawUnsafe(
+            `DO $$ BEGIN PERFORM setval(pg_get_serial_sequence('"ESTADOS_INCIDENCIA"', 'id_estado'), GREATEST((SELECT COALESCE(MAX("id_estado"), 1) FROM "ESTADOS_INCIDENCIA"), 8), true); END $$;`,
+          );
+
           this.logger.log(
-            requiereMigracionDesdeCuatroEstados
-              ? '[Bootstrap DB] Migración automática 4 -> 8 estados aplicada en ESTADOS_INCIDENCIA y HISTORIAL_ESTADOS.'
+            planRemapeo.length > 0
+              ? `[Bootstrap DB] Migración semántica atómica aplicada (${planRemapeo
+                  .map((r) => `${r.id_origen}:${r.nombre_origen}->${r.id_destino}`)
+                  .join(', ')}) y catálogo de 8 estados sincronizado.`
               : '[Bootstrap DB] Catálogo oficial de 8 estados sincronizado en ESTADOS_INCIDENCIA.',
           );
         }
