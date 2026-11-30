@@ -21,7 +21,7 @@ import { isKillSwitchError } from '../services/killSwitchService';
 import { useDraftState } from '../hooks/useDraftState';
 import { formatearFechaChile, formatearHoraChile } from '../utils/fechaChile';
 
-const ESTADOS_CERRADOS = ['resuelta', 'completada', 'cerrada', 'rechazada', 'cancelada'];
+const ESTADOS_CERRADOS = ['resuelta', 'verificada', 'completada', 'cerrada', 'rechazada', 'cancelada'];
 
 const AsignarTecnico = () => {
   const [searchParams] = useSearchParams();
@@ -369,7 +369,7 @@ const AsignarTecnico = () => {
                     <span className="font-bold text-gray-900 text-sm">
                       {incidenciaSeleccionada.titulo}
                     </span>
-                    <StatusBadge status={incidenciaSeleccionada.estado?.nombre_estado || incidenciaSeleccionada.estado || 'Reportada'} />
+                    <StatusBadge status={incidenciaSeleccionada.estado?.nombre_estado || incidenciaSeleccionada.estado || 'Pendiente de revisión'} />
                   </div>
 
                   {esReasignacion && (

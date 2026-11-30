@@ -213,6 +213,8 @@ export const debeRecibirNotificacion = (payload = {}, eventName = 'evento', usua
       (payload?.tipo_evento === 'CAMBIO_ESTADO' || eventName === 'incidencia_actualizada') &&
       (!payload?.nuevo_estado ||
         payload?.nuevo_estado === 'Reportada' ||
+        payload?.nuevo_estado === 'Pendiente de revisión' ||
+        payload?.nuevo_estado === 'Clasificada' ||
         payload?.nuevo_estado === payload?.estado_anterior)
     );
 
@@ -366,6 +368,8 @@ export const generarClaveDeduplicacion = (payload = {}, eventName = 'evento') =>
       (payload?.tipo_evento === 'CAMBIO_ESTADO' || eventName === 'incidencia_actualizada') &&
       (!payload?.nuevo_estado ||
         payload?.nuevo_estado === 'Reportada' ||
+        payload?.nuevo_estado === 'Pendiente de revisión' ||
+        payload?.nuevo_estado === 'Clasificada' ||
         payload?.nuevo_estado === payload?.estado_anterior)
     );
 
@@ -499,6 +503,8 @@ export const normalizarEventoNotificacion = (payload, eventName = 'evento', usua
       (payload?.tipo_evento === 'CAMBIO_ESTADO' || eventName === 'incidencia_actualizada') &&
       (!payload?.nuevo_estado ||
         payload?.nuevo_estado === 'Reportada' ||
+        payload?.nuevo_estado === 'Pendiente de revisión' ||
+        payload?.nuevo_estado === 'Clasificada' ||
         payload?.nuevo_estado === payload?.estado_anterior)
     );
 

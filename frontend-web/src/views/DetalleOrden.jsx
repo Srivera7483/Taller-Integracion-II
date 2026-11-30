@@ -175,6 +175,8 @@ const DetalleOrden = () => {
   const estaCompletada =
     orden.estado?.toLowerCase() === 'completada' ||
     orden.estado?.toLowerCase() === 'resuelta' ||
+    orden.estado?.toLowerCase() === 'verificada' ||
+    orden.estado?.toLowerCase() === 'cerrada' ||
     orden.estado?.toLowerCase() === 'rechazada';
 
   return (
@@ -262,7 +264,7 @@ const DetalleOrden = () => {
               </div>
             </div>
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-              {orden.estado === 'Rechazada' ? 'Rechazada' : 'Resuelta'}
+              {orden.estado || 'Resuelta'}
             </span>
           </div>
 
@@ -313,7 +315,7 @@ const DetalleOrden = () => {
                 Cierre de Tarea y Rendición de Cuentas
               </h2>
               <p className="text-xs text-gray-600 mt-0.5">
-                Al concluir los trabajos en terreno, confirma la resolución, horas y materiales para cambiar el estado a <strong>Completada</strong>.
+                Al concluir los trabajos en terreno, confirma la resolución y materiales para cambiar el estado a <strong>Resuelta</strong>.
               </p>
             </div>
           </div>

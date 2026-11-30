@@ -24,6 +24,13 @@ import {
 } from '../utils/realtimeIncidencias';
 import api from '../services/api';
 import { getUsuarioActual, hasPermission } from '../services/authService';
+import {
+  ESTADOS_INCIDENCIA_ID,
+  esEstadoEnProceso,
+  esEstadoPendiente,
+  obtenerIdEstadoIncidencia,
+  obtenerNombreEstadoCanonico,
+} from '../constants/estadosIncidencia.js';
 import { formatearFechaChile } from '../utils/fechaChile';
 
 const obtenerClaveIncidencia = (incidencia) =>
@@ -181,58 +188,66 @@ const Dashboard = () => {
 
   const resumenMetricas = useMemo(() => {
     let localResueltas = 0;
+    let localCerradas = 0;
     let localPendientes = 0;
+    let localEnProceso = 0;
     let localCriticas = 0;
 
     incidencias.forEach((item) => {
-      const estadoNombre = (
-        typeof item.estado === 'object' && item.estado !== null
-          ? item.estado.nombre_estado || item.estado.nombre
-          : item.estado || ''
-      ).toLowerCase();
-
+      const idEstado = obtenerIdEstadoIncidencia(item.estado);
       const prioridadNombre = (item.prioridad_relativa || item.prioridad || '')
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '');
 
-      const esFinalizada =
-        estadoNombre === 'resuelta' ||
-        estadoNombre === 'completada' ||
-        estadoNombre === 'cerrada';
-
-      if (esFinalizada) {
-        if (estadoNombre === 'resuelta' || estadoNombre === 'completada') {
-          localResueltas++;
-        }
-      } else if (estadoNombre !== 'rechazada' && estadoNombre !== 'rechazado') {
-        if (
-          estadoNombre === 'pendiente' ||
-          estadoNombre === 'reportada' ||
-          estadoNombre === 'asignada' ||
-          estadoNombre === 'en progreso'
-        ) {
-          localPendientes++;
+      if (idEstado === ESTADOS_INCIDENCIA_ID.CERRADA) {
+        localCerradas += 1;
+      } else if (
+        idEstado === ESTADOS_INCIDENCIA_ID.RESUELTA ||
+        idEstado === ESTADOS_INCIDENCIA_ID.VERIFICADA
+      ) {
+        localResueltas += 1;
+      } else {
+        if (esEstadoEnProceso(idEstado)) {
+          localEnProceso += 1;
+        } else if (esEstadoPendiente(idEstado)) {
+          localPendientes += 1;
         }
         if (prioridadNombre === 'critica' || prioridadNombre === 'alta') {
-          localCriticas++;
+          localCriticas += 1;
         }
       }
     });
 
+    const localActivas = localPendientes + localEnProceso;
+
     if (resumenGlobal && typeof resumenGlobal.total === 'number') {
+      const pendientesActivas =
+        typeof resumenGlobal.activas === 'number'
+          ? resumenGlobal.activas
+          : typeof resumenGlobal.pendientes === 'number' &&
+              typeof resumenGlobal.en_proceso === 'number'
+            ? resumenGlobal.pendientes + resumenGlobal.en_proceso
+            : resumenGlobal.pendientes ?? localActivas;
+
       return {
         total: Math.max(resumenGlobal.total, incidencias.length),
-        pendientes: resumenGlobal.pendientes ?? localPendientes,
+        pendientes: pendientesActivas,
+        pendientesRevision: resumenGlobal.pendientes ?? localPendientes,
+        enProceso: resumenGlobal.en_proceso ?? localEnProceso,
         criticas: resumenGlobal.criticas ?? localCriticas,
         resueltas: resumenGlobal.resueltas ?? localResueltas,
+        cerradas: resumenGlobal.cerradas ?? localCerradas,
       };
     }
 
     return {
       total: incidencias.length,
       resueltas: localResueltas,
-      pendientes: localPendientes,
+      cerradas: localCerradas,
+      pendientes: localActivas,
+      pendientesRevision: localPendientes,
+      enProceso: localEnProceso,
       criticas: localCriticas,
     };
   }, [incidencias, resumenGlobal]);
@@ -277,8 +292,9 @@ const Dashboard = () => {
             color="blue"
           />
           <MetricCard
-            title="Pendientes / En Atención"
+            title="Pendientes / En Proceso"
             value={resumenMetricas.pendientes.toString()}
+            subtitle={`${resumenMetricas.pendientesRevision} pendientes · ${resumenMetricas.enProceso} en proceso`}
             icon={FiClock}
             color="orange"
           />
@@ -291,6 +307,7 @@ const Dashboard = () => {
           <MetricCard
             title="Órdenes Resueltas"
             value={resumenMetricas.resueltas.toString()}
+            subtitle={`${resumenMetricas.cerradas} cerradas`}
             icon={FiCheckCircle}
             color="green"
           />
@@ -354,10 +371,7 @@ const Dashboard = () => {
                 incidencias.map((inc, index) => {
                   const isSentinel = index === sentinelIndex;
                   
-                  // Mapeos reales basados en las tablas PostgreSQL de la tarea TAL-112
-                  const estadoTexto = typeof inc.estado === 'object' && inc.estado !== null
-                    ? inc.estado.nombre_estado || inc.estado.nombre
-                    : inc.estado || 'Reportada';
+                  const estadoTexto = obtenerNombreEstadoCanonico(inc.estado);
                   
                   // Leer la ID real (id_incidencia)
                   const idTexto = inc.id_incidencia || inc.id;

@@ -25,6 +25,16 @@ import {
   IncidenciasGateway,
   IncidenciaActualizadaPayload,
 } from '../websockets/incidencias.gateway';
+import {
+  buscarTransicionEstado,
+  enriquecerEstadoApi,
+  esEstadoTerminalIncidencia,
+  ESTADOS_INCIDENCIA_ID,
+  ESTADOS_PROHIBIDOS_EN_PATCH_ESTADO,
+  IDS_ESTADOS_OFICIALES,
+  normalizarNombreEstado,
+  obtenerTransicionesApi,
+} from './estados-incidencia.config';
 
 const incidenciaConEstadoActual = {
   include: {
@@ -235,8 +245,9 @@ export class IncidenciasService {
   }
 
   /**
-   * TAL-201: Obtiene los contadores globales reales de toda la tabla INCIDENCIAS
-   * para el Dashboard operativo (sin truncar por la paginación inicial limit=15).
+   * TAL-201 + 8 estados: Obtiene contadores globales reales de toda la tabla INCIDENCIAS
+   * agrupados según la convención oficial: 1-2 pendientes, 3-5 en proceso, 6-8 resueltas
+   * (separando cerradas para auditoría y tarjetas KPI).
    */
   async obtenerResumenMetricas() {
     const incidencias = await this.prisma.incidencias.findMany({
@@ -244,68 +255,104 @@ export class IncidenciasService {
       orderBy: { fecha_creacion: 'desc' },
     });
 
-    let pendientes = 0;
-    let reportadas = 0;
-    let asignadas = 0;
+    let pendientesRevision = 0;
+    let clasificadas = 0;
+    let enProceso = 0;
     let criticas = 0;
     let resueltas = 0;
+    let verificadas = 0;
     let cerradas = 0;
     let sinAsignar = 0;
 
-    for (const inc of incidencias) {
-      const estadoNombre = (
-        inc.historial_estados?.[0]?.estado?.nombre_estado ?? 'Reportada'
-      )
-        .trim()
-        .toLowerCase();
+    for (const incidencia of incidencias) {
+      const estadoActual = incidencia.historial_estados?.[0]?.estado;
+      const idEstadoActual = estadoActual?.id_estado ?? null;
+      const estadoNombre = normalizarNombreEstado(
+        estadoActual?.nombre_estado ?? 'Pendiente de revisión',
+      );
 
-      const esCerradaOResuelta = [
-        'resuelta',
-        'completada',
-        'cerrada',
-        'rechazada',
-      ].includes(estadoNombre);
+      const esCerrada =
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.CERRADA ||
+        estadoNombre === 'cerrada';
+      const esVerificada =
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.VERIFICADA ||
+        estadoNombre === 'verificada';
+      const esResuelta =
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.RESUELTA ||
+        estadoNombre === 'resuelta' ||
+        estadoNombre === 'completada';
 
-      if (esCerradaOResuelta) {
-        if (estadoNombre === 'resuelta' || estadoNombre === 'completada') {
-          resueltas += 1;
-        } else if (estadoNombre === 'cerrada') {
-          cerradas += 1;
-        }
+      if (esCerrada) {
+        cerradas += 1;
         continue;
       }
 
-      pendientes += 1;
-      if (estadoNombre === 'asignada' || estadoNombre === 'en progreso') {
-        asignadas += 1;
-      } else {
-        reportadas += 1;
+      if (esVerificada) {
+        verificadas += 1;
+        resueltas += 1;
+        continue;
       }
 
-      if (!inc.ordenes_trabajo?.length) {
+      if (esResuelta) {
+        resueltas += 1;
+        continue;
+      }
+
+      const esEnProceso =
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.ASIGNADA ||
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.EN_DIAGNOSTICO ||
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.EN_REPARACION ||
+        ['asignada', 'en diagnostico', 'en reparacion', 'en progreso'].includes(
+          estadoNombre,
+        );
+
+      const esClasificada =
+        idEstadoActual === ESTADOS_INCIDENCIA_ID.CLASIFICADA ||
+        estadoNombre === 'clasificada';
+
+      if (esEnProceso) {
+        enProceso += 1;
+      } else if (esClasificada) {
+        clasificadas += 1;
+      } else {
+        pendientesRevision += 1;
+      }
+
+      if (!incidencia.ordenes_trabajo?.length) {
         sinAsignar += 1;
       }
 
       const calculo =
-        this.prioridadDinamicaService.calcularPrioridadRelativa(inc);
-      const prioStr = (calculo.prioridad_relativa ?? '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '');
+        this.prioridadDinamicaService.calcularPrioridadRelativa(incidencia);
+      const prioridadNormalizada = normalizarNombreEstado(
+        calculo.prioridad_relativa,
+      );
 
-      if (prioStr === 'critica' || prioStr === 'alta') {
+      if (
+        prioridadNormalizada === 'critica' ||
+        prioridadNormalizada === 'alta'
+      ) {
         criticas += 1;
       }
     }
 
+    const pendientesAgrupadas = pendientesRevision + clasificadas;
+    const activasTotales = pendientesAgrupadas + enProceso;
+
     return {
       total: incidencias.length,
-      pendientes,
-      reportadas,
-      asignadas,
+      pendientes: pendientesAgrupadas,
+      en_proceso: enProceso,
+      activas: activasTotales,
+      reportadas: pendientesRevision,
+      pendientes_revision: pendientesRevision,
+      clasificadas,
+      asignadas: enProceso,
       criticas,
       resueltas,
+      verificadas,
       cerradas,
+      resueltas_totales: resueltas + cerradas,
       sin_asignar: sinAsignar,
     };
   }
@@ -390,9 +437,19 @@ export class IncidenciasService {
       body.prioridad ?? PrioridadIncidencia.media;
 
     const creada = await this.prisma.$transaction(async (transaction) => {
-      const estadoInicial = await transaction.estadoIncidencia.findFirst({
-        where: { nombre_estado: 'Reportada' },
+      let estadoInicial = await transaction.estadoIncidencia.findFirst({
+        where: { id_estado: ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION },
       });
+
+      if (!estadoInicial) {
+        estadoInicial = await transaction.estadoIncidencia.findFirst({
+          where: {
+            nombre_estado: {
+              in: ['Pendiente de revisión', 'Pendiente de revision', 'Reportada'],
+            },
+          },
+        });
+      }
 
       if (!estadoInicial) {
         throw new InternalServerErrorException('No está configurado el estado inicial');
@@ -413,6 +470,7 @@ export class IncidenciasService {
           id_incidencia: incidencia.id_incidencia,
           id_estado: estadoInicial.id_estado,
           id_usuario_cambio: usuarioId,
+          comentario: null,
         },
       });
 
@@ -460,7 +518,7 @@ export class IncidenciasService {
           descripcion: creada.descripcion,
           prioridad: prioridadAsignada,
           fecha_creacion: creada.fecha_creacion,
-          estado: creada.estado?.nombre_estado || 'Reportada',
+          estado: creada.estado?.nombre_estado || 'Pendiente de revisión',
         })
         .catch((err) => {
           this.logger.error(`[RABBITMQ] Error no controlado al emitir evento: ${err}`);
@@ -489,6 +547,40 @@ export class IncidenciasService {
     return this.toApiIncidencia(incidencia, { activosPorId, usuariosPorId });
   }
 
+  private async notificarSupervisoresResolucion(
+    tituloIncidencia: string,
+    comentarioResolucion: string | null,
+    authHeader?: string,
+  ): Promise<void> {
+    try {
+      const usuarios = await this.resolverUsuarios(authHeader);
+      const correosSupervisores = Array.from(usuarios.values())
+        .filter((usuario) => {
+          const rolNormalizado = this.normalizarRol(usuario.rol ?? '');
+          return (
+            rolNormalizado === 'SUPERVISOR' &&
+            Boolean(usuario.email?.trim()) &&
+            usuario.email!.includes('@')
+          );
+        })
+        .map((usuario) => usuario.email!.trim());
+
+      const destinatariosUnicos = Array.from(new Set(correosSupervisores));
+      for (const correoSupervisor of destinatariosUnicos) {
+        const detalle = comentarioResolucion
+          ? `La incidencia "${tituloIncidencia}" fue marcada como Resuelta y requiere verificación. Comentario técnico: ${comentarioResolucion}`
+          : `La incidencia "${tituloIncidencia}" fue marcada como Resuelta y requiere verificación.`;
+        await this.notificarIncidencia(
+          correoSupervisor,
+          `Incidencia Resuelta pendiente de verificación: ${tituloIncidencia}`,
+          detalle,
+        );
+      }
+    } catch {
+      // No bloquear la transición si el servicio de usuarios/notificaciones no responde
+    }
+  }
+
   async actualizarEstado(
     incidenciaId: string,
     idEstadoNuevo: number,
@@ -496,14 +588,28 @@ export class IncidenciasService {
     rolUsuario: string,
     emailUsuario?: string,
     authHeader?: string,
+    comentario?: string,
+    permisosUsuario?: string[],
   ) {
     if (!idEstadoNuevo || typeof idEstadoNuevo !== 'number') {
-      throw new BadRequestException('El ID del estado es obligatorio y debe ser numérico');
+      throw new BadRequestException(
+        'El ID del estado es obligatorio y debe ser numérico',
+      );
     }
 
     if (!usuarioId) {
       throw new BadRequestException('El usuario es obligatorio');
     }
+
+    if (ESTADOS_PROHIBIDOS_EN_PATCH_ESTADO.includes(idEstadoNuevo)) {
+      const mensajeRuta =
+        idEstadoNuevo === ESTADOS_INCIDENCIA_ID.CLASIFICADA
+          ? 'Transición no permitida por PATCH /estado: use PATCH /incidencias/{id}/clasificacion o /prioridad para clasificar.'
+          : 'Transición no permitida por PATCH /estado: use POST /ordenes-trabajo para asignar un técnico.';
+      throw new ConflictException(mensajeRuta);
+    }
+
+    const comentarioLimpio = comentario?.trim() ? comentario.trim() : null;
 
     const resultado = await this.prisma.$transaction(async (transaction) => {
       const incidencia = await transaction.incidencias.findUnique({
@@ -523,72 +629,58 @@ export class IncidenciasService {
         throw new NotFoundException('Estado de incidencia no encontrado');
       }
 
-      const idEstadoActual = incidencia.historial_estados?.[0]?.estado?.id_estado;
-      const nombreEstadoActual = (
-        incidencia.historial_estados?.[0]?.estado?.nombre_estado ?? 'Reportada'
-      )
-        .trim()
-        .toLowerCase();
-      const nombreEstadoNuevo = estado.nombre_estado.trim().toLowerCase();
-      const rolUpper = this.normalizarRol(rolUsuario);
+      const idEstadoActual =
+        incidencia.historial_estados?.[0]?.estado?.id_estado ??
+        ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION;
+      const nombreEstadoActual =
+        incidencia.historial_estados?.[0]?.estado?.nombre_estado ??
+        'Pendiente de revisión';
+      const rolNormalizado = this.normalizarRol(rolUsuario);
 
-      // 1. Bloquear estados terminales (Resuelta y Rechazada no admiten reapertura ni transiciones posteriores)
-      if (idEstadoActual === 3 || nombreEstadoActual === 'resuelta' || nombreEstadoActual === 'cerrada' || nombreEstadoActual === 'completada') {
-        throw new BadRequestException(
-          'La funcionalidad de aprobación, reapertura o rechazo de resolución fue retirada. La incidencia ya se encuentra resuelta.',
-        );
-      }
-      if (idEstadoActual === 5 || nombreEstadoActual === 'rechazada') {
-        throw new BadRequestException(
-          'Transición no permitida: la incidencia ya se encuentra en estado terminal Rechazada.',
-        );
-      }
-
-      // 2. Bloquear estados históricos retirados (4: Cerrada, 6: Completada)
-      if (
-        idEstadoNuevo === 4 ||
-        idEstadoNuevo === 6 ||
-        nombreEstadoNuevo === 'cerrada' ||
-        nombreEstadoNuevo === 'completada'
-      ) {
-        throw new BadRequestException(
-          'Estado retirado (funcionalidad retirada): el ciclo oficial admite únicamente Reportada, Asignada, Resuelta y Rechazada.',
+      if (esEstadoTerminalIncidencia(idEstadoActual, nombreEstadoActual)) {
+        throw new ConflictException(
+          'Transición no permitida: la incidencia ya se encuentra en estado final Cerrada.',
         );
       }
 
       if (idEstadoActual === idEstadoNuevo) {
-        throw new BadRequestException('La incidencia ya se encuentra actualmente en ese estado.');
+        throw new ConflictException(
+          'La incidencia ya se encuentra actualmente en ese estado.',
+        );
       }
 
-      if (rolUpper === 'TECNICO') {
+      const transicion = buscarTransicionEstado(idEstadoActual, idEstadoNuevo);
+      if (!transicion || transicion.via !== 'estado') {
+        throw new ConflictException(
+          `Transición no válida desde "${nombreEstadoActual}" (${idEstadoActual}) hacia "${estado.nombre_estado}" (${idEstadoNuevo}).`,
+        );
+      }
+
+      const tienePermisosExplicitos = Array.isArray(permisosUsuario);
+      const cumplePermisoPbac = tienePermisosExplicitos
+        ? transicion.permisos_requeridos.every((permiso) =>
+            permisosUsuario.includes(permiso),
+          )
+        : transicion.roles_permitidos.includes(rolNormalizado);
+
+      if (
+        !cumplePermisoPbac ||
+        rolNormalizado === 'ADMINISTRADOR' ||
+        !transicion.roles_permitidos.includes(rolNormalizado)
+      ) {
+        throw new ForbiddenException(
+          `Acceso denegado: esta transición requiere el permiso PBAC ${transicion.permisos_requeridos.join(', ')}.`,
+        );
+      }
+
+      if (transicion.roles_permitidos.includes('TECNICO')) {
         await this.verificarOwnershipTecnico(incidenciaId, usuarioId, transaction);
       }
 
-      // 3. Máquina de estados estricta de 4 estados: Reportada (1) -> Asignada (2) -> Resuelta (3) | Rechazada (5)
-      if (idEstadoActual === 1 || nombreEstadoActual === 'reportada') {
-        if (idEstadoNuevo === 3 || nombreEstadoNuevo === 'resuelta') {
-          throw new BadRequestException(
-            'Transición no válida: no se puede pasar directamente de Reportada a Resuelta sin haber sido Asignada previamente.',
-          );
-        }
-        if (idEstadoNuevo === 2 && rolUpper !== 'SUPERVISOR' && rolUpper !== 'ADMINISTRADOR') {
-          throw new ForbiddenException('Solo un SUPERVISOR puede pasar de Reportada a Asignada');
-        }
-        if (idEstadoNuevo === 5 && !['SUPERVISOR', 'ADMINISTRADOR', 'TECNICO'].includes(rolUpper)) {
-          throw new ForbiddenException('No cuenta con permisos para rechazar una incidencia');
-        }
-      } else if (idEstadoActual === 2 || nombreEstadoActual === 'asignada') {
-        if (idEstadoNuevo === 1 || nombreEstadoNuevo === 'reportada') {
-          throw new BadRequestException(
-            'Transición no válida: no se puede retroceder una incidencia Asignada nuevamente a Reportada.',
-          );
-        }
-        if (idEstadoNuevo === 3 && rolUpper !== 'TECNICO' && rolUpper !== 'ADMINISTRADOR' && rolUpper !== 'SUPERVISOR') {
-          throw new ForbiddenException('Solo un TECNICO autorizado puede pasar de Asignada a Resuelta');
-        }
-        if (idEstadoNuevo === 5 && !['TECNICO', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolUpper)) {
-          throw new ForbiddenException('Solo personal técnico o de supervisión puede rechazar una incidencia asignada');
-        }
+      if (transicion.requiere_comentario && !comentarioLimpio) {
+        throw new BadRequestException(
+          `Esta transición hacia "${estado.nombre_estado}" requiere un comentario obligatorio.`,
+        );
       }
 
       await transaction.historialEstados.create({
@@ -596,17 +688,32 @@ export class IncidenciasService {
           id_incidencia: incidencia.id_incidencia,
           id_estado: idEstadoNuevo,
           id_usuario_cambio: usuarioId,
+          comentario: comentarioLimpio,
         },
       });
 
-      if (
-        (idEstadoNuevo === 3 || idEstadoNuevo === 5) &&
-        typeof (transaction.ordenTrabajo as any)?.updateMany === 'function'
-      ) {
-        await transaction.ordenTrabajo.updateMany({
-          where: { id_incidencia: incidencia.id_incidencia, fecha_cierre: null },
-          data: { fecha_cierre: new Date() },
-        });
+      if (typeof (transaction.ordenTrabajo as any)?.updateMany === 'function') {
+        if (
+          idEstadoNuevo === ESTADOS_INCIDENCIA_ID.RESUELTA ||
+          idEstadoNuevo === ESTADOS_INCIDENCIA_ID.CERRADA
+        ) {
+          await transaction.ordenTrabajo.updateMany({
+            where: { id_incidencia: incidencia.id_incidencia, fecha_cierre: null },
+            data: { fecha_cierre: new Date() },
+          });
+        } else if (
+          idEstadoActual === ESTADOS_INCIDENCIA_ID.RESUELTA &&
+          idEstadoNuevo === ESTADOS_INCIDENCIA_ID.EN_REPARACION
+        ) {
+          // Al devolver una resolución a reparación (6 -> 5), se reabre la orden vigente para nueva intervención técnica.
+          const ordenVigente = incidencia.ordenes_trabajo?.[0];
+          if (ordenVigente) {
+            await transaction.ordenTrabajo.updateMany({
+              where: { id_orden: ordenVigente.id_orden },
+              data: { fecha_cierre: null },
+            });
+          }
+        }
       }
 
       const incidenciaActualizada = await transaction.incidencias.findUnique({
@@ -617,27 +724,32 @@ export class IncidenciasService {
       if (!incidenciaActualizada) throw new InternalServerErrorException();
       return {
         incidencia: this.toApiIncidencia(incidenciaActualizada),
-        notificar:
-          estado.nombre_estado.trim().toLowerCase() === 'resuelta' &&
-          incidencia.historial_estados[0]?.estado?.nombre_estado
-            .trim()
-            .toLowerCase() !== 'resuelta',
+        notificarResolucion: idEstadoNuevo === ESTADOS_INCIDENCIA_ID.RESUELTA,
+        idEstadoNuevo,
       };
     });
 
     const nuevoEstado =
       resultado.incidencia.estado?.nombre_estado || 'DESCONOCIDO';
-    const esResolutivo = [
-      'resuelta',
-      'resuelto',
-      'cerrada',
-      'cerrado',
-      'finalizada',
-      'finalizado',
-    ].includes(nuevoEstado.trim().toLowerCase());
+    const esResolutivo =
+      [
+        ESTADOS_INCIDENCIA_ID.RESUELTA,
+        ESTADOS_INCIDENCIA_ID.VERIFICADA,
+        ESTADOS_INCIDENCIA_ID.CERRADA,
+      ].includes(resultado.idEstadoNuevo as any) ||
+      [
+        'resuelta',
+        'resuelto',
+        'verificada',
+        'verificado',
+        'cerrada',
+        'cerrado',
+        'finalizada',
+        'finalizado',
+      ].includes(nuevoEstado.trim().toLowerCase());
 
     const emailReportante =
-      resultado.notificar || (esResolutivo && this.rabbitmqProducer)
+      resultado.notificarResolucion || (esResolutivo && this.rabbitmqProducer)
         ? await this.obtenerEmailReportante(
             resultado.incidencia.id_reportante,
             emailUsuario,
@@ -645,15 +757,19 @@ export class IncidenciasService {
           )
         : undefined;
 
-    if (resultado.notificar) {
+    if (resultado.notificarResolucion) {
       await this.notificarIncidencia(
         emailReportante ?? emailUsuario,
         `Incidencia Resuelta: ${resultado.incidencia.titulo}`,
         `La incidencia "${resultado.incidencia.titulo}" fue resuelta.`,
       );
+      await this.notificarSupervisoresResolucion(
+        resultado.incidencia.titulo,
+        comentarioLimpio,
+        authHeader,
+      );
     }
 
-    // Emisión en tiempo real vía WebSocket y Broker RabbitMQ (TAL-185 / TAL-11)
     const idEdificio = await this.obtenerEdificioDeActivo(
       resultado.incidencia.id_activo,
       authHeader,
@@ -670,6 +786,7 @@ export class IncidenciasService {
       id_edificio: idEdificio,
       timestamp: new Date().toISOString(),
       tipo_evento: 'CAMBIO_ESTADO',
+      ...(comentarioLimpio ? { comentario: comentarioLimpio } : {}),
     };
 
     if (this.incidenciasGateway) {
@@ -713,20 +830,25 @@ export class IncidenciasService {
       this.resolverUsuarios(authHeader),
     ]);
     return historial.map((evento) => {
-      const usuario = evento.id_usuario_cambio
+      const usuarioInfo = evento.id_usuario_cambio
         ? usuariosPorId.get(evento.id_usuario_cambio)
         : undefined;
-      const nombreUsuario = usuario
-        ? `${usuario.nombre || ''} ${usuario.apellido || ''}`.trim() ||
-          usuario.email ||
+      const nombreUsuario = usuarioInfo
+        ? `${usuarioInfo.nombre || ''} ${usuarioInfo.apellido || ''}`.trim() ||
+          usuarioInfo.email ||
           null
         : null;
       return {
         id_historial: evento.id_historial,
         id_incidencia: evento.id_incidencia,
-        estado: evento.estado,
+        estado: enriquecerEstadoApi(evento.estado),
         id_usuario_cambio: evento.id_usuario_cambio,
+        usuario_cambio: {
+          nombre: usuarioInfo?.nombre || 'Usuario',
+          apellido: usuarioInfo?.apellido || '',
+        },
         nombre_usuario: nombreUsuario,
+        comentario: evento.comentario ?? null,
         fecha_creacion: evento.fecha_creacion,
       };
     });
@@ -816,11 +938,16 @@ export class IncidenciasService {
   }
 
   async listarEstados() {
-    return this.prisma.estadoIncidencia.findMany({
-      where: { id_estado: { in: [1, 2, 3, 5] } },
+    const estados = await this.prisma.estadoIncidencia.findMany({
+      where: { id_estado: { in: [...IDS_ESTADOS_OFICIALES] } },
       select: { id_estado: true, nombre_estado: true },
       orderBy: { id_estado: 'asc' },
     });
+    return estados.map((estado) => enriquecerEstadoApi(estado)!);
+  }
+
+  listarTransicionesEstados() {
+    return obtenerTransicionesApi();
   }
 
   async listarTiposEvidencia() {
@@ -844,30 +971,30 @@ export class IncidenciasService {
     rolUsuario: string,
     emailUsuario?: string,
     authHeader?: string,
+    comentario?: string,
+    permisosUsuario?: string[],
   ) {
-    const rolNorm = this.normalizarRol(rolUsuario);
-    const esSupervisorOAdmin = ['SUPERVISOR', 'ADMINISTRADOR'].includes(rolNorm);
+    const rolNormalizado = this.normalizarRol(rolUsuario);
+    const tienePermisosExplicitos = Array.isArray(permisosUsuario);
+    const tienePermisoResolver = tienePermisosExplicitos
+      ? permisosUsuario.includes('incidencias:resolver')
+      : rolNormalizado === 'TECNICO';
 
-    if (!['TECNICO', 'SUPERVISOR', 'ADMINISTRADOR'].includes(rolNorm)) {
+    if (!tienePermisoResolver || rolNormalizado !== 'TECNICO') {
       throw new ForbiddenException(
-        'Acceso denegado: Solo el técnico asignado, supervisores o administradores pueden resolver incidencias.',
+        'Acceso denegado: Solo el técnico asignado con permiso incidencias:resolver puede marcar una incidencia como Resuelta.',
+      );
+    }
+
+    const comentarioLimpio = comentario?.trim() ? comentario.trim() : null;
+    if (!comentarioLimpio) {
+      throw new BadRequestException(
+        'El comentario de resolución es obligatorio para pasar de En reparación (5) a Resuelta (6).',
       );
     }
 
     const resultado = await this.prisma.$transaction(async (transaction) => {
-      if (!esSupervisorOAdmin) {
-        await this.verificarOwnershipTecnico(idIncidencia, idTecnico, transaction);
-      } else {
-        const orden = await transaction.ordenTrabajo.findFirst({
-          where: { id_incidencia: idIncidencia },
-          orderBy: [{ fecha_creacion: 'desc' }, { id_orden: 'desc' }],
-        });
-        if (!orden) {
-          throw new BadRequestException(
-            'No existe una orden de trabajo para esta incidencia. Primero debes registrar el diagnóstico.',
-          );
-        }
-      }
+      await this.verificarOwnershipTecnico(idIncidencia, idTecnico, transaction);
 
       const ultimoHistorial = await transaction.historialEstados.findFirst({
         where: { id_incidencia: idIncidencia },
@@ -881,23 +1008,27 @@ export class IncidenciasService {
         );
       }
 
-      const nombreEstadoActual =
-        ultimoHistorial.estado.nombre_estado.trim().toUpperCase();
+      const idEstadoActual = ultimoHistorial.estado.id_estado;
+      const nombreEstadoActual = ultimoHistorial.estado.nombre_estado.trim();
 
-      if (nombreEstadoActual !== 'ASIGNADA') {
-        throw new BadRequestException(
-          `Transición no válida: Solo una incidencia ASIGNADA puede pasar a RESUELTA (estado actual: ${nombreEstadoActual}).`,
+      if (idEstadoActual !== ESTADOS_INCIDENCIA_ID.EN_REPARACION) {
+        throw new ConflictException(
+          `Transición no válida: Solo una incidencia en estado "En reparación" (5) puede pasar a "Resuelta" (6) (estado actual: ${nombreEstadoActual}).`,
         );
       }
 
-      const estadoDestino = await transaction.estadoIncidencia.findFirst({
-        where: {
-          nombre_estado: {
-            equals: 'Resuelta',
-            mode: 'insensitive',
+      const estadoDestino =
+        (await transaction.estadoIncidencia.findFirst({
+          where: { id_estado: ESTADOS_INCIDENCIA_ID.RESUELTA },
+        })) ??
+        (await transaction.estadoIncidencia.findFirst({
+          where: {
+            nombre_estado: {
+              equals: 'Resuelta',
+              mode: 'insensitive',
+            },
           },
-        },
-      });
+        }));
 
       if (!estadoDestino) {
         throw new InternalServerErrorException(
@@ -919,19 +1050,23 @@ export class IncidenciasService {
           id_incidencia: idIncidencia,
           id_estado: estadoDestino.id_estado,
           id_usuario_cambio: idTecnico,
+          comentario: comentarioLimpio,
         },
         include: { estado: true },
       });
 
       if (typeof (transaction.ordenTrabajo as any)?.updateMany === 'function') {
         await transaction.ordenTrabajo.updateMany({
-          where: { id_incidencia: idIncidencia },
+          where: { id_incidencia: idIncidencia, fecha_cierre: null },
           data: { fecha_cierre: new Date() },
         });
       }
 
       return {
-        historial: nuevoHistorial,
+        historial: {
+          ...nuevoHistorial,
+          estado: enriquecerEstadoApi(nuevoHistorial.estado),
+        },
         titulo: incidencia.titulo,
         id_activo: incidencia.id_activo,
         id_reportante: incidencia.id_reportante,
@@ -950,8 +1085,12 @@ export class IncidenciasService {
       `Incidencia Resuelta: ${resultado.titulo}`,
       `La incidencia "${resultado.titulo}" fue resuelta.`,
     );
+    await this.notificarSupervisoresResolucion(
+      resultado.titulo,
+      comentarioLimpio,
+      authHeader,
+    );
 
-    // Emisión en tiempo real vía WebSocket y Broker RabbitMQ (TAL-185 / TAL-11)
     const idEdificio = await this.obtenerEdificioDeActivo(
       resultado.id_activo,
       authHeader,
@@ -963,9 +1102,10 @@ export class IncidenciasService {
       titulo: resultado.titulo,
       id_activo: resultado.id_activo,
       prioridad: resultado.prioridad,
-      nuevo_estado: 'RESUELTA',
+      nuevo_estado: 'Resuelta',
       usuario_responsable: idTecnico,
       id_edificio: idEdificio,
+      comentario: comentarioLimpio,
       timestamp: new Date().toISOString(),
       tipo_evento: 'CAMBIO_ESTADO',
     };
@@ -998,6 +1138,8 @@ export class IncidenciasService {
     idIncidencia: string,
     prioridadRaw: string,
     authHeader?: string,
+    idUsuarioCambio?: string,
+    comentario?: string,
   ) {
     const normalizada = (prioridadRaw || '').trim().toLowerCase();
     const mapPrioridad: Record<string, string> = {
@@ -1015,21 +1157,73 @@ export class IncidenciasService {
       );
     }
 
-    const incidencia = await this.prisma.incidencias.findUnique({
-      where: { id_incidencia: idIncidencia },
-    });
+    const comentarioLimpio = comentario?.trim() ? comentario.trim() : null;
 
-    if (!incidencia) {
-      throw new NotFoundException('Incidencia no encontrada');
-    }
+    const { actualizada, prioridadAnterior } = await this.prisma.$transaction(
+      async (transaction) => {
+        const incidencia = await transaction.incidencias.findUnique({
+          where: { id_incidencia: idIncidencia },
+          ...incidenciaConEstadoActual,
+        });
 
-    const prioridadAnterior = incidencia.prioridad;
+        if (!incidencia) {
+          throw new NotFoundException('Incidencia no encontrada');
+        }
 
-    const actualizada = await this.prisma.incidencias.update({
-      where: { id_incidencia: idIncidencia },
-      data: { prioridad: prioridadEnum as any },
-      ...incidenciaConEstadoActual,
-    });
+        const estadoActual = incidencia.historial_estados?.[0]?.estado;
+        if (
+          esEstadoTerminalIncidencia(
+            estadoActual?.id_estado,
+            estadoActual?.nombre_estado,
+          )
+        ) {
+          throw new ConflictException(
+            'No se puede reclasificar una incidencia en estado final Cerrada.',
+          );
+        }
+
+        const prioridadPrev = incidencia.prioridad;
+
+        await transaction.incidencias.update({
+          where: { id_incidencia: idIncidencia },
+          data: { prioridad: prioridadEnum as any },
+        });
+
+        const estaPendienteRevision =
+          estadoActual?.id_estado === ESTADOS_INCIDENCIA_ID.PENDIENTE_REVISION ||
+          normalizarNombreEstado(estadoActual?.nombre_estado) ===
+            'pendiente de revision' ||
+          normalizarNombreEstado(estadoActual?.nombre_estado) === 'reportada';
+
+        // La transición 1 -> 2 ocurre automáticamente al clasificar; en cualquier otro estado solo se actualiza la prioridad.
+        if (estaPendienteRevision && idUsuarioCambio) {
+          const estadoClasificada = await transaction.estadoIncidencia.findUnique({
+            where: { id_estado: ESTADOS_INCIDENCIA_ID.CLASIFICADA },
+          });
+          if (estadoClasificada) {
+            await transaction.historialEstados.create({
+              data: {
+                id_incidencia: idIncidencia,
+                id_estado: estadoClasificada.id_estado,
+                id_usuario_cambio: idUsuarioCambio,
+                comentario: comentarioLimpio,
+              },
+            });
+          }
+        }
+
+        const recargada = await transaction.incidencias.findUnique({
+          where: { id_incidencia: idIncidencia },
+          ...incidenciaConEstadoActual,
+        });
+
+        if (!recargada) {
+          throw new InternalServerErrorException();
+        }
+
+        return { actualizada: recargada, prioridadAnterior: prioridadPrev };
+      },
+    );
 
     const apiIncidencia = this.toApiIncidencia(actualizada);
     const idEdificio =
@@ -1046,14 +1240,16 @@ export class IncidenciasService {
           id_reportante: apiIncidencia.id_reportante,
           titulo: apiIncidencia.titulo,
           id_activo: apiIncidencia.id_activo,
-          nuevo_estado: apiIncidencia.estado?.nombre_estado || 'Reportada',
+          nuevo_estado:
+            apiIncidencia.estado?.nombre_estado || 'Pendiente de revisión',
           prioridad: apiIncidencia.prioridad,
           prioridad_anterior: prioridadAnterior,
           accion: 'CAMBIO_PRIORIDAD',
           tipo_cambio: 'CAMBIO_PRIORIDAD',
           cambio_prioridad: true,
-          usuario_responsable: null,
+          usuario_responsable: idUsuarioCambio ?? null,
           id_edificio: idEdificio,
+          ...(comentarioLimpio ? { comentario: comentarioLimpio } : {}),
           timestamp: timestampEvento,
           tipo_evento: 'CAMBIO_ESTADO',
         },
@@ -1069,14 +1265,16 @@ export class IncidenciasService {
           id_reportante: apiIncidencia.id_reportante,
           titulo: apiIncidencia.titulo,
           id_activo: apiIncidencia.id_activo,
-          nuevo_estado: apiIncidencia.estado?.nombre_estado || 'Reportada',
+          nuevo_estado:
+            apiIncidencia.estado?.nombre_estado || 'Pendiente de revisión',
           prioridad: apiIncidencia.prioridad,
           prioridad_anterior: prioridadAnterior,
           accion: 'CAMBIO_PRIORIDAD',
           tipo_cambio: 'CAMBIO_PRIORIDAD',
           cambio_prioridad: true,
-          usuario_responsable: null,
+          usuario_responsable: idUsuarioCambio ?? null,
           id_edificio: idEdificio,
+          ...(comentarioLimpio ? { comentario: comentarioLimpio } : {}),
           timestamp: timestampEvento,
           tipo_evento: 'CAMBIO_ESTADO',
         })
@@ -1102,7 +1300,7 @@ export class IncidenciasService {
             descripcion: apiIncidencia.descripcion,
             prioridad: PrioridadIncidencia.critica,
             fecha_creacion: apiIncidencia.fecha_creacion,
-            estado: apiIncidencia.estado?.nombre_estado || 'Reportada',
+            estado: apiIncidencia.estado?.nombre_estado || 'Pendiente de revisión',
           })
           .catch((err) => {
             this.logger.error(
@@ -1166,7 +1364,8 @@ export class IncidenciasService {
           String(b.id_historial ?? '').localeCompare(String(a.id_historial ?? '')),
       );
       const estadoActual =
-        estadosOrdenados[0]?.estado?.nombre_estado?.trim() || 'Reportada';
+        estadosOrdenados[0]?.estado?.nombre_estado?.trim() ||
+        'Pendiente de revisión';
       conteoPorEstado[estadoActual] = (conteoPorEstado[estadoActual] || 0) + 1;
 
       // 2. Conteo por prioridad
@@ -1405,7 +1604,7 @@ export class IncidenciasService {
       historial_asignaciones: historialAsignaciones,
       titulo: incidencia.titulo,
       descripcion: incidencia.descripcion,
-      estado: estado || null,
+      estado: enriquecerEstadoApi(estado),
       id_usuario_ultimo_cambio: idUsuarioUltimoCambio,
       nombre_usuario_ultimo_cambio: nombreUsuarioUltimoCambio,
       fecha_ultimo_cambio: ultimoHistorial?.fecha_creacion ?? null,
@@ -1601,11 +1800,11 @@ export class IncidenciasService {
   private async resolverUsuarios(
     authHeader?: string,
   ): Promise<
-    Map<string, { nombre: string; apellido?: string; email?: string }>
+    Map<string, { nombre: string; apellido?: string; email?: string; rol?: string }>
   > {
     const mapa = new Map<
       string,
-      { nombre: string; apellido?: string; email?: string }
+      { nombre: string; apellido?: string; email?: string; rol?: string }
     >();
     const poblarDesdeRespuesta = (data: any) => {
       const items = data?.datos || data?.usuarios || data;
@@ -1613,19 +1812,26 @@ export class IncidenciasService {
       for (const item of items) {
         const id = item?.id_usuario || item?.id || item?.userId;
         if (id) {
+          const rolResuelto =
+            typeof item.rol === 'string'
+              ? item.rol
+              : item.rol?.nombre_rol || item.rol?.nombre || item.role;
           mapa.set(id, {
             nombre: item.nombre || 'Usuario',
             apellido: item.apellido,
             email: item.email || item.correo,
+            rol: rolResuelto ? String(rolResuelto).toUpperCase() : undefined,
           });
         }
       }
     };
 
     if (typeof this.httpService?.get === 'function') {
+      // Intenta primero /auth/usuarios (incluye email + rol para notificaciones a supervisores)
+      // y cae a /auth/usuarios/resumen (accesible para cualquier rol autenticado en Trazabilidad/Historial).
       const rutasAuth = [
-        `${this.authUrl}/auth/usuarios/resumen`,
         `${this.authUrl}/auth/usuarios?limit=50`,
+        `${this.authUrl}/auth/usuarios/resumen`,
       ];
 
       for (const url of rutasAuth) {
@@ -1655,9 +1861,10 @@ export class IncidenciasService {
             nombre: string;
             apellido?: string;
             email?: string;
+            nombre_rol?: string;
           }>
         >(
-          Prisma.sql`SELECT "id_usuario", "nombre", "apellido", "email" FROM public."USUARIOS" LIMIT 200`,
+          Prisma.sql`SELECT u."id_usuario", u."nombre", u."apellido", u."email", r."nombre_rol" FROM public."USUARIOS" u LEFT JOIN public."ROLES" r ON r."id_rol" = u."id_rol" LIMIT 200`,
         );
         if (Array.isArray(rows)) {
           for (const row of rows) {
@@ -1666,6 +1873,7 @@ export class IncidenciasService {
                 nombre: row.nombre || 'Usuario',
                 apellido: row.apellido,
                 email: row.email,
+                rol: row.nombre_rol ? String(row.nombre_rol).toUpperCase() : undefined,
               });
             }
           }

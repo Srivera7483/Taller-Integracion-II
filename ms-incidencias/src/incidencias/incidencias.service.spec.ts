@@ -96,36 +96,41 @@ const transaction = {
     });
   });
 
-  it('notifica al cambiar el estado a Resuelta después de la transacción', async () => {
-    const incidenciaAsignada = {
+  it('notifica al cambiar el estado de En reparación (5) a Resuelta (6) con comentario obligatorio', async () => {
+    const incidenciaEnReparacion = {
       ...incidenciaCreada,
       historial_estados: [
-        { estado: { id_estado: 2, nombre_estado: 'Asignada' } },
+        { estado: { id_estado: 5, nombre_estado: 'En reparación' } },
       ],
     };
     const incidenciaResuelta = {
       ...incidenciaCreada,
       historial_estados: [
-        { estado: { id_estado: 3, nombre_estado: 'Resuelta' } },
+        { estado: { id_estado: 6, nombre_estado: 'Resuelta' } },
       ],
     };
     transaction.incidencias.findUnique
-      .mockResolvedValueOnce(incidenciaAsignada)
+      .mockResolvedValueOnce(incidenciaEnReparacion)
       .mockResolvedValueOnce(incidenciaResuelta);
     transaction.estadoIncidencia.findUnique.mockResolvedValue({
-      id_estado: 3,
+      id_estado: 6,
       nombre_estado: 'Resuelta',
     });
 
     const resultado = await service.actualizarEstado(
       'incidencia-1',
-      3,
+      6,
       'tecnico-1',
       'Técnico',
       'tecnico@example.com',
+      undefined,
+      'Se reemplazó la lámpara óptica y se verificó proyección.',
+      ['incidencias:resolver'],
     );
 
     expect(resultado.estado?.nombre_estado).toBe('Resuelta');
+    expect(resultado.estado?.es_final).toBe(false);
+    expect(resultado.estado?.orden).toBe(6);
     expect(postMock).toHaveBeenCalledWith(
       'http://ms-notificaciones:3004/notificar',
       {
@@ -305,20 +310,20 @@ const transaction = {
             ...incidenciaCreada,
             id_incidencia: 'inc-rep',
             titulo: 'Falla eléctrica crítica en servidor',
-            historial_estados: [{ estado: { id_estado: 1, nombre_estado: 'Reportada' } }],
+            historial_estados: [{ estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' } }],
             ordenes_trabajo: [],
           },
           {
             ...incidenciaCreada,
             id_incidencia: 'inc-asig',
             fecha_creacion: new Date(),
-            historial_estados: [{ estado: { id_estado: 2, nombre_estado: 'Asignada' } }],
+            historial_estados: [{ estado: { id_estado: 3, nombre_estado: 'Asignada' } }],
             ordenes_trabajo: [{ id_orden: 'ord-1', id_tecnico: 'tec-1' }],
           },
           {
             ...incidenciaCreada,
             id_incidencia: 'inc-res',
-            historial_estados: [{ estado: { id_estado: 3, nombre_estado: 'Resuelta' } }],
+            historial_estados: [{ estado: { id_estado: 6, nombre_estado: 'Resuelta' } }],
             ordenes_trabajo: [{ id_orden: 'ord-2', id_tecnico: 'tec-1' }],
           },
         ]),
@@ -326,32 +331,36 @@ const transaction = {
 
       const resumen = await service.obtenerResumenMetricas();
 
-      expect(resumen).toEqual({
-        total: 3,
-        pendientes: 2,
-        reportadas: 1,
-        asignadas: 1,
-        criticas: 1,
-        resueltas: 1,
-        cerradas: 0,
-        sin_asignar: 1,
-      });
+      expect(resumen).toEqual(
+        expect.objectContaining({
+          total: 3,
+          pendientes: 1,
+          en_proceso: 1,
+          activas: 2,
+          reportadas: 1,
+          asignadas: 1,
+          criticas: 1,
+          resueltas: 1,
+          cerradas: 0,
+          sin_asignar: 1,
+        }),
+      );
     });
 
-    it('separa el estado Cerrada de Órdenes Resueltas para no inflar el contador de Resueltas en el Dashboard', async () => {
+    it('separa el estado Cerrada (8) de Órdenes Resueltas (6) para no inflar el contador de Resueltas en el Dashboard', async () => {
       const mockPrisma = prisma as any;
       mockPrisma.incidencias = {
         findMany: jest.fn().mockResolvedValue([
           {
             ...incidenciaCreada,
             id_incidencia: 'inc-resuelta-1',
-            historial_estados: [{ estado: { id_estado: 3, nombre_estado: 'Resuelta' } }],
+            historial_estados: [{ estado: { id_estado: 6, nombre_estado: 'Resuelta' } }],
             ordenes_trabajo: [{ id_orden: 'ord-real-1', id_tecnico: 'tec-1' }],
           },
           {
             ...incidenciaCreada,
             id_incidencia: 'inc-cerrada-1',
-            historial_estados: [{ estado: { id_estado: 4, nombre_estado: 'Cerrada' } }],
+            historial_estados: [{ estado: { id_estado: 8, nombre_estado: 'Cerrada' } }],
             ordenes_trabajo: [],
           },
         ]),
@@ -384,39 +393,43 @@ const transaction = {
         mockGateway,
       );
 
-      const incidenciaPendiente = {
+      const incidenciaResuelta = {
         ...incidenciaCreada,
         historial_estados: [
-          { estado: { id_estado: 1, nombre_estado: 'Reportada' } },
+          { estado: { id_estado: 6, nombre_estado: 'Resuelta' } },
         ],
       };
-      const incidenciaAsignada = {
+      const incidenciaVerificada = {
         ...incidenciaCreada,
         historial_estados: [
-          { estado: { id_estado: 2, nombre_estado: 'Asignada' } },
+          { estado: { id_estado: 7, nombre_estado: 'Verificada' } },
         ],
       };
 
       transaction.incidencias.findUnique
-        .mockResolvedValueOnce(incidenciaPendiente)
-        .mockResolvedValueOnce(incidenciaAsignada);
+        .mockResolvedValueOnce(incidenciaResuelta)
+        .mockResolvedValueOnce(incidenciaVerificada);
       transaction.estadoIncidencia.findUnique.mockResolvedValue({
-        id_estado: 2,
-        nombre_estado: 'Asignada',
+        id_estado: 7,
+        nombre_estado: 'Verificada',
       });
 
       const resultado = await customService.actualizarEstado(
         'incidencia-1',
-        2,
+        7,
         'supervisor-1',
         'SUPERVISOR',
+        undefined,
+        undefined,
+        undefined,
+        ['incidencias:verificar'],
       );
 
       expect(resultado).toBeDefined();
       expect(mockGateway.emitirIncidenciaActualizada).toHaveBeenCalledWith(
         expect.objectContaining({
           id_incidencia: 'incidencia-1',
-          nuevo_estado: 'Asignada',
+          nuevo_estado: 'Verificada',
           usuario_responsable: 'supervisor-1',
           tipo_evento: 'CAMBIO_ESTADO',
         }),
@@ -426,7 +439,7 @@ const transaction = {
         expect.objectContaining({
           evento: 'INCIDENCIA_ACTUALIZADA',
           id_incidencia: 'incidencia-1',
-          nuevo_estado: 'Asignada',
+          nuevo_estado: 'Verificada',
           usuario_responsable: 'supervisor-1',
           tipo_evento: 'CAMBIO_ESTADO',
           titulo: 'Falla de proyector',
@@ -470,32 +483,35 @@ const transaction = {
         }),
       );
 
-      const incidenciaAsignada = {
+      const incidenciaEnReparacion = {
         ...incidenciaCreada,
         historial_estados: [
-          { estado: { id_estado: 2, nombre_estado: 'Asignada' } },
+          { estado: { id_estado: 5, nombre_estado: 'En reparación' } },
         ],
       };
       const incidenciaResuelta = {
         ...incidenciaCreada,
         historial_estados: [
-          { estado: { id_estado: 3, nombre_estado: 'Resuelta' } },
+          { estado: { id_estado: 6, nombre_estado: 'Resuelta' } },
         ],
       };
       transaction.incidencias.findUnique
-        .mockResolvedValueOnce(incidenciaAsignada)
+        .mockResolvedValueOnce(incidenciaEnReparacion)
         .mockResolvedValueOnce(incidenciaResuelta);
       transaction.estadoIncidencia.findUnique.mockResolvedValue({
-        id_estado: 3,
+        id_estado: 6,
         nombre_estado: 'Resuelta',
       });
 
       await customService.actualizarEstado(
         'incidencia-1',
-        3,
+        6,
         'tecnico-1',
         'TECNICO',
         'tecnico@uct.cl',
+        undefined,
+        'Falla eléctrica resuelta y probada.',
+        ['incidencias:resolver'],
       );
 
       expect(mockRabbitmq.emitirIncidenciaActualizada).toHaveBeenCalledWith(
@@ -770,74 +786,110 @@ const transaction = {
     });
   });
 
-  describe('TAL-222: Eliminación de aprobación/rechazo de resolución por reportante', () => {
-    it('rechaza con BadRequestException transiciones 3 -> 4 (Cerrada) y 3 -> 5 (Rechazada) desde Resuelta', async () => {
-      const incidenciaResuelta = {
-        ...incidenciaCreada,
-        historial_estados: [
-          { estado: { id_estado: 3, nombre_estado: 'Resuelta' } },
-        ],
-      };
-
-      transaction.incidencias.findUnique.mockResolvedValue(incidenciaResuelta);
-      transaction.estadoIncidencia.findUnique.mockResolvedValue({
-        id_estado: 4,
-        nombre_estado: 'Cerrada',
-      });
+  describe('Máquina de 8 estados, PBAC y matriz oficial TI-IV', () => {
+    it('bloquea con 409 Conflict los estados 2 y 3 en PATCH /estado, saltos inválidos y mutaciones desde Cerrada (8)', async () => {
+      await expect(
+        service.actualizarEstado('incidencia-1', 2, 'supervisor-1', 'SUPERVISOR', undefined, undefined, undefined, ['incidencias:clasificar_prioridad']),
+      ).rejects.toThrow('clasificacion');
 
       await expect(
-        service.actualizarEstado('incidencia-1', 4, 'reportante-1', 'REPORTANTE'),
-      ).rejects.toThrow('retirada');
+        service.actualizarEstado('incidencia-1', 3, 'supervisor-1', 'SUPERVISOR', undefined, undefined, undefined, ['ordenes:asignar']),
+      ).rejects.toThrow('ordenes-trabajo');
 
-      transaction.estadoIncidencia.findUnique.mockResolvedValue({
-        id_estado: 5,
-        nombre_estado: 'Rechazada',
-      });
-
-      await expect(
-        service.actualizarEstado('incidencia-1', 5, 'reportante-1', 'REPORTANTE'),
-      ).rejects.toThrow('retirada');
-    });
-
-    it('impone el ciclo estricto de 4 estados (bloquea Reportada -> Resuelta directo, retroceso Asignada -> Reportada y reapertura desde Rechazada)', async () => {
-      // 1. Bloquea salto directo Reportada (1) -> Resuelta (3)
+      // Bloquea salto directo 1 -> 6
       transaction.incidencias.findUnique.mockResolvedValue({
         ...incidenciaCreada,
-        historial_estados: [{ estado: { id_estado: 1, nombre_estado: 'Reportada' } }],
+        historial_estados: [{ estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' } }],
       });
       transaction.estadoIncidencia.findUnique.mockResolvedValue({
-        id_estado: 3,
+        id_estado: 6,
         nombre_estado: 'Resuelta',
       });
       await expect(
-        service.actualizarEstado('incidencia-1', 3, 'admin-1', 'ADMINISTRADOR'),
-      ).rejects.toThrow('Asignada previamente');
+        service.actualizarEstado('incidencia-1', 6, 'tecnico-1', 'TECNICO', undefined, undefined, 'Resuelta', ['incidencias:resolver']),
+      ).rejects.toThrow('Transición no válida');
 
-      // 2. Bloquea retroceso Asignada (2) -> Reportada (1)
+      // Bloquea mutación desde estado terminal 8 (Cerrada)
       transaction.incidencias.findUnique.mockResolvedValue({
         ...incidenciaCreada,
-        historial_estados: [{ estado: { id_estado: 2, nombre_estado: 'Asignada' } }],
+        historial_estados: [{ estado: { id_estado: 8, nombre_estado: 'Cerrada' } }],
       });
       transaction.estadoIncidencia.findUnique.mockResolvedValue({
-        id_estado: 1,
-        nombre_estado: 'Reportada',
+        id_estado: 5,
+        nombre_estado: 'En reparación',
       });
       await expect(
-        service.actualizarEstado('incidencia-1', 1, 'supervisor-1', 'SUPERVISOR'),
-      ).rejects.toThrow('retroceder');
+        service.actualizarEstado('incidencia-1', 5, 'supervisor-1', 'SUPERVISOR', undefined, undefined, 'Reabrir', ['incidencias:verificar']),
+      ).rejects.toThrow('estado final Cerrada');
+    });
 
-      // 3. Bloquea reapertura desde estado terminal Rechazada (5)
+    it('exige PBAC estricto por transición (bloquea ADMINISTRADOR y REPORTANTE, exige comentario obligatorio en 1->8, 5->6 y 6->5)', async () => {
+      // Bloquea REPORTANTE en 6 -> 7 (sin incidencias:verificar)
       transaction.incidencias.findUnique.mockResolvedValue({
         ...incidenciaCreada,
-        historial_estados: [{ estado: { id_estado: 5, nombre_estado: 'Rechazada' } }],
+        historial_estados: [{ estado: { id_estado: 6, nombre_estado: 'Resuelta' } }],
       });
       transaction.estadoIncidencia.findUnique.mockResolvedValue({
-        id_estado: 2,
-        nombre_estado: 'Asignada',
+        id_estado: 7,
+        nombre_estado: 'Verificada',
       });
       await expect(
-        service.actualizarEstado('incidencia-1', 2, 'supervisor-1', 'SUPERVISOR'),
-      ).rejects.toThrow('estado terminal Rechazada');
+        service.actualizarEstado('incidencia-1', 7, 'reportante-1', 'REPORTANTE', undefined, undefined, undefined, ['incidencias:crear', 'incidencias:ver']),
+      ).rejects.toThrow('incidencias:verificar');
+
+      // Bloquea ADMINISTRADOR en 7 -> 8
+      transaction.incidencias.findUnique.mockResolvedValue({
+        ...incidenciaCreada,
+        historial_estados: [{ estado: { id_estado: 7, nombre_estado: 'Verificada' } }],
+      });
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 8,
+        nombre_estado: 'Cerrada',
+      });
+      await expect(
+        service.actualizarEstado('incidencia-1', 8, 'admin-1', 'ADMINISTRADOR', undefined, undefined, undefined, ['incidencias:ver']),
+      ).rejects.toThrow('incidencias:cerrar');
+
+      // Exige comentario obligatorio en 1 -> 8 (cierre temprano por Supervisor)
+      transaction.incidencias.findUnique.mockResolvedValue({
+        ...incidenciaCreada,
+        historial_estados: [{ estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' } }],
+      });
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 8,
+        nombre_estado: 'Cerrada',
+      });
+      await expect(
+        service.actualizarEstado('incidencia-1', 8, 'supervisor-1', 'SUPERVISOR', undefined, undefined, '', ['incidencias:cerrar']),
+      ).rejects.toThrow('comentario obligatorio');
+
+      // Exige comentario obligatorio en 6 -> 5 (devolución a reparación por Supervisor)
+      transaction.incidencias.findUnique.mockResolvedValue({
+        ...incidenciaCreada,
+        historial_estados: [{ estado: { id_estado: 6, nombre_estado: 'Resuelta' } }],
+      });
+      transaction.estadoIncidencia.findUnique.mockResolvedValue({
+        id_estado: 5,
+        nombre_estado: 'En reparación',
+      });
+      await expect(
+        service.actualizarEstado('incidencia-1', 5, 'supervisor-1', 'SUPERVISOR', undefined, undefined, undefined, ['incidencias:verificar']),
+      ).rejects.toThrow('comentario obligatorio');
+    });
+
+    it('expone las 10 transiciones oficiales en listarTransicionesEstados()', () => {
+      const transiciones = service.listarTransicionesEstados();
+      expect(transiciones).toHaveLength(10);
+      expect(transiciones).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id_estado_origen: 1, id_estado_destino: 2, roles_permitidos: ['SUPERVISOR'], requiere_comentario: false }),
+          expect.objectContaining({ id_estado_origen: 1, id_estado_destino: 3, roles_permitidos: ['SUPERVISOR'], requiere_comentario: false }),
+          expect.objectContaining({ id_estado_origen: 1, id_estado_destino: 8, roles_permitidos: ['SUPERVISOR'], requiere_comentario: true }),
+          expect.objectContaining({ id_estado_origen: 5, id_estado_destino: 6, roles_permitidos: ['TECNICO'], requiere_comentario: true }),
+          expect.objectContaining({ id_estado_origen: 6, id_estado_destino: 5, roles_permitidos: ['SUPERVISOR'], requiere_comentario: true }),
+          expect.objectContaining({ id_estado_origen: 7, id_estado_destino: 8, roles_permitidos: ['SUPERVISOR'], requiere_comentario: false }),
+        ]),
+      );
     });
   });
 
@@ -1038,16 +1090,45 @@ const transaction = {
     });
 
     it('clasificarPrioridad a crítica emite incidencia_actualizada (WS/RMQ) con id_reportante y prioridad_anterior + alerta crítica', async () => {
-      const prismaLocal = {
+      const txLocal = {
         incidencias: {
-          findUnique: jest.fn().mockResolvedValue({
-            id_incidencia: 'inc-prio-1',
-            id_activo: 'act-1',
-            id_reportante: 'rep-99',
-            titulo: 'Fuga de agua crítica',
-            descripcion: 'Fuga en tablero',
-            prioridad: 'media',
-          }),
+          findUnique: jest
+            .fn()
+            .mockResolvedValueOnce({
+              id_incidencia: 'inc-prio-1',
+              id_activo: 'act-1',
+              id_reportante: 'rep-99',
+              titulo: 'Fuga de agua crítica',
+              descripcion: 'Fuga en tablero',
+              prioridad: 'media',
+              historial_estados: [
+                {
+                  id_historial: 'h-1',
+                  id_estado: 1,
+                  fecha_creacion: new Date(),
+                  estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' },
+                },
+              ],
+            })
+            .mockResolvedValueOnce({
+              id_incidencia: 'inc-prio-1',
+              id_activo: 'act-1',
+              id_reportante: 'rep-99',
+              titulo: 'Fuga de agua crítica',
+              descripcion: 'Fuga en tablero',
+              prioridad: 'critica',
+              fecha_creacion: new Date(),
+              historial_estados: [
+                {
+                  id_historial: 'h-2',
+                  id_estado: 2,
+                  fecha_creacion: new Date(),
+                  estado: { id_estado: 2, nombre_estado: 'Clasificada' },
+                },
+              ],
+              evidencias: [],
+              ordenes_trabajo: [],
+            }),
           update: jest.fn().mockResolvedValue({
             id_incidencia: 'inc-prio-1',
             id_activo: 'act-1',
@@ -1056,18 +1137,20 @@ const transaction = {
             descripcion: 'Fuga en tablero',
             prioridad: 'critica',
             fecha_creacion: new Date(),
-            historial_estados: [
-              {
-                id_historial: 'h-1',
-                id_estado: 1,
-                fecha_creacion: new Date(),
-                estado: { id_estado: 1, nombre_estado: 'Reportada' },
-              },
-            ],
-            evidencias: [],
-            ordenes_trabajo: [],
           }),
         },
+        estadoIncidencia: {
+          findUnique: jest.fn().mockResolvedValue({
+            id_estado: 2,
+            nombre_estado: 'Clasificada',
+          }),
+        },
+        historialEstados: {
+          create: jest.fn().mockResolvedValue({ id_historial: 'h-2' }),
+        },
+      };
+      const prismaLocal = {
+        $transaction: jest.fn(async (cb: any) => cb(txLocal)),
       } as any;
 
       const mockGateway = {
@@ -1088,12 +1171,22 @@ const transaction = {
         mockGateway,
       );
 
-      await svc.clasificarPrioridad('inc-prio-1', 'Crítica');
+      await svc.clasificarPrioridad('inc-prio-1', 'Crítica', undefined, 'sup-1');
 
+      expect(txLocal.historialEstados.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            id_incidencia: 'inc-prio-1',
+            id_estado: 2,
+            id_usuario_cambio: 'sup-1',
+          }),
+        }),
+      );
       expect(mockGateway.emitirIncidenciaActualizada).toHaveBeenCalledWith(
         expect.objectContaining({
           id_incidencia: 'inc-prio-1',
           id_reportante: 'rep-99',
+          nuevo_estado: 'Clasificada',
           prioridad: 'critica',
           prioridad_anterior: 'media',
           accion: 'CAMBIO_PRIORIDAD',
@@ -1105,6 +1198,7 @@ const transaction = {
         expect.objectContaining({
           id_incidencia: 'inc-prio-1',
           id_reportante: 'rep-99',
+          nuevo_estado: 'Clasificada',
           prioridad: 'critica',
           prioridad_anterior: 'media',
           cambio_prioridad: true,

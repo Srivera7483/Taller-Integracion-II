@@ -13,7 +13,6 @@ import {
   FiFileText,
   FiUser
 } from 'react-icons/fi';
-import { LuTriangleAlert, LuCircleAlert, LuInfo } from 'react-icons/lu';
 import { useToast } from '../context/ToastContext';
 import NetworkStatusContext from '../context/NetworkStatusContext';
 import OfflineActionModal, { ACTION_TYPES } from './OfflineActionModal';
@@ -21,8 +20,8 @@ import api from '../services/api';
 import { hasPermission } from '../services/authService';
 import { encolarAccionSincronizable } from '../services/sync/syncManager';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { ESTADOS_INCIDENCIA_ID } from '../constants/estadosIncidencia.js';
 
-// Lista de materiales e insumos comunes para selección rápida táctil en tablets
 const MATERIALES_FRECUENTES = [
   'Cable UTP Cat 6 (mts)',
   'Conectores RJ45 (pack)',
@@ -36,41 +35,10 @@ const MATERIALES_FRECUENTES = [
   'Limpiador de Contactos'
 ];
 
-// Motivos de rechazo rápidos para agilizar la labor del técnico en tablets o terreno
-const MOTIVOS_RECHAZO_FRECUENTES = [
-  'No es falla, equipo desconectado de la energía eléctrica.',
-  'No se reproduce la falla reportada durante las pruebas técnicas.',
-  'Configuración incorrecta u error operacional del usuario.',
-  'Equipo o software no corporativo fuera del alcance de soporte.',
-  'Incidencia duplicada o resuelta previamente por otro ticket.'
-];
-
-const OPCIONES_MODO_ACCION = [
-  {
-    id: 'tab-completar-mantenimiento',
-    modo: 'COMPLETAR',
-    label: 'Completar Mantenimiento',
-    Icono: FiCheckCircle,
-    claseActiva: 'bg-white text-emerald-800 shadow-xs border border-gray-200',
-    claseInactiva: 'text-gray-600 hover:text-gray-900',
-    claseIconoActivo: 'text-emerald-600',
-  },
-  {
-    id: 'tab-rechazar-incidencia',
-    modo: 'RECHAZAR',
-    label: 'Rechazar Incidencia',
-    Icono: LuTriangleAlert,
-    claseActiva: 'bg-red-50 text-red-800 shadow-xs border border-red-200',
-    claseInactiva: 'text-gray-600 hover:text-red-700',
-    claseIconoActivo: 'text-red-600',
-  },
-];
-
 /**
  * Modal de Confirmación y Cierre de Mantenimiento Técnico.
- * Permite al técnico asignado rendir cuentas de su trabajo:
- * - Opción 1: Completar mantenimiento (resolución y materiales) -> Estado "Resuelta"
- * - Opción 2: Rechazar incidencia con su respectiva zona de motivo -> Estado "Rechazada"
+ * Permite al técnico asignado registrar la resolución técnica y los materiales
+ * utilizados, avanzando la incidencia al estado "Resuelta".
  */
 const ModalCierreMantenimiento = ({
   isOpen,
@@ -81,47 +49,33 @@ const ModalCierreMantenimiento = ({
 }) => {
   const { showToast } = useToast();
 
-  // Modo de acción: 'COMPLETAR' o 'RECHAZAR'
-  const [modoAccion, setModoAccion] = useState('COMPLETAR');
-
-  // Estados del formulario para COMPLETAR
   const [resolucion, setResolucion] = useState('');
   const [materialesUsados, setMaterialesUsados] = useState([]);
   const [nuevoMaterialTexto, setNuevoMaterialTexto] = useState('');
   const [cantidadMaterial, setCantidadMaterial] = useState(1);
   const [sinMateriales, setSinMateriales] = useState(false);
 
-  // Estados del formulario para RECHAZAR
-  const [motivoRechazo, setMotivoRechazo] = useState('');
-
-  // Estado para prevenir Double Submit y validaciones
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorValidacion, setErrorValidacion] = useState(null);
 
-  // TAL-183: Estados de alerta y conectividad offline
   const [isOfflineModalOpen, setIsOfflineModalOpen] = useState(false);
-  const [pendingActionType, setPendingActionType] = useState(null);
   const networkContext = useContext(NetworkStatusContext);
   const isOnline = networkContext?.isOnline ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
   const isServerReachable = networkContext?.isServerReachable ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
 
-  // TAL-204 (WCAG 2.1 AA): Focus trap + cierre con Escape (pausado si el submodal offline está abierto)
   const dialogRef = useFocusTrap(Boolean(isOpen && orden && !isOfflineModalOpen), {
     onClose: () => {
       if (!isSubmitting && !isOfflineModalOpen) onClose();
     },
   });
 
-  // Reiniciar estado cuando se abre para una nueva orden
   useEffect(() => {
     if (isOpen && orden) {
-      setModoAccion('COMPLETAR');
       setResolucion(orden.resolucion || orden.diagnostico_tecnico || '');
       setMaterialesUsados(orden.materialesUsados || []);
       setNuevoMaterialTexto('');
       setCantidadMaterial(1);
       setSinMateriales(false);
-      setMotivoRechazo(orden.motivoRechazo || orden.motivo_rechazo || '');
       setIsSubmitting(false);
       setErrorValidacion(null);
     }
@@ -170,15 +124,9 @@ const ModalCierreMantenimiento = ({
   const idOrdenBackend = orden.id_orden || orden.orden_trabajo?.id_orden || null;
   const esOrdenUuid = Boolean(idOrdenBackend && !String(idOrdenBackend).startsWith('ORD-'));
 
-  // Validaciones según el modo
   const resolucionValida = resolucion.trim().length >= 10;
   const isFormCompletarValido = resolucionValida;
-
-  const motivoRechazoValido = motivoRechazo.trim().length >= 5;
-
-  const esModoRechazar = modoAccion === 'RECHAZAR';
-  const esAccionValida = esModoRechazar ? motivoRechazoValido : isFormCompletarValido;
-  const isSubmitDisabled = isSubmitting || !esAccionValida;
+  const isSubmitDisabled = isSubmitting || !isFormCompletarValido;
 
   // Manejadores para Materiales
   const agregarMaterialPreset = (nombre) => {
@@ -241,7 +189,6 @@ const ModalCierreMantenimiento = ({
   };
 
   const ejecutarOperacionEnvio = async ({
-    tipoAccion,
     esValido,
     mensajeValidacion,
     fallbackErrorMensaje,
@@ -261,10 +208,8 @@ const ModalCierreMantenimiento = ({
 
     setErrorValidacion(null);
 
-    // TAL-183: Advertir si el técnico está fuera de línea antes de encolar
     const estaDesconectado = !isOnline || !isServerReachable || (typeof navigator !== 'undefined' && !navigator.onLine);
     if (estaDesconectado) {
-      setPendingActionType(tipoAccion);
       setIsOfflineModalOpen(true);
       return;
     }
@@ -281,7 +226,6 @@ const ModalCierreMantenimiento = ({
         error.code === 'ERR_NETWORK';
 
       if (esFalloServidor) {
-        setPendingActionType(tipoAccion);
         setIsOfflineModalOpen(true);
         return;
       }
@@ -294,72 +238,34 @@ const ModalCierreMantenimiento = ({
     }
   };
 
-  // Envío final para COMPLETAR MANTENIMIENTO
   const handleGuardarCierre = async () => {
     const mensajeValidacion = !resolucionValida
       ? 'La resolución debe contener al menos 10 caracteres detallando el trabajo.'
       : null;
 
     await ejecutarOperacionEnvio({
-      tipoAccion: 'COMPLETAR',
       esValido: isFormCompletarValido,
       mensajeValidacion,
       fallbackErrorMensaje: 'Error al registrar la confirmación del mantenimiento en el servidor.',
       operacion: async () => {
-        // 1. Registrar diagnóstico técnico en la orden vigente en PostgreSQL
-        await registrarDiagnosticoOrden(resolucion.trim());
-
-        // 2. Marcar la incidencia como resuelta en PostgreSQL (registra fecha_cierre e historial)
-        await api.patch(`/incidencias/${idIncidenciaBackend}/resolver`);
+        const comentarioResolucion = resolucion.trim();
+        await registrarDiagnosticoOrden(comentarioResolucion);
+        await api.patch(`/incidencias/${idIncidenciaBackend}/resolver`, {
+          comentario: comentarioResolucion,
+        });
 
         showToast(
-          '¡Mantenimiento técnico confirmado! El diagnóstico fue registrado y la incidencia fue resuelta.',
+          '¡Mantenimiento técnico confirmado! La incidencia pasó a Resuelta y fue notificada a supervisión.',
           'success'
         );
 
         if (onCierreExitoso) {
           onCierreExitoso({
             estado: 'Resuelta',
-            resolucion: resolucion.trim(),
+            id_estado: ESTADOS_INCIDENCIA_ID.RESUELTA,
+            resolucion: comentarioResolucion,
             materialesUsados: sinMateriales ? [] : materialesUsados,
             fechaCierre: new Date().toISOString(),
-          });
-        }
-      },
-    });
-  };
-
-  // Envío final para RECHAZAR INCIDENCIA
-  const handleGuardarRechazo = async () => {
-    await ejecutarOperacionEnvio({
-      tipoAccion: 'RECHAZAR',
-      esValido: motivoRechazoValido,
-      mensajeValidacion: 'Debes indicar el motivo del rechazo (mínimo 5 caracteres).',
-      fallbackErrorMensaje: 'Error al registrar el rechazo de la incidencia en el servidor.',
-      operacion: async () => {
-        // 1. Registrar el motivo de rechazo en el diagnóstico de la orden vigente
-        if (esOrdenUuid) {
-          await api.patch(`/ordenes-trabajo/${idOrdenBackend}/diagnostico`, {
-            diagnostico_tecnico: `[RECHAZADO]: ${motivoRechazo.trim()}`,
-          });
-        }
-
-        // 2. Actualizar el estado de la incidencia en PostgreSQL (id_estado: 5 = Rechazada)
-        const { data: incidenciaActualizada } = await api.patch(
-          `/incidencias/${idIncidenciaBackend}/estado`,
-          {
-            id_estado: 5,
-            motivo_rechazo: motivoRechazo.trim(),
-          }
-        );
-
-        showToast('Incidencia rechazada correctamente. El motivo ha sido registrado.', 'info');
-
-        if (onCierreExitoso) {
-          onCierreExitoso({
-            resolucion: `[RECHAZADO]: ${motivoRechazo.trim()}`,
-            estado: 'Rechazada',
-            ...(incidenciaActualizada || {}),
           });
         }
       },
@@ -370,21 +276,20 @@ const ModalCierreMantenimiento = ({
     setIsOfflineModalOpen(false);
 
     try {
+      const comentarioResolucion = resolucion.trim();
       await encolarAccionSincronizable({
         tipo: 'actualizar_estado',
         payload: {
           id_incidencia: idIncidenciaBackend,
-          id_estado: pendingActionType === 'RECHAZAR' ? 5 : 3,
-          diagnostico_tecnico:
-            pendingActionType === 'RECHAZAR'
-              ? `[RECHAZADO]: ${motivoRechazo.trim()}`
-              : resolucion.trim(),
+          id_estado: ESTADOS_INCIDENCIA_ID.RESUELTA,
+          comentario: comentarioResolucion,
+          diagnostico_tecnico: comentarioResolucion,
         },
         id_registro_local: idOrdenBackend || orden.id || null,
       });
 
       showToast(
-        'Estás trabajando sin conexión. Tu acción quedó encolada y se enviará al servidor al recuperar la señal.',
+        'Estás trabajando sin conexión. Tu resolución quedó encolada y se enviará al servidor al recuperar la señal.',
         'info'
       );
       onClose();
@@ -418,21 +323,14 @@ const ModalCierreMantenimiento = ({
         aria-labelledby="modal-cierre-titulo"
       >
         {/* Cabecera del Modal */}
-        <div className={`px-5 sm:px-6 py-4 flex items-center justify-between flex-shrink-0 text-white transition-colors duration-300 ${esModoRechazar
-            ? 'bg-gradient-to-r from-red-700 via-rose-700 to-red-800'
-            : 'bg-primary'
-          }`}>
+        <div className="px-5 sm:px-6 py-4 flex items-center justify-between flex-shrink-0 text-white bg-primary">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center text-white flex-shrink-0 border border-white/20">
-              {esModoRechazar ? (
-                <LuTriangleAlert className="w-5 h-5 text-white" />
-              ) : (
-                <FiTool className="w-5 h-5 text-white" />
-              )}
+              <FiTool className="w-5 h-5 text-white" />
             </div>
             <div>
               <h3 id="modal-cierre-titulo" className="text-lg sm:text-xl font-bold tracking-tight">
-                {esModoRechazar ? 'Rechazar Incidencia' : 'Confirmación de Mantenimiento Técnico'}
+                Confirmación de Mantenimiento Técnico
               </h3>
               <p className="text-xs text-white/80 mt-0.5 flex items-center gap-2">
                 <span>Orden: <strong>{orden.id_orden || orden.orden_trabajo?.id_orden || orden.id}</strong></span>
@@ -452,9 +350,7 @@ const ModalCierreMantenimiento = ({
           </button>
         </div>
 
-        {/* CONTENIDO DEL MODAL */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-          {/* CASO: ACCESO DENEGADO SI NO ES EL TÉCNICO ASIGNADO */}
           {!esTecnicoAsignado ? (
             <div
               id="alerta-acceso-restringido-tecnico"
@@ -475,7 +371,7 @@ const ModalCierreMantenimiento = ({
                     </strong>.
                   </p>
                   <p className="text-xs text-amber-700 bg-amber-100/60 p-3 rounded-lg border border-amber-200">
-                    <strong>Regla de negocio:</strong> Solo el técnico asignado vigente puede reportar la finalización o el rechazo justificado de la incidencia.
+                    <strong>Regla de negocio:</strong> Solo el técnico asignado vigente puede reportar la resolución técnica de la incidencia.
                   </p>
                   <div className="text-xs text-gray-600 pt-1">
                     Tu perfil activo actualmente es: <strong className="text-gray-900">{tecnicoActual?.nombre || 'Técnico no identificado'}</strong>.
@@ -494,9 +390,7 @@ const ModalCierreMantenimiento = ({
               </div>
             </div>
           ) : (
-            /* CASO: TÉCNICO AUTORIZADO */
             <>
-              {/* Tarjeta de Contexto Rápido de la Tarea */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 sm:p-4 text-xs text-slate-700 grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="flex items-center gap-2">
                   <FiBox className="w-4 h-4 text-primary flex-shrink-0" />
@@ -513,52 +407,16 @@ const ModalCierreMantenimiento = ({
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  {esModoRechazar ? (
-                    <LuTriangleAlert className="w-4 h-4 text-red-600 flex-shrink-0" />
-                  ) : (
-                    <FiCheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                  )}
+                  <FiCheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
                   <div>
                     <span className="text-gray-600 block text-[10px] uppercase font-semibold">Nuevo Estado</span>
-                    {esModoRechazar ? (
-                      <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-red-100 text-red-800 border border-red-300">
-                        Rechazada
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        Resuelta
-                      </span>
-                    )}
+                    <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                      Resuelta
+                    </span>
                   </div>
                 </div>
               </div>
 
-              {/* SELECTOR ERGONÓMICO DE ACCIÓN: COMPLETAR VS RECHAZAR */}
-              <div className="flex items-center p-1 bg-gray-100 rounded-xl border border-gray-200">
-                {OPCIONES_MODO_ACCION.map(({ id, modo, label, Icono, claseActiva, claseInactiva, claseIconoActivo }) => {
-                  const esActivo = modoAccion === modo;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      id={id}
-                      onClick={() => {
-                        setModoAccion(modo);
-                        setErrorValidacion(null);
-                      }}
-                      disabled={isSubmitting}
-                      className={`flex-1 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                        esActivo ? claseActiva : claseInactiva
-                      } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
-                    >
-                      <Icono className={`w-4 h-4 ${esActivo ? claseIconoActivo : 'text-gray-400'}`} />
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Banner de error de validación o error HTTP del backend */}
               {errorValidacion && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs flex items-center gap-2 animate-fadeIn">
                   <FiAlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
@@ -566,78 +424,7 @@ const ModalCierreMantenimiento = ({
                 </div>
               )}
 
-              {/* ============================================================ */}
-              {/* VISTA 1: FORMULARIO DE RECHAZO DE INCIDENCIA */}
-              {/* ============================================================ */}
-              {esModoRechazar ? (
-                <div className="space-y-4 animate-fadeIn">
-                  {/* Banner Explicativo de Rechazo */}
-                  <div className="bg-red-50/80 border border-red-200 rounded-xl p-3.5 text-xs text-red-800 flex items-start gap-2.5">
-                    <LuInfo className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
-                    <p className="leading-relaxed">
-                      Al rechazar la incidencia, la tarea pasará directamente al estado <strong className="font-semibold text-red-950">"RECHAZADO"</strong>. El reportante podrá visualizar el motivo que ingreses para comprender claramente el por qué de la desestimación.
-                    </p>
-                  </div>
-
-                  {/* ZONA DE MOTIVO DE RECHAZO (TEXTAREA OBLIGATORIO) */}
-                  <div className="space-y-1.5" id="zona-motivo-rechazo">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="input-motivo-rechazo" className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                        <LuCircleAlert className="w-4 h-4 text-red-600" />
-                        <span>Motivo de Rechazo de la Incidencia</span>
-                        <span className="text-red-500">*</span>
-                      </label>
-                      <span className={`text-[11px] font-mono ${motivoRechazo.trim().length >= 5 ? 'text-emerald-700 font-semibold' : 'text-gray-600'}`}>
-                        {motivoRechazo.trim().length} caracteres (mín. 5)
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-gray-500">
-                      Explica al reportante de manera clara y empática el por qué se desestima la incidencia (ej: "No es falla, el equipo estaba desconectado").
-                    </p>
-
-                    <textarea
-                      id="input-motivo-rechazo"
-                      rows={4}
-                      value={motivoRechazo}
-                      onChange={(e) => {
-                        setMotivoRechazo(e.target.value);
-                        if (errorValidacion) setErrorValidacion(null);
-                      }}
-                      disabled={isSubmitting}
-                      placeholder="Ej: No es falla técnica del equipo, se constató en terreno que el cable de poder se encontraba desconectado de la toma eléctrica de pared..."
-                      className="w-full p-3.5 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-red-500 focus:border-red-500 focus:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring outline-none text-sm text-gray-900 transition-all resize-y min-h-[120px]"
-                    />
-                  </div>
-
-                  {/* Sugerencias Rápidas de Motivo (Chips Táctiles) */}
-                  <div className="space-y-2 pt-1 border-t border-gray-100">
-                    <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider block">
-                      Motivos frecuentes (toca para seleccionar):
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {MOTIVOS_RECHAZO_FRECUENTES.map((motivo, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => {
-                            setMotivoRechazo(motivo);
-                            if (errorValidacion) setErrorValidacion(null);
-                          }}
-                          disabled={isSubmitting}
-                          className="px-2.5 py-1.5 rounded-lg text-xs bg-white border border-gray-200 text-gray-700 hover:border-red-400 hover:text-red-800 hover:bg-red-50 active:scale-95 transition-all text-left cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring"
-                        >
-                          {motivo}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                /* ============================================================ */
-                /* VISTA 2: FORMULARIO HABITUAL DE COMPLETAR MANTENIMIENTO */
-                /* ============================================================ */
-                <div className="space-y-5 animate-fadeIn">
+              <div className="space-y-5 animate-fadeIn">
                   {/* SECCIÓN 1: RESOLUCIÓN (OBLIGATORIO) */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
@@ -781,26 +568,15 @@ const ModalCierreMantenimiento = ({
                     )}
                   </div>
                 </div>
-              )}
             </>
           )}
         </div>
 
-        {/* PIE DEL MODAL CON ACCIONES SEGÚN EL MODO */}
         {esTecnicoAsignado && (
           <div className="bg-gray-50 border-t border-gray-200 px-5 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 flex-shrink-0">
             <div className="text-xs text-gray-500 flex items-center gap-1.5 order-2 sm:order-1">
-              {esModoRechazar ? (
-                <>
-                  <LuTriangleAlert className="w-4 h-4 text-red-600" />
-                  <span>Al confirmar, la incidencia pasará a <strong>Rechazada</strong></span>
-                </>
-              ) : (
-                <>
-                  <FiCheck className="w-4 h-4 text-emerald-600" />
-                  <span>Al confirmar, la incidencia pasará a <strong>Resuelta</strong></span>
-                </>
-              )}
+              <FiCheck className="w-4 h-4 text-emerald-600" />
+              <span>Al confirmar, la incidencia pasará a <strong>Resuelta</strong></span>
             </div>
 
             <div className="flex items-center gap-3 w-full sm:w-auto order-1 sm:order-2">
@@ -814,19 +590,16 @@ const ModalCierreMantenimiento = ({
                 Cancelar
               </button>
 
-              {/* BOTÓN PRINCIPAL SEGÚN EL MODO */}
               <button
                 type="button"
-                id={esModoRechazar ? 'btn-confirmar-rechazo-incidencia' : 'btn-confirmar-cierre-mantenimiento'}
-                aria-label={esModoRechazar ? 'Confirmar rechazo de incidencia' : 'Confirmar cierre de mantenimiento'}
-                onClick={esModoRechazar ? handleGuardarRechazo : handleGuardarCierre}
+                id="btn-confirmar-cierre-mantenimiento"
+                aria-label="Confirmar cierre de mantenimiento"
+                onClick={handleGuardarCierre}
                 disabled={isSubmitDisabled}
                 className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg font-bold text-sm text-white shadow-md hover:shadow-lg transition-all min-h-[48px] cursor-pointer ${
                   isSubmitDisabled
                     ? 'bg-gray-400 cursor-not-allowed opacity-60'
-                    : esModoRechazar
-                      ? 'bg-red-700 hover:bg-red-800 active:scale-98 shadow-red-700/20'
-                      : 'bg-primary hover:bg-primary-hover active:scale-98 shadow-primary/20'
+                    : 'bg-primary hover:bg-primary-hover active:scale-98 shadow-primary/20'
                 } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring`}
               >
                 {isSubmitting ? (
@@ -835,16 +608,12 @@ const ModalCierreMantenimiento = ({
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                     </svg>
-                    <span>{esModoRechazar ? 'Rechazando...' : 'Guardando Cierre...'}</span>
+                    <span>Guardando Cierre...</span>
                   </>
                 ) : (
                   <>
-                    {esModoRechazar ? (
-                      <LuTriangleAlert className="w-4 h-4" />
-                    ) : (
-                      <FiCheckCircle className="w-4 h-4" />
-                    )}
-                    <span>{esModoRechazar ? 'Confirmar Rechazo' : 'Guardar y Finalizar'}</span>
+                    <FiCheckCircle className="w-4 h-4" />
+                    <span>Guardar y Finalizar</span>
                   </>
                 )}
               </button>
