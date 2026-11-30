@@ -23,7 +23,7 @@ import {
   fetchActivosParaMantenimiento,
   fetchMantenimientos,
 } from '../services/mantenimientosService';
-import { useDraftState } from '../hooks/useDraftState';
+import { useDraftState, clearDrafts } from '../hooks/useDraftState';
 import {
   convertirDatetimeLocalChileAIso,
   esMismoDiaChile,
@@ -280,6 +280,7 @@ const PlanificarMantenimientoForm = ({ onCancel, initialAssetId }) => {
         'success'
       );
 
+      clearDrafts('mantenimiento');
       handleReset();
 
       if (onCancel) {

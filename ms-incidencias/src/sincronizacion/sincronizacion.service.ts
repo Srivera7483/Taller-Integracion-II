@@ -395,11 +395,15 @@ export class SincronizacionService {
     return idIncidencia;
   }
 
-  private normalizarPrioridad(
-    valor: any,
-  ): PrioridadIncidencia | undefined {
-    if (!valor) return PrioridadIncidencia.media;
-    const v = String(valor).toLowerCase();
+  private normalizarPrioridad(valor: unknown): PrioridadIncidencia {
+    if (valor === undefined || valor === null || valor === '') {
+      return PrioridadIncidencia.media;
+    }
+    const v = String(valor)
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
     switch (v) {
       case 'baja':
         return PrioridadIncidencia.baja;
@@ -407,8 +411,12 @@ export class SincronizacionService {
         return PrioridadIncidencia.media;
       case 'alta':
         return PrioridadIncidencia.alta;
+      case 'critica':
+        return PrioridadIncidencia.critica;
       default:
-        return PrioridadIncidencia.media;
+        throw new BadRequestException(
+          'prioridad debe ser una de: baja, media, alta o critica',
+        );
     }
   }
 }

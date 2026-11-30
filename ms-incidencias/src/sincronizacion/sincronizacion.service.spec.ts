@@ -166,4 +166,58 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
     expect(resultado.resumen).toEqual({ total: 1, exitosos: 1, errores: 0 });
     expect(resultado.detalle[0].recurso_id).toBe('ev-100');
   });
+
+  it('preserva prioridades baja, alta y critica (incluso con tilde) y rechaza prioridades desconocidas en lote', async () => {
+    (incidenciasServiceMock.crear as jest.Mock).mockResolvedValue({
+      id_incidencia: 'inc-critica-8e',
+    });
+
+    const resultado = await service.procesarLote(
+      [
+        {
+          id_accion_local: 'acc-prio-critica',
+          tipo: 'crear_incidencia',
+          payload: {
+            id_activo: 'activo-real-1',
+            titulo: 'Falla critica en tablero',
+            descripcion: 'Corte total en edificio central',
+            prioridad: 'Crítica',
+          },
+          timestamp_local: '2026-11-25T15:00:00.000Z',
+        },
+        {
+          id_accion_local: 'acc-prio-invalida',
+          tipo: 'crear_incidencia',
+          payload: {
+            id_activo: 'activo-real-1',
+            titulo: 'Falla con prioridad invalida',
+            descripcion: 'No debe degradarse silenciosamente a media',
+            prioridad: 'urgente_extrema',
+          },
+          timestamp_local: '2026-11-25T15:01:00.000Z',
+        },
+      ],
+      {
+        sub: 'rep-1',
+        email: 'rep@uct.cl',
+        permissions: ['incidencias:crear'],
+      },
+      'Bearer jwt-sync-123',
+    );
+
+    expect(resultado.statusCode).toBe(207);
+    expect(resultado.resumen).toEqual({ total: 2, exitosos: 1, errores: 1 });
+    expect(incidenciasServiceMock.crear).toHaveBeenCalledTimes(1);
+    expect(incidenciasServiceMock.crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id_activo: 'activo-real-1',
+        prioridad: 'critica',
+      }),
+      'rep-1',
+      'rep@uct.cl',
+      'Bearer jwt-sync-123',
+    );
+    expect(resultado.detalle[1].estado).toBe('ERROR');
+    expect(resultado.detalle[1].motivo).toContain('prioridad debe ser una de');
+  });
 });

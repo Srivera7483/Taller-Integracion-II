@@ -387,6 +387,15 @@ export class IncidenciasService {
         );
       }
 
+      const estadoActivo = String(data?.estado || '')
+        .trim()
+        .toUpperCase();
+      if (estadoActivo === 'DADO_DE_BAJA') {
+        throw new BadRequestException(
+          `El activo '${idLimpio}' se encuentra DADO_DE_BAJA y no admite nuevas incidencias.`,
+        );
+      }
+
       const edificio =
         data?.id_edificio ||
         data?.idEdificio ||

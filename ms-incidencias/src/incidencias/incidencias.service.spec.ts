@@ -1335,5 +1335,106 @@ const transaction = {
       expect(creada.id_incidencia).toBe('inc-ok-1');
       expect(httpGet).toHaveBeenCalledTimes(1);
     });
+
+    it('rechaza crear incidencia con HTTP 400 si el activo esta DADO_DE_BAJA sin abrir transacción', async () => {
+      const txMock = jest.fn();
+      const httpGet = jest.fn().mockReturnValue(
+        of({
+          status: 200,
+          data: {
+            id: '44444444-4444-4444-8444-444444444444',
+            nombre: 'Equipo dado de baja',
+            estado: 'DADO_DE_BAJA',
+          },
+        }),
+      );
+      const svc = new IncidenciasService(
+        { $transaction: txMock } as any,
+        { get: httpGet, post: jest.fn() } as any,
+      );
+
+      await expect(
+        svc.crear(
+          {
+            id_activo: '44444444-4444-4444-8444-444444444444',
+            titulo: 'Intento sobre activo dado de baja',
+            descripcion: 'No debe admitirse',
+          } as any,
+          'rep-1',
+        ),
+      ).rejects.toThrow(/DADO_DE_BAJA/);
+
+      expect(txMock).not.toHaveBeenCalled();
+    });
+
+    it('persiste prioridades baja, alta y critica al crear incidencia en estado Pendiente de revisión', async () => {
+      const httpGet = jest.fn().mockReturnValue(
+        of({
+          status: 200,
+          data: {
+            id: '55555555-5555-4555-8555-555555555555',
+            nombre: 'Switch Core',
+            estado: 'OPERATIVO',
+          },
+        }),
+      );
+      const httpPost = jest.fn().mockReturnValue(of({ status: 200 }));
+
+      for (const prioridad of ['baja', 'alta', 'critica'] as const) {
+        const createSpy = jest.fn().mockResolvedValue({ id_incidencia: `inc-${prioridad}` });
+        const prismaLocal = {
+          $transaction: jest.fn(async (cb: any) =>
+            cb({
+              estadoIncidencia: {
+                findFirst: jest
+                  .fn()
+                  .mockResolvedValue({ id_estado: 1, nombre_estado: 'Pendiente de revisión' }),
+              },
+              incidencias: {
+                create: createSpy,
+                findUnique: jest.fn().mockResolvedValue({
+                  id_incidencia: `inc-${prioridad}`,
+                  id_activo: '55555555-5555-4555-8555-555555555555',
+                  id_reportante: 'rep-1',
+                  titulo: `Falla ${prioridad}`,
+                  descripcion: 'Detalle de prioridad explicita',
+                  prioridad,
+                  fecha_creacion: new Date(),
+                  historial_estados: [
+                    {
+                      id_historial: 'h-1',
+                      id_estado: 1,
+                      fecha_creacion: new Date(),
+                      estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' },
+                    },
+                  ],
+                  evidencias: [],
+                  ordenes_trabajo: [],
+                }),
+              },
+              historialEstados: { create: jest.fn().mockResolvedValue({}) },
+            }),
+          ),
+        } as any;
+
+        const svc = new IncidenciasService(prismaLocal, { get: httpGet, post: httpPost } as any);
+        const creada = await svc.crear(
+          {
+            id_activo: '55555555-5555-4555-8555-555555555555',
+            titulo: `Falla ${prioridad}`,
+            descripcion: 'Detalle de prioridad explicita',
+            prioridad: prioridad as any,
+          } as any,
+          'rep-1',
+        );
+
+        expect(createSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ prioridad }),
+          }),
+        );
+        expect(creada.prioridad).toBe(prioridad);
+      }
+    });
   });
 });

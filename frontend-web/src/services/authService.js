@@ -2,6 +2,7 @@ import api from './api.js';
 import axios from 'axios';
 import { limpiarDatosOffline } from './storage/offlineDb.js';
 import { limpiarActivoTrazabilidadSesion } from '../utils/trazabilidadSessionStorage.js';
+import { clearAllDrafts } from '../hooks/useDraftState.js';
 
 /**
  * Servicio de gestión de autenticación, almacenamiento de tokens y control de sesión.
@@ -106,6 +107,21 @@ export const hasAllPermissions = (permissions) =>
   Array.isArray(permissions) &&
   permissions.every((permission) => getPermissions().includes(permission));
 
+const getUserIdentityKey = (usuario) => {
+  if (!usuario || typeof usuario !== 'object') return null;
+  const raw =
+    usuario.id_usuario ??
+    usuario.id ??
+    usuario.sub ??
+    usuario.userId ??
+    usuario.correo ??
+    usuario.email ??
+    null;
+  if (raw === null || raw === undefined) return null;
+  const normalized = String(raw).trim().toLowerCase();
+  return normalized || null;
+};
+
 /**
  * Limpia el estado de autenticación de forma integral y notifica el cierre de sesión.
  */
@@ -114,6 +130,7 @@ export const limpiarSesion = () => {
   localStorage.removeItem('refreshToken');
   localStorage.removeItem('refresh_token');
   localStorage.removeItem('usuario');
+  clearAllDrafts();
   limpiarActivoTrazabilidadSesion();
 
   const limpiezaPromise = limpiarDatosOffline().catch(() => false);
@@ -182,6 +199,13 @@ export const guardarSesion = ({ accessToken, refreshToken, usuario }) => {
     : Array.isArray(payload.permissions)
       ? payload.permissions
       : [];
+
+  // Si se inicia sesión con un usuario distinto al previo, descartar borradores del usuario anterior
+  const previousUserKey = getUserIdentityKey(existingUsuario);
+  const nextUserKey = getUserIdentityKey(baseUsuario);
+  if (previousUserKey && nextUserKey && previousUserKey !== nextUserKey) {
+    clearAllDrafts();
+  }
 
   localStorage.setItem('token', accessToken);
   if (refreshToken) {
