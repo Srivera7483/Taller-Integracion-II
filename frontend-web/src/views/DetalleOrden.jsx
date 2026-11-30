@@ -402,8 +402,12 @@ const DetalleOrden = () => {
                       : orden.id_activo
                     : 'Sin activo asociado'}
               </span>
-              {orden.incidencia_prioridad && (
+              {orden.incidencia_prioridad ? (
                 <StatusBadge status={orden.incidencia_prioridad} />
+              ) : (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-600 border border-gray-200">
+                  Sin clasificar
+                </span>
               )}
             </div>
           </div>
