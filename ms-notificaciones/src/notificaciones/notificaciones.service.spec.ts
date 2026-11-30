@@ -420,5 +420,24 @@ describe('NotificacionesService', () => {
       expect(spyOrden).toHaveBeenCalledTimes(1);
       expect(spyCritica).toHaveBeenCalledTimes(1);
     });
+
+    it('retorna status omitida (sin error ni DLQ) cuando MailService bloquea un correo por lista blanca', async () => {
+      mailServiceMock.enviarNotificacionIncidenciaCritica.mockResolvedValueOnce({
+        success: true,
+        blockedByWhitelist: true,
+        isFallback: false,
+      });
+
+      const res = await service.procesarIncidenciaCritica({
+        id_incidencia: 'inc-wl-1',
+        titulo: 'Falla de prueba',
+        descripcion: 'Correo de tercero bloqueado',
+        email: 'pepe@gmail.com',
+      });
+
+      expect(res.status).toBe('omitida');
+      expect(res.transient).toBe(false);
+      expect(res.error).toBeUndefined();
+    });
   });
 });

@@ -232,4 +232,153 @@ describe('MailService', () => {
       expect(sentArgs.html).toContain('&lt;b&gt;HTML&lt;/b&gt; &amp; &quot;comillas&quot;');
     });
   });
+
+  describe('lista blanca de destinatarios (SMTP_TEST_MODE / SMTP_ALLOWED_RECIPIENTS)', () => {
+    it('permite envío real solo a destinatarios autorizados (insensible a mayúsculas y formato Nombre <email>)', async () => {
+      configService.get.mockImplementation((key: string) => {
+        const envs: Record<string, string> = {
+          SMTP_HOST: 'smtp.gmail.com',
+          SMTP_PORT: '587',
+          SMTP_USER: 'test@institucion.edu',
+          SMTP_PASS: 'secret',
+          SMTP_TEST_MODE: 'true',
+          SMTP_ALLOWED_RECIPIENTS: ' Integrante1@UCT.cl , integrante2@uct.cl ',
+          NODE_ENV: 'production',
+        };
+        return envs[key];
+      });
+      service.inicializarTransporte();
+
+      expect(service.isTestModeEnabled()).toBe(true);
+      expect(service.getAllowedRecipients()).toEqual([
+        'integrante1@uct.cl',
+        'integrante2@uct.cl',
+      ]);
+
+      const resPermitido = await service.enviarCorreo({
+        to: 'Integrante Uno <integrante1@uct.cl>',
+        subject: 'Prueba autorizada',
+        html: '<p>OK</p>',
+      });
+
+      expect(resPermitido.success).toBe(true);
+      expect(resPermitido.blockedByWhitelist).toBeUndefined();
+      expect(mockTransporter.sendMail).toHaveBeenCalledTimes(1);
+      expect(mockTransporter.sendMail).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          to: 'integrante1@uct.cl',
+          subject: 'Prueba autorizada',
+        }),
+      );
+
+      const resMultiples = await service.enviarCorreo({
+        to: ' Integrante Uno <INTEGRANTE1@UCT.cl> ; integrante2@uct.cl ',
+        subject: 'Prueba múltiple autorizada',
+        html: '<p>OK</p>',
+      });
+
+      expect(resMultiples.success).toBe(true);
+      expect(resMultiples.blockedByWhitelist).toBeUndefined();
+      expect(mockTransporter.sendMail).toHaveBeenCalledTimes(2);
+      expect(mockTransporter.sendMail).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          to: 'integrante1@uct.cl, integrante2@uct.cl',
+          subject: 'Prueba múltiple autorizada',
+        }),
+      );
+    });
+
+    it('conserva el destinatario original cuando SMTP_TEST_MODE=false', async () => {
+      configService.get.mockImplementation((key: string) => {
+        const envs: Record<string, string> = {
+          SMTP_HOST: 'smtp.gmail.com',
+          SMTP_PORT: '587',
+          SMTP_USER: 'test@institucion.edu',
+          SMTP_PASS: 'secret',
+          SMTP_TEST_MODE: 'false',
+          SMTP_ALLOWED_RECIPIENTS: 'integrante1@uct.cl',
+          NODE_ENV: 'production',
+        };
+        return envs[key];
+      });
+      service.inicializarTransporte();
+
+      const destinatarioOriginal = 'Usuario Externo <externo@gmail.com>';
+      const res = await service.enviarCorreo({
+        to: destinatarioOriginal,
+        subject: 'Envío normal',
+        html: '<p>Normal</p>',
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.blockedByWhitelist).toBeUndefined();
+      expect(mockTransporter.sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: destinatarioOriginal,
+        }),
+      );
+    });
+
+    it('bloquea envío a correos externos no autorizados sin invocar Nodemailer ni lanzar error', async () => {
+      configService.get.mockImplementation((key: string) => {
+        const envs: Record<string, string> = {
+          SMTP_HOST: 'smtp.gmail.com',
+          SMTP_PORT: '587',
+          SMTP_USER: 'test@institucion.edu',
+          SMTP_PASS: 'secret',
+          SMTP_TEST_MODE: 'true',
+          SMTP_ALLOWED_RECIPIENTS: 'integrante1@uct.cl',
+          NODE_ENV: 'production',
+        };
+        return envs[key];
+      });
+      service.inicializarTransporte();
+
+      const resBloqueado = await service.enviarCorreo({
+        to: 'pepe@gmail.com',
+        subject: 'Notificación no autorizada',
+        html: '<p>No debe salir</p>',
+      });
+
+      expect(resBloqueado.success).toBe(true);
+      expect(resBloqueado.blockedByWhitelist).toBe(true);
+      expect(mockTransporter.sendMail).not.toHaveBeenCalled();
+
+      // Si hay mezcla de destinatario autorizado y uno externo, bloquea todo el envío
+      const resMixto = await service.enviarCorreo({
+        to: 'integrante1@uct.cl, pepe@gmail.com',
+        subject: 'Mixto',
+        html: '<p>No debe salir</p>',
+      });
+
+      expect(resMixto.blockedByWhitelist).toBe(true);
+      expect(mockTransporter.sendMail).not.toHaveBeenCalled();
+    });
+
+    it('aplica fail-closed y bloquea todos los envíos si SMTP_TEST_MODE=true y SMTP_ALLOWED_RECIPIENTS está vacío', async () => {
+      configService.get.mockImplementation((key: string) => {
+        const envs: Record<string, string> = {
+          SMTP_HOST: 'smtp.gmail.com',
+          SMTP_PORT: '587',
+          SMTP_USER: 'test@institucion.edu',
+          SMTP_PASS: 'secret',
+          SMTP_TEST_MODE: 'true',
+          SMTP_ALLOWED_RECIPIENTS: '   ',
+          NODE_ENV: 'production',
+        };
+        return envs[key];
+      });
+      service.inicializarTransporte();
+
+      const res = await service.enviarCorreo({
+        to: 'cualquiera@uct.cl',
+        subject: 'Bloqueo fail-closed',
+        html: '<p>Test</p>',
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.blockedByWhitelist).toBe(true);
+      expect(mockTransporter.sendMail).not.toHaveBeenCalled();
+    });
+  });
 });

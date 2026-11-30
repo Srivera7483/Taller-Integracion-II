@@ -16,6 +16,7 @@ export interface MailSendResult {
   messageId?: string;
   error?: string;
   isFallback: boolean;
+  blockedByWhitelist?: boolean;
 }
 
 export interface IncidenciaCriticaMailData {
@@ -64,11 +65,44 @@ export class MailService implements OnModuleInit {
   private isFallbackMode = false;
   private defaultFrom = 'InfraManager <notificaciones@institucion.edu>';
   private currentEnv = 'development';
+  private smtpTestMode = false;
+  private allowedRecipients = new Set<string>();
 
   constructor(private readonly configService: ConfigService) { }
 
   onModuleInit(): void {
     this.inicializarTransporte();
+  }
+
+  private parsearListaBlanca(raw?: string): Set<string> {
+    const resultado = new Set<string>();
+    if (!raw || typeof raw !== 'string') {
+      return resultado;
+    }
+    for (const item of raw.split(/[,;]/)) {
+      const correo = this.extraerCorreoNormalizado(item);
+      if (correo) {
+        resultado.add(correo);
+      }
+    }
+    return resultado;
+  }
+
+  private extraerCorreoNormalizado(raw?: string): string | null {
+    if (!raw || typeof raw !== 'string') return null;
+    const limpio = raw.trim();
+    if (!limpio) return null;
+    const matchAngulares = limpio.match(/<([^<>@\s]+@[^<>@\s]+\.[^<>@\s]+)>/);
+    const candidato = (matchAngulares ? matchAngulares[1] : limpio).trim().toLowerCase();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidato) ? candidato : null;
+  }
+
+  private extraerDestinatarios(to: string): string[] {
+    if (!to || typeof to !== 'string') return [];
+    return to
+      .split(/[,;]/)
+      .map((parte) => this.extraerCorreoNormalizado(parte))
+      .filter((correo): correo is string => Boolean(correo));
   }
 
   inicializarTransporte(): void {
@@ -81,6 +115,25 @@ export class MailService implements OnModuleInit {
     const configuredFrom = this.configService.get<string>('MAIL_FROM');
     const rawEnv = this.configService.get<string>('NODE_ENV') ?? process.env.NODE_ENV ?? 'development';
     this.currentEnv = rawEnv.toLowerCase();
+
+    const rawTestMode = this.configService.get<string>('SMTP_TEST_MODE');
+    this.smtpTestMode =
+      typeof rawTestMode === 'string' && rawTestMode.trim().toLowerCase() === 'true';
+    this.allowedRecipients = this.parsearListaBlanca(
+      this.configService.get<string>('SMTP_ALLOWED_RECIPIENTS'),
+    );
+
+    if (this.smtpTestMode) {
+      if (this.allowedRecipients.size === 0) {
+        this.logger.warn(
+          '[SMTP_WHITELIST] SMTP_TEST_MODE=true pero SMTP_ALLOWED_RECIPIENTS está vacío. Se bloquearán todos los envíos salientes (fail-closed).',
+        );
+      } else {
+        this.logger.log(
+          `[SMTP_WHITELIST] SMTP_TEST_MODE=true activo con ${this.allowedRecipients.size} destinatario(s) autorizado(s).`,
+        );
+      }
+    }
 
     if (configuredFrom) {
       this.defaultFrom = configuredFrom;
@@ -117,7 +170,55 @@ export class MailService implements OnModuleInit {
     return this.transporter !== null;
   }
 
+  isTestModeEnabled(): boolean {
+    return this.smtpTestMode;
+  }
+
+  getAllowedRecipients(): string[] {
+    return Array.from(this.allowedRecipients);
+  }
+
+  private resolverDestinatariosAutorizados(destinatario: string): string[] | null {
+    if (this.allowedRecipients.size === 0) {
+      return null;
+    }
+    const destinatarios = this.extraerDestinatarios(destinatario);
+    if (destinatarios.length === 0) {
+      return null;
+    }
+    const todosPermitidos = destinatarios.every((correo) =>
+      this.allowedRecipients.has(correo),
+    );
+    return todosPermitidos ? destinatarios : null;
+  }
+
+  esDestinatarioPermitido(destinatario: string): boolean {
+    if (!this.smtpTestMode) {
+      return true;
+    }
+    return this.resolverDestinatariosAutorizados(destinatario) !== null;
+  }
+
   async enviarCorreo(options: SendMailOptions): Promise<MailSendResult> {
+    let destinatarioFinal = options.to;
+
+    if (this.smtpTestMode) {
+      const destinatariosAutorizados = this.resolverDestinatariosAutorizados(
+        options.to,
+      );
+      if (!destinatariosAutorizados) {
+        this.logger.warn(
+          `[SMTP_WHITELIST] Envío omitido hacia '${options.to}' (SMTP_TEST_MODE=true: destinatario no autorizado en SMTP_ALLOWED_RECIPIENTS).`,
+        );
+        return {
+          success: true,
+          blockedByWhitelist: true,
+          isFallback: false,
+        };
+      }
+      destinatarioFinal = destinatariosAutorizados.join(', ');
+    }
+
     if (!this.transporter) {
       const errorMsg = `Transporte SMTP no configurado en entorno '${this.currentEnv}'. El envío real fue denegado y no se permite simulación en este entorno.`;
       this.logger.error(errorMsg);
@@ -131,14 +232,14 @@ export class MailService implements OnModuleInit {
     try {
       const info = await this.transporter.sendMail({
         from: options.from || this.defaultFrom,
-        to: options.to,
+        to: destinatarioFinal,
         subject: options.subject,
         html: options.html,
         text: options.text || this.stripHtml(options.html),
       });
 
       this.logger.log(
-        `[SMTP REAL] Correo enviado a: ${options.to} | ID: ${info.messageId}`,
+        `[SMTP REAL] Correo enviado a: ${destinatarioFinal} | ID: ${info.messageId}`,
       );
 
       return {
@@ -149,7 +250,7 @@ export class MailService implements OnModuleInit {
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       this.logger.error(
-        `Error enviando correo a ${options.to}: ${errorMsg}`,
+        `Error enviando correo a ${destinatarioFinal}: ${errorMsg}`,
       );
       return {
         success: false,

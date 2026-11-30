@@ -15,7 +15,7 @@ import {
   PrioridadNotificacion,
 } from '../rabbitmq/dto/notificacion-evento.dto';
 
-export type EstadoNotificacion = 'ENVIADO' | 'SIMULADO' | 'FALLIDO';
+export type EstadoNotificacion = 'ENVIADO' | 'SIMULADO' | 'OMITIDO' | 'FALLIDO';
 
 export type TipoEventoNotificacion =
   | 'INCIDENCIA_CRITICA'
@@ -26,7 +26,7 @@ export type TipoEventoNotificacion =
   | 'GENERAL';
 
 export interface EnvioNotificacionResult {
-  status: 'enviada' | 'fallida';
+  status: 'enviada' | 'omitida' | 'fallida';
   idNotificacion?: string;
   error?: string;
   fallback: boolean;
@@ -101,30 +101,13 @@ export class NotificacionesService {
       text: payload.cuerpoMensaje,
     });
 
-    const estadoFinal: EstadoNotificacion = !sendResult.success
-      ? 'FALLIDO'
-      : sendResult.isFallback
-        ? 'SIMULADO'
-        : 'ENVIADO';
-
-    this.registrarLogEstructurado({
+    return this.finalizarResultadoEnvio({
+      sendResult,
       correlationId,
       evento: 'GENERAL',
       destinatario,
       asunto: payload.asunto,
-      estado: estadoFinal,
-      messageId: sendResult.messageId,
-      error: sendResult.error,
-      timestamp: new Date().toISOString(),
     });
-
-    return {
-      status: sendResult.success ? 'enviada' : 'fallida',
-      idNotificacion: correlationId,
-      error: sendResult.error,
-      fallback: sendResult.isFallback,
-      transient: !sendResult.success ? this.determinarSiErrorEsTransitorio(sendResult.error) : false,
-    };
   }
 
   /**
@@ -185,30 +168,13 @@ export class NotificacionesService {
       mailData,
     );
 
-    const estadoFinal: EstadoNotificacion = !sendResult.success
-      ? 'FALLIDO'
-      : sendResult.isFallback
-        ? 'SIMULADO'
-        : 'ENVIADO';
-
-    this.registrarLogEstructurado({
+    return this.finalizarResultadoEnvio({
+      sendResult,
       correlationId,
       evento: 'INCIDENCIA_CRITICA',
       destinatario,
       asunto: `[ALERTA CRÍTICA] Incidencia #${idIncidencia.slice(0, 8)}: ${titulo}`,
-      estado: estadoFinal,
-      messageId: sendResult.messageId,
-      error: sendResult.error,
-      timestamp: new Date().toISOString(),
     });
-
-    return {
-      status: sendResult.success ? 'enviada' : 'fallida',
-      idNotificacion: correlationId,
-      error: sendResult.error,
-      fallback: sendResult.isFallback,
-      transient: !sendResult.success ? this.determinarSiErrorEsTransitorio(sendResult.error) : false,
-    };
   }
 
   /**
@@ -267,30 +233,13 @@ export class NotificacionesService {
       mailData,
     );
 
-    const estadoFinal: EstadoNotificacion = !sendResult.success
-      ? 'FALLIDO'
-      : sendResult.isFallback
-        ? 'SIMULADO'
-        : 'ENVIADO';
-
-    this.registrarLogEstructurado({
+    return this.finalizarResultadoEnvio({
+      sendResult,
       correlationId,
       evento: 'ORDEN_ASIGNADA',
       destinatario,
       asunto: `[ORDEN ASIGNADA] Orden #${idOrden.slice(0, 8)} asignada`,
-      estado: estadoFinal,
-      messageId: sendResult.messageId,
-      error: sendResult.error,
-      timestamp: new Date().toISOString(),
     });
-
-    return {
-      status: sendResult.success ? 'enviada' : 'fallida',
-      idNotificacion: correlationId,
-      error: sendResult.error,
-      fallback: sendResult.isFallback,
-      transient: !sendResult.success ? this.determinarSiErrorEsTransitorio(sendResult.error) : false,
-    };
   }
 
   /**
@@ -377,30 +326,13 @@ export class NotificacionesService {
       mailData,
     );
 
-    const estadoFinal: EstadoNotificacion = !sendResult.success
-      ? 'FALLIDO'
-      : sendResult.isFallback
-        ? 'SIMULADO'
-        : 'ENVIADO';
-
-    this.registrarLogEstructurado({
+    return this.finalizarResultadoEnvio({
+      sendResult,
       correlationId,
       evento: 'INCIDENCIA_RESUELTA',
       destinatario,
       asunto: `[ACTUALIZACIÓN] Incidencia #${idIncidencia.slice(0, 8)}: ${nuevoEstado}`,
-      estado: estadoFinal,
-      messageId: sendResult.messageId,
-      error: sendResult.error,
-      timestamp: new Date().toISOString(),
     });
-
-    return {
-      status: sendResult.success ? 'enviada' : 'fallida',
-      idNotificacion: correlationId,
-      error: sendResult.error,
-      fallback: sendResult.isFallback,
-      transient: !sendResult.success ? this.determinarSiErrorEsTransitorio(sendResult.error) : false,
-    };
   }
 
   /**
@@ -465,30 +397,13 @@ export class NotificacionesService {
         mailData,
       );
 
-    const estadoFinal: EstadoNotificacion = !sendResult.success
-      ? 'FALLIDO'
-      : sendResult.isFallback
-        ? 'SIMULADO'
-        : 'ENVIADO';
-
-    this.registrarLogEstructurado({
+    return this.finalizarResultadoEnvio({
+      sendResult,
       correlationId,
       evento: 'MANTENIMIENTO_PREVENTIVO',
       destinatario,
       asunto: `[MANTENIMIENTO PREVENTIVO] Activo ${nombreActivo}`,
-      estado: estadoFinal,
-      messageId: sendResult.messageId,
-      error: sendResult.error,
-      timestamp: new Date().toISOString(),
     });
-
-    return {
-      status: sendResult.success ? 'enviada' : 'fallida',
-      idNotificacion: correlationId,
-      error: sendResult.error,
-      fallback: sendResult.isFallback,
-      transient: !sendResult.success ? this.determinarSiErrorEsTransitorio(sendResult.error) : false,
-    };
   }
 
   private readonly correlacionesProcesadas = new Map<string, number>();
@@ -600,30 +515,13 @@ export class NotificacionesService {
           text: dto.cuerpo,
         });
 
-        const estadoFinal: EstadoNotificacion = !sendResult.success
-          ? 'FALLIDO'
-          : sendResult.isFallback
-            ? 'SIMULADO'
-            : 'ENVIADO';
-
-        this.registrarLogEstructurado({
+        return this.finalizarResultadoEnvio({
+          sendResult,
           correlationId,
           evento: 'GENERAL',
           destinatario,
           asunto: dto.asunto,
-          estado: estadoFinal,
-          messageId: sendResult.messageId,
-          error: sendResult.error,
-          timestamp: new Date().toISOString(),
         });
-
-        return {
-          status: sendResult.success ? 'enviada' : 'fallida',
-          idNotificacion: correlationId,
-          error: sendResult.error,
-          fallback: sendResult.isFallback,
-          transient: !sendResult.success ? this.determinarSiErrorEsTransitorio(sendResult.error) : false,
-        };
       }
     }
   }
@@ -727,6 +625,55 @@ export class NotificacionesService {
     return patronesTransitorios.some((patron) => errorLower.includes(patron));
   }
 
+  private finalizarResultadoEnvio(params: {
+    sendResult: MailSendResult;
+    correlationId: string;
+    evento: TipoEventoNotificacion;
+    destinatario: string;
+    asunto: string;
+  }): EnvioNotificacionResult {
+    const { sendResult, correlationId, evento, destinatario, asunto } = params;
+    const omitidoPorListaBlanca = Boolean(sendResult.blockedByWhitelist);
+
+    const estadoFinal: EstadoNotificacion = !sendResult.success
+      ? 'FALLIDO'
+      : omitidoPorListaBlanca
+        ? 'OMITIDO'
+        : sendResult.isFallback
+          ? 'SIMULADO'
+          : 'ENVIADO';
+
+    this.registrarLogEstructurado({
+      correlationId,
+      evento,
+      destinatario,
+      asunto,
+      estado: estadoFinal,
+      messageId: sendResult.messageId,
+      error: sendResult.error,
+      timestamp: new Date().toISOString(),
+    });
+
+    if (omitidoPorListaBlanca) {
+      return {
+        status: 'omitida',
+        idNotificacion: correlationId,
+        fallback: false,
+        transient: false,
+      };
+    }
+
+    return {
+      status: sendResult.success ? 'enviada' : 'fallida',
+      idNotificacion: correlationId,
+      error: sendResult.error,
+      fallback: sendResult.isFallback,
+      transient: !sendResult.success
+        ? this.determinarSiErrorEsTransitorio(sendResult.error)
+        : false,
+    };
+  }
+
   private registrarLogEstructurado(datos: NotificacionLogEstructurado): void {
     const payloadConIntentos: NotificacionLogEstructurado = {
       ...datos,
@@ -735,6 +682,8 @@ export class NotificacionesService {
     const payloadJson = JSON.stringify(payloadConIntentos);
     if (datos.estado === 'FALLIDO') {
       this.logger.error(`[NOTIFICACION_AUDITORIA] ${payloadJson}`);
+    } else if (datos.estado === 'OMITIDO') {
+      this.logger.warn(`[NOTIFICACION_AUDITORIA] ${payloadJson}`);
     } else {
       this.logger.log(`[NOTIFICACION_AUDITORIA] ${payloadJson}`);
     }
