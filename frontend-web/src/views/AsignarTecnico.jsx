@@ -23,7 +23,7 @@ import { formatearFechaChile, formatearHoraChile } from '../utils/fechaChile';
 const ESTADOS_CERRADOS = ['resuelta', 'verificada', 'completada', 'cerrada', 'rechazada', 'cancelada'];
 
 const AsignarTecnico = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
 
   const [incidencias, setIncidencias] = useState([]);
@@ -195,6 +195,12 @@ const AsignarTecnico = () => {
       };
 
       clearDrafts('asignacion');
+      // Elimina incidenciaId de la URL para que el efecto de preselección no vuelva a seleccionar la incidencia tras recargar datos.
+      if (searchParams.has('incidenciaId')) {
+        const parametrosActualizados = new URLSearchParams(searchParams);
+        parametrosActualizados.delete('incidenciaId');
+        setSearchParams(parametrosActualizados, { replace: true });
+      }
       setSelectedIncidenciaId('');
       setSelectedTecnicoId('');
       setOrdenEmitida(datosOrdenEmitida);

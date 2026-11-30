@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FiX,
   FiCheckCircle,
@@ -235,7 +236,7 @@ const ModalCierreMantenimiento = ({
     setIsSubmitting(false);
   };
 
-  return (
+  return createPortal(
     <div
       id="modal-cierre-mantenimiento-overlay"
       className="fixed inset-0 z-50 overflow-y-auto bg-gray-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 md:p-6 animate-fadeIn"
@@ -446,7 +447,8 @@ const ModalCierreMantenimiento = ({
         onCancel={handleCancelarOffline}
         isSubmitting={isSubmitting}
       />
-    </div>
+    </div>,
+    document.body,
   );
 };
 

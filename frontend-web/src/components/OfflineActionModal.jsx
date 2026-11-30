@@ -1,5 +1,6 @@
 /* oxlint-disable react/only-export-components */
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { FiWifiOff, FiClock, FiCheck, FiX, FiInfo } from 'react-icons/fi';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
@@ -203,7 +204,7 @@ const OfflineActionModal = ({
     }
   };
 
-  return (
+  return createPortal(
     <div
       ref={dialogRef}
       tabIndex={-1}
@@ -256,7 +257,8 @@ const OfflineActionModal = ({
           cancelText={cancelText}
         />
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 
