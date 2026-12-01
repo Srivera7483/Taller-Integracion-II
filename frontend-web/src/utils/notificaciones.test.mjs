@@ -4,6 +4,8 @@ import {
   debeRecibirNotificacion,
   normalizarEventoNotificacion,
   generarClaveDeduplicacion,
+  agregarNotificacionSinDuplicados,
+  ordenarNotificacionesPorFechaDesc,
 } from './notificaciones.js';
 
 const supervisor = { id_usuario: 'sup-1', rol: 'SUPERVISOR' };
@@ -79,4 +81,40 @@ test('Notificaciones: asignación y reasignación de orden llegan solo al técni
   const notifTecnico = normalizarEventoNotificacion(payloadOrden, 'incidencia_actualizada', tecnicoA);
   assert.equal(notifTecnico.titulo, 'Asignación de orden');
   assert.match(notifTecnico.mensaje, /Te han asignado/);
+});
+
+test('Notificaciones: ordena siempre de la más reciente a la más antigua al hidratar e insertar', () => {
+  const nAntigua = {
+    id: 'n-1',
+    claveDeduplicacion: 'k-1',
+    timestamp: '2026-11-28T10:00:00.000Z',
+  };
+  const nMedia = {
+    id: 'n-2',
+    claveDeduplicacion: 'k-2',
+    timestamp: '2026-11-30T15:00:00.000Z',
+  };
+  const nReciente = {
+    id: 'n-3',
+    claveDeduplicacion: 'k-3',
+    timestamp: '2026-12-01T18:30:00.000Z',
+  };
+
+  // Simula hidratación iterando sobre un arreglo ya ordenado descendente (antes invertía el orden)
+  let lista = [];
+  for (const alerta of [nReciente, nMedia, nAntigua]) {
+    lista = agregarNotificacionSinDuplicados(lista, alerta);
+  }
+
+  assert.deepEqual(
+    lista.map((n) => n.id),
+    ['n-3', 'n-2', 'n-1'],
+  );
+
+  // También corrige listas previamente desordenadas provenientes de localStorage
+  const reparada = ordenarNotificacionesPorFechaDesc([nAntigua, nReciente, nMedia]);
+  assert.deepEqual(
+    reparada.map((n) => n.id),
+    ['n-3', 'n-2', 'n-1'],
+  );
 });

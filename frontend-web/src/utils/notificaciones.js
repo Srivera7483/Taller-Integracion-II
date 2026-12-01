@@ -596,6 +596,24 @@ export const normalizarEventoNotificacion = (payload, eventName = 'evento', usua
 };
 
 /**
+ * Ordena una lista de notificaciones cronológicamente de la más reciente a la más antigua.
+ * Mantiene estabilidad para elementos sin marca de tiempo válida.
+ *
+ * @param {Array<Object>} lista
+ * @returns {Array<Object>}
+ */
+export const ordenarNotificacionesPorFechaDesc = (lista = []) => {
+  if (!Array.isArray(lista)) return [];
+  return [...lista].sort((a, b) => {
+    const tsA = a?.timestamp ? new Date(a.timestamp).getTime() : 0;
+    const tsB = b?.timestamp ? new Date(b.timestamp).getTime() : 0;
+    const validA = Number.isNaN(tsA) ? 0 : tsA;
+    const validB = Number.isNaN(tsB) ? 0 : tsB;
+    return validB - validA;
+  });
+};
+
+/**
  * Inserta una nueva notificación únicamente si no existe ya un registro equivalente,
  * eliminando duplicados provocados por salas múltiples, alias de eventos o re-emisiones.
  *
@@ -663,7 +681,7 @@ export const agregarNotificacionSinDuplicados = (listaActual = [], nuevaNotif) =
     return true;
   });
 
-  return [nuevaNotif, ...listaLimpia];
+  return ordenarNotificacionesPorFechaDesc([nuevaNotif, ...listaLimpia]);
 };
 
 /**
@@ -789,12 +807,6 @@ export const hidratarNotificacionesDesdeApi = async (usuario, clienteApi) => {
     // Si falla la red silenciosamente retorna lo recolectado
   }
 
-  // Ordenar cronológicamente descendente
-  notificacionesCargadas.sort((a, b) => {
-    const tsA = new Date(a.timestamp || 0).getTime();
-    const tsB = new Date(b.timestamp || 0).getTime();
-    return tsB - tsA;
-  });
-
-  return notificacionesCargadas;
+  // Ordenar cronológicamente descendente (más reciente primero)
+  return ordenarNotificacionesPorFechaDesc(notificacionesCargadas);
 };

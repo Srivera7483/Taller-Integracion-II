@@ -21,6 +21,7 @@ import {
   marcarTodasComoLeidas,
   marcarNotificacionComoLeida,
   agregarNotificacionSinDuplicados,
+  ordenarNotificacionesPorFechaDesc,
   debeRecibirNotificacion,
   obtenerStorageKeyNotificaciones,
   obtenerRolUsuarioActual,
@@ -37,6 +38,7 @@ export {
   marcarTodasComoLeidas,
   marcarNotificacionComoLeida,
   agregarNotificacionSinDuplicados,
+  ordenarNotificacionesPorFechaDesc,
   debeRecibirNotificacion,
   obtenerStorageKeyNotificaciones,
   obtenerRolUsuarioActual,
@@ -63,14 +65,14 @@ const NotificacionesDropdown = ({
         if (guardadas) {
           const parsed = JSON.parse(guardadas);
           if (Array.isArray(parsed)) {
-            return parsed;
+            return ordenarNotificacionesPorFechaDesc(parsed);
           }
         }
       }
     } catch {
       // Ignorar errores de lectura en storage
     }
-    return initialNotifications;
+    return ordenarNotificacionesPorFechaDesc(initialNotifications);
   });
   const [animarRebote, setAnimarRebote] = useState(false);
   const dropdownRef = useRef(null);
@@ -82,11 +84,11 @@ const NotificacionesDropdown = ({
     notificacionesRef.current = notificaciones;
   }, [notificaciones]);
 
-  // Lista acotada sincronizada 1:1 con el contador del badge y la persistencia local
-  const ultimasNotificaciones = useMemo(
-    () => (typeof maxDisplay === 'number' && maxDisplay > 0 ? notificaciones.slice(0, maxDisplay) : notificaciones),
-    [notificaciones, maxDisplay],
-  );
+  // Lista acotada sincronizada 1:1 con el contador del badge y ordenada de más reciente a más antigua
+  const ultimasNotificaciones = useMemo(() => {
+    const ordenadas = ordenarNotificacionesPorFechaDesc(notificaciones);
+    return typeof maxDisplay === 'number' && maxDisplay > 0 ? ordenadas.slice(0, maxDisplay) : ordenadas;
+  }, [notificaciones, maxDisplay]);
 
   // Cuenta notificaciones no leídas exclusivamente sobre las notificaciones accesibles en la lista
   const noLeidas = useMemo(
@@ -107,13 +109,13 @@ const NotificacionesDropdown = ({
         if (guardadas) {
           const parsed = JSON.parse(guardadas);
           if (Array.isArray(parsed)) {
-            setNotificaciones(parsed);
+            setNotificaciones(ordenarNotificacionesPorFechaDesc(parsed));
             return;
           }
         }
       } catch {}
     }
-    setNotificaciones(initialNotifications);
+    setNotificaciones(ordenarNotificacionesPorFechaDesc(initialNotifications));
   }, [idUsuarioActual]);
 
   // Hidratar notificaciones iniciales desde PostgreSQL vía API Gateway (Opción A) ante carga en frío o inicio de sesión
@@ -146,7 +148,7 @@ const NotificacionesDropdown = ({
               resultado = agregarNotificacionSinDuplicados(resultado, alerta);
             }
           }
-          return resultado;
+          return ordenarNotificacionesPorFechaDesc(resultado);
         });
       } catch {
         // En caso de fallo de red, mantener el estado local silenciosamente
