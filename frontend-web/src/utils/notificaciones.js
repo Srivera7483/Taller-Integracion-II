@@ -684,6 +684,40 @@ export const agregarNotificacionSinDuplicados = (listaActual = [], nuevaNotif) =
   return ordenarNotificacionesPorFechaDesc([nuevaNotif, ...listaLimpia]);
 };
 
+const ESTADOS_HITO_HIDRATACION = new Set(['resuelta', 'verificada', 'cerrada']);
+const IDS_ESTADO_HITO_HIDRATACION = new Set([6, 7, 8]);
+
+const construirNotificacionEstadoHito = (inc, usuario) => {
+  if (!inc) return null;
+  const estadoObj = typeof inc.estado === 'object' && inc.estado !== null ? inc.estado : null;
+  const idEstado = Number(estadoObj?.id_estado ?? inc.id_estado);
+  const nombreEstado = String(estadoObj?.nombre_estado || (typeof inc.estado === 'string' ? inc.estado : '')).trim();
+  const nombreNorm = nombreEstado
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (!IDS_ESTADO_HITO_HIDRATACION.has(idEstado) && !ESTADOS_HITO_HIDRATACION.has(nombreNorm)) {
+    return null;
+  }
+
+  const etiquetaEstado =
+    nombreEstado ||
+    (idEstado === 6 ? 'Resuelta' : idEstado === 7 ? 'Verificada' : 'Cerrada');
+
+  const payloadEstado = {
+    id_incidencia: inc.id_incidencia,
+    titulo: inc.titulo,
+    id_reportante: inc.id_reportante,
+    nuevo_estado: etiquetaEstado,
+    usuario_responsable: inc.nombre_usuario_ultimo_cambio || inc.nombre_tecnico || 'el sistema',
+    timestamp: inc.fecha_ultimo_cambio || inc.fecha_creacion,
+    tipo_evento: 'CAMBIO_ESTADO',
+  };
+
+  return normalizarEventoNotificacion(payloadEstado, 'estado_cambiado', usuario);
+};
+
 /**
  * Hidrata las notificaciones iniciales consultando los registros reales en PostgreSQL
  * a través del API Gateway según el rol del usuario autenticado (Opción A).
@@ -738,6 +772,16 @@ export const hidratarNotificacionesDesdeApi = async (usuario, clienteApi) => {
         };
         const notif = normalizarEventoNotificacion(payload, 'orden_asignada', usuario);
         if (notif) notificacionesCargadas.push(notif);
+
+        const notifEstado = construirNotificacionEstadoHito(
+          {
+            ...inc,
+            id_incidencia: ot.id_incidencia || inc.id_incidencia,
+            titulo: inc.titulo || ot.titulo || ot.incidencia_titulo,
+          },
+          usuario,
+        );
+        if (notifEstado) notificacionesCargadas.push(notifEstado);
       }
     } else if (rol === 'SUPERVISOR' || rol === 'ADMINISTRADOR') {
       // 2. Obtener órdenes solo si posee permiso PBAC `ordenes:asignar` (evita 403 en ADMINISTRADOR)
@@ -781,10 +825,13 @@ export const hidratarNotificacionesDesdeApi = async (usuario, clienteApi) => {
           };
           const notif = normalizarEventoNotificacion(payload, 'nueva_incidencia', usuario);
           if (notif) notificacionesCargadas.push(notif);
+
+          const notifEstado = construirNotificacionEstadoHito(inc, usuario);
+          if (notifEstado) notificacionesCargadas.push(notifEstado);
         }
       } catch {}
     } else {
-      // 3. Reportante: incidencias creadas por él
+      // 3. Reportante: incidencias creadas por él y sus hitos de resolución/cierre
       try {
         const resInc = await clienteApi.get('/incidencias?limit=10', opcionesSilenciosas);
         const incidencias = resInc.data?.datos || resInc.data?.data || (Array.isArray(resInc.data) ? resInc.data : []);
@@ -799,6 +846,9 @@ export const hidratarNotificacionesDesdeApi = async (usuario, clienteApi) => {
             };
             const notif = normalizarEventoNotificacion(payload, 'nueva_incidencia', usuario);
             if (notif) notificacionesCargadas.push(notif);
+
+            const notifEstado = construirNotificacionEstadoHito(inc, usuario);
+            if (notifEstado) notificacionesCargadas.push(notifEstado);
           }
         }
       } catch {}

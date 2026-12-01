@@ -6,6 +6,7 @@ import {
   generarClaveDeduplicacion,
   agregarNotificacionSinDuplicados,
   ordenarNotificacionesPorFechaDesc,
+  hidratarNotificacionesDesdeApi,
 } from './notificaciones.js';
 
 const supervisor = { id_usuario: 'sup-1', rol: 'SUPERVISOR' };
@@ -117,4 +118,46 @@ test('Notificaciones: ordena siempre de la más reciente a la más antigua al hi
     reparada.map((n) => n.id),
     ['n-3', 'n-2', 'n-1'],
   );
+});
+
+test('Notificaciones: hidratarNotificacionesDesdeApi incluye cambios de estado clave (Resuelta, Verificada, Cerrada)', async () => {
+  const clienteApiMock = {
+    get: async (url) => {
+      if (url.startsWith('/ordenes-trabajo')) {
+        return { data: { data: [] } };
+      }
+      return {
+        data: {
+          datos: [
+            {
+              id_incidencia: 'inc-res-1',
+              titulo: 'Falla eléctrica en Lab 2',
+              id_reportante: 'rep-1',
+              fecha_creacion: '2026-12-01T10:00:00.000Z',
+              fecha_ultimo_cambio: '2026-12-01T15:00:00.000Z',
+              nombre_usuario_ultimo_cambio: 'Matías Rojas',
+              estado: { id_estado: 6, nombre_estado: 'Resuelta' },
+            },
+            {
+              id_incidencia: 'inc-pend-2',
+              titulo: 'Proyector descalibrado',
+              id_reportante: 'rep-1',
+              fecha_creacion: '2026-12-01T12:00:00.000Z',
+              estado: { id_estado: 1, nombre_estado: 'Pendiente de revisión' },
+            },
+          ],
+        },
+      };
+    },
+  };
+
+  const resultado = await hidratarNotificacionesDesdeApi(supervisor, clienteApiMock);
+
+  assert.equal(resultado.length, 3);
+  // Más reciente primero: Resuelta (15:00) -> Nueva inc-pend-2 (12:00) -> Nueva inc-res-1 (10:00)
+  assert.equal(resultado[0].tipo, 'estado');
+  assert.match(resultado[0].mensaje, /Resuelta/);
+  assert.match(resultado[0].detalle, /Matías Rojas/);
+  assert.equal(resultado[1].idReferencia, 'inc-pend-2');
+  assert.equal(resultado[2].idReferencia, 'inc-res-1');
 });
