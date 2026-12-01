@@ -263,7 +263,7 @@ const aplicarRespuestaLote = async (acciones, respuesta, resumen) => {
   const status = Number(respuesta?.status);
   const data = respuesta?.data;
 
-  if (status === 200 || status === 207) {
+  if (status === 200 || status === 201 || status === 207) {
     const detalle = new Map(
       (Array.isArray(data?.detalle) ? data.detalle : []).map((item) => [
         String(item.id_accion_local),

@@ -549,15 +549,60 @@ describe('SincronizacionService (TAL-192 / TAL-193 Concurrencia Optimista)', () 
       where: { id_incidencia: 'inc-paridad-1', fecha_cierre: null },
       data: { fecha_cierre: expect.any(Date) },
     });
-    expect(emitirEfectosSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        idEstadoNuevo: 6,
-        usuarioId: 'tec-1',
-        comentario: 'Lámpara sustituida offline',
-        incidencia: expect.objectContaining({
-          diagnostico_tecnico: 'Lámpara quemada',
+      expect(emitirEfectosSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          idEstadoNuevo: 6,
+          usuarioId: 'tec-1',
+          comentario: 'Lámpara sustituida offline',
+          incidencia: expect.objectContaining({
+            diagnostico_tecnico: 'Lámpara quemada',
+          }),
         }),
-      }),
-    );
+      );
+    });
+
+  it('evita duplicar incidencias cuando se reenvia el mismo id_accion_local (idempotencia)', async () => {
+    const crearSpy = jest.fn().mockResolvedValue({ id_incidencia: 'inc-creada-unica' });
+    const prismaLocal = {} as unknown as PrismaService;
+    const incServiceLocal = {
+      crear: crearSpy,
+    } as unknown as IncidenciasService;
+    const svcLocal = new SincronizacionService(prismaLocal, incServiceLocal);
+
+    const acciones = [
+      {
+        id_accion_local: 'acc-offline-dup-1',
+        tipo: 'crear_incidencia' as const,
+        payload: {
+          id_activo: '11111111-1111-4111-8111-111111111111',
+          titulo: 'Incidencia creada offline',
+          descripcion: 'No debe duplicarse en reintentos',
+        },
+        timestamp_local: '2026-12-01T18:00:00.000Z',
+      },
+    ];
+    const usuario = {
+      sub: 'rep-1',
+      rol: 'REPORTANTE',
+      email: 'rep@uct.cl',
+      permissions: ['incidencias:crear'],
+    };
+
+    const res1 = await svcLocal.procesarLote(acciones, usuario, 'Bearer jwt-1');
+    const res2 = await svcLocal.procesarLote(acciones, usuario, 'Bearer jwt-1');
+
+    expect(crearSpy).toHaveBeenCalledTimes(1);
+    expect(res1.statusCode).toBe(200);
+    expect(res1.detalle[0]).toEqual({
+      id_accion_local: 'acc-offline-dup-1',
+      estado: 'OK',
+      recurso_id: 'inc-creada-unica',
+    });
+    expect(res2.statusCode).toBe(200);
+    expect(res2.detalle[0]).toEqual({
+      id_accion_local: 'acc-offline-dup-1',
+      estado: 'OK',
+      recurso_id: 'inc-creada-unica',
+    });
   });
 });

@@ -37,11 +37,51 @@ import { sanitizeStringXss } from '../validators/sanitize-xss.pipe';
 @Injectable()
 export class SincronizacionService {
   private readonly logger = new Logger(SincronizacionService.name);
+  private readonly idempotenciaTtlMs = 30 * 60 * 1000;
+  private readonly idempotenciaMaxEntries = 2000;
+  private readonly accionesConfirmadas = new Map<
+    string,
+    { recurso_id?: string; expiresAt: number }
+  >();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly incidenciasService: IncidenciasService,
   ) { }
+
+  private obtenerResultadoIdempotente(
+    clave: string,
+  ): { recurso_id?: string } | null {
+    const registro = this.accionesConfirmadas.get(clave);
+    if (!registro) return null;
+    if (Date.now() > registro.expiresAt) {
+      this.accionesConfirmadas.delete(clave);
+      return null;
+    }
+    return { recurso_id: registro.recurso_id };
+  }
+
+  private registrarResultadoIdempotente(
+    clave: string,
+    recurso_id?: string,
+  ): void {
+    const ahora = Date.now();
+    if (this.accionesConfirmadas.size >= this.idempotenciaMaxEntries) {
+      for (const [k, v] of this.accionesConfirmadas.entries()) {
+        if (ahora > v.expiresAt) {
+          this.accionesConfirmadas.delete(k);
+        }
+      }
+      if (this.accionesConfirmadas.size >= this.idempotenciaMaxEntries) {
+        const oldestKey = this.accionesConfirmadas.keys().next().value;
+        if (oldestKey) this.accionesConfirmadas.delete(oldestKey);
+      }
+    }
+    this.accionesConfirmadas.set(clave, {
+      recurso_id,
+      expiresAt: ahora + this.idempotenciaTtlMs,
+    });
+  }
 
   async procesarLote(
     acciones: SyncActionDto[],
@@ -68,6 +108,19 @@ export class SincronizacionService {
         id_accion_local: accion.id_accion_local,
         estado: 'ERROR',
       };
+
+      const claveIdempotencia = accion.id_accion_local
+        ? `${idUsuario}:${accion.tipo}:${accion.id_accion_local}`
+        : null;
+      if (claveIdempotencia) {
+        const previo = this.obtenerResultadoIdempotente(claveIdempotencia);
+        if (previo) {
+          resultadoItem.estado = 'OK';
+          resultadoItem.recurso_id = previo.recurso_id;
+          detalle.push(resultadoItem);
+          continue;
+        }
+      }
 
       try {
         // 1. Validación de permiso granular PBAC por tipo de acción (TAL-97 / TAL-222).
@@ -138,6 +191,12 @@ export class SincronizacionService {
         }
 
         resultadoItem.estado = 'OK';
+        if (claveIdempotencia) {
+          this.registrarResultadoIdempotente(
+            claveIdempotencia,
+            resultadoItem.recurso_id,
+          );
+        }
       } catch (error: any) {
         // Fallo aislado: se registra y se continúa con la siguiente acción.
         // NO se hace rollback de las acciones válidas ya persistidas.

@@ -590,4 +590,28 @@ describe('TAL-196: Cola de Sincronización en Segundo Plano (Background Sync)', 
     const main = leer('src', 'main.jsx');
     assert.match(main, /iniciarSincronizacionAutomatica\(\)/);
   });
+
+  test('acepta HTTP 201 del servidor sin revertir acciones a pendiente ni provocar duplicados', async () => {
+    await encolarAccionSincronizable({
+      tipo: 'crear_incidencia',
+      payload: {
+        id_activo: 'act-201',
+        titulo: 'Prueba offline 201',
+        descripcion: 'Debe confirmarse en 200, 201 o 207',
+      },
+    });
+
+    let envios = 0;
+    const resumen = await procesarColaOffline({
+      enviarLote: async (acciones) => {
+        envios += 1;
+        return { status: 201, data: crearRespuestaServidor(acciones) };
+      },
+    });
+
+    assert.equal(envios, 1);
+    assert.equal(resumen.sincronizadas, 1);
+    assert.equal(resumen.incidenciasCreadas, 1);
+    assert.equal((await obtenerAccionesPendientes()).length, 0);
+  });
 });

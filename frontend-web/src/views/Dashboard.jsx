@@ -202,7 +202,11 @@ const Dashboard = () => {
       recargarListadoIncidencias();
     };
     window.addEventListener('incidencia-creada', handleIncidenciaCreada);
-    return () => window.removeEventListener('incidencia-creada', handleIncidenciaCreada);
+    window.addEventListener('offline-sync-completed', handleIncidenciaCreada);
+    return () => {
+      window.removeEventListener('incidencia-creada', handleIncidenciaCreada);
+      window.removeEventListener('offline-sync-completed', handleIncidenciaCreada);
+    };
   }, [cargarResumenGlobal, recargarListadoIncidencias]);
 
   const resumenMetricas = useMemo(() => {

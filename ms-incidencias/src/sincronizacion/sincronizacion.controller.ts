@@ -3,8 +3,10 @@ import {
   Controller,
   Headers,
   Post,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -76,6 +78,7 @@ todas son exitosas, incluyendo siempre un reporte detallado por ítem.`,
     @Body() dto: BatchSyncDto,
     @CurrentUser() usuario: JwtUser,
     @Headers('authorization') authHeader?: string,
+    @Res({ passthrough: true }) res?: Response,
   ): Promise<BatchSyncResponseDto> {
     const resultado = authHeader
       ? await this.sincronizacionService.procesarLote(
@@ -84,6 +87,10 @@ todas son exitosas, incluyendo siempre un reporte detallado por ítem.`,
           authHeader,
         )
       : await this.sincronizacionService.procesarLote(dto.acciones, usuario);
+
+    if (res && typeof res.status === 'function') {
+      res.status(resultado.statusCode);
+    }
 
     return {
       statusCode: resultado.statusCode,

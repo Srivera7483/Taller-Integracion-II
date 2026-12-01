@@ -206,7 +206,13 @@ export const iniciarSincronizacionAutomatica = ({
     void solicitarSincronizacion({ windowRef, navigatorRef, storage, enviarLote }).catch(() => {});
   };
 
-  const alRecuperarConexion = () => solicitar();
+  const alRecuperarConexion = () => {
+    void (async () => {
+      if (!(await hayAccionesPendientes())) return;
+      await registrarContextoSincronizacion({ storage }).catch(() => {});
+      await sincronizarEnPrimerPlano({ enviarLote, navigatorRef, windowRef });
+    })().catch(() => {});
+  };
 
   const alCambiarCola = (evento) => {
     if (evento?.detail?.accion === 'encolada') solicitar();

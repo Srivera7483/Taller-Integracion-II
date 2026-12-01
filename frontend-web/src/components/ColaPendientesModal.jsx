@@ -168,13 +168,13 @@ const ColaPendientesModal = ({
         {ultimoResultado && (
           <div
             className={`mx-5 mt-3 px-3.5 py-2 rounded-xl text-xs flex items-center justify-between border ${
-              ultimoResultado.errores > 0 || ultimoResultado.motivo === 'sin_conexion'
+              ultimoResultado.errores > 0 || ultimoResultado.omitido
                 ? 'bg-amber-50 text-amber-900 border-amber-200'
                 : 'bg-emerald-50 text-emerald-900 border-emerald-200'
             }`}
           >
             <div className="flex items-center gap-2">
-              {ultimoResultado.errores > 0 ? (
+              {ultimoResultado.errores > 0 || ultimoResultado.omitido ? (
                 <FiAlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
               ) : (
                 <FiCheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
@@ -182,9 +182,14 @@ const ColaPendientesModal = ({
               <span>
                 {ultimoResultado.motivo === 'sin_conexion'
                   ? 'No se pudo sincronizar: el dispositivo continúa sin conexión a internet.'
-                  : ultimoResultado.errores > 0
-                    ? `Sincronizados: ${ultimoResultado.sincronizadas || 0}. Pendientes con error: ${ultimoResultado.errores}.`
-                    : `Sincronización exitosa: ${ultimoResultado.sincronizadas || 0} acciones confirmadas por el servidor.`}
+                  : ultimoResultado.motivo === 'en_curso'
+                    ? 'Ya hay una sincronización en curso. Espera unos segundos.'
+                    : ultimoResultado.omitido
+                      ? ultimoResultado.error ||
+                        'No se pudo completar la sincronización con el servidor. Intenta nuevamente.'
+                      : ultimoResultado.errores > 0
+                        ? `Sincronizados: ${ultimoResultado.sincronizadas || 0}. Pendientes con error: ${ultimoResultado.errores}.`
+                        : `Sincronización exitosa: ${ultimoResultado.sincronizadas || 0} acciones confirmadas por el servidor.`}
               </span>
             </div>
           </div>
